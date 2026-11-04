@@ -1,4 +1,7 @@
 /** Validated OpenAI-compatible catalogs and immutable request generations. */
+import type { TensorXModelPricing } from './accounting.js';
+import { TENSORX_REASONING_PROFILES, tensorxReasoningModel } from './tensorxReasoning.js';
+import type { TensorXReasoningProfile } from './tensorxReasoning.js';
 import type { Model } from '@earendil-works/pi-ai';
 import { CompanionProviderId } from '@dsh-companion/provider-catalog';
 import type { CompanionProviderCatalogView } from '@dsh-companion/provider-catalog';
@@ -13,9 +16,13 @@ export interface ExplicitModel {
   maxTokens: number;
   reasoning?: boolean;
   input?: ('text' | 'image')[];
+  pricing?: TensorXModelPricing;
+  tensorxReasoning?: TensorXReasoningProfile;
+  quantization?: string;
 }
 export interface OpenAICompatibleCatalog {
   data: ExplicitModel[];
+  fetchedAt?: number;
 }
 const positive = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) > 0;
 function text(v: unknown, max: number): v is string { return typeof v === 'string' && v.trim().length > 0 && v.length <= max && !/[\u0000-\u001f\u007f]/u.test(v); }
@@ -57,14 +64,43 @@ export function decodeOpenAICompatibleCatalog(value: unknown): OpenAICompatibleC
   if (typeof value !== 'object' || value === null || !('data' in value) || !Array.isArray(value.data)) {
     throw new Error('Invalid normalized model catalog');
   }
-  return { data: decodeExplicitModels(value.data, 10000) };
+  const data = decodeExplicitModels(value.data.map(row => {
+    if (typeof row !== 'object' || row === null) return row;
+    const { pricing, tensorxReasoning, quantization, ...metadata } = row;
+    return metadata;
+  }), 10000);
+  for (const [index, row] of value.data.entries()) {
+    if (typeof row === 'object' && row !== null) {
+      if ('tensorxReasoning' in row && row.tensorxReasoning !== undefined) {
+        if (!TENSORX_REASONING_PROFILES.includes(row.tensorxReasoning as TensorXReasoningProfile)) throw new Error('Invalid TensorX reasoning profile');
+        data[index]!.tensorxReasoning = row.tensorxReasoning as TensorXReasoningProfile;
+      }
+      if ('quantization' in row && row.quantization !== undefined) {
+        if (!text(row.quantization, 64)) throw new Error('Invalid model quantization');
+        data[index]!.quantization = row.quantization;
+      }
+    }
+    if (typeof row !== 'object' || row === null || !('pricing' in row) || row.pricing === undefined) continue;
+    const p = row.pricing;
+    if (typeof p !== 'object' || p === null || p.source !== 'tensorx-model-info' || p.currency !== 'USD'
+      || Object.keys(p).some(key => !['source', 'currency', 'input', 'output', 'cacheRead', 'cacheWrite'].includes(key))
+      || ['input', 'output', 'cacheRead', 'cacheWrite'].some(key => p[key] !== undefined && (typeof p[key] !== 'number' || !Number.isFinite(p[key]) || p[key] < 0))) throw new Error('Invalid normalized model pricing');
+    data[index]!.pricing = { ...p };
+  }
+  const fetchedAt = 'fetchedAt' in value ? value.fetchedAt : undefined;
+  if (fetchedAt !== undefined && (typeof fetchedAt !== 'number' || !Number.isSafeInteger(fetchedAt) || fetchedAt < 0)) throw new Error('Invalid catalog timestamp');
+  return { data, ...(fetchedAt === undefined ? {} : { fetchedAt: fetchedAt as number }) };
 }
 export class OpenAICompatibleCatalogGeneration {
   readonly models: readonly Model<Protocol>[];
-  constructor(readonly payload: OpenAICompatibleCatalog, provider: string, baseURL: string, readonly protocol: Protocol, readonly apiKey: string, readonly limits: OpenAICompatiblePiAiLimits) {
-    this.models = Object.freeze(payload.data.map(s => Object.freeze({ id: s.id, name: s.name ?? s.id, api: protocol, provider, baseUrl: baseURL, reasoning: s.reasoning ?? false, input: s.input ?? ['text'] as ('text' | 'image')[], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: s.contextWindow, maxTokens: s.maxTokens })));
+  readonly payload: OpenAICompatibleCatalog;
+  constructor(payload: OpenAICompatibleCatalog, provider: string, baseURL: string, readonly protocol: Protocol, readonly apiKey: string, readonly limits: OpenAICompatiblePiAiLimits) {
+    this.payload = { ...payload, data: payload.data.map(model => Object.freeze({ ...model, ...(model.pricing === undefined ? {} : { pricing: Object.freeze({ ...model.pricing }) }) })) };
+    Object.freeze(this.payload.data);
+    Object.freeze(this.payload);
+    this.models = Object.freeze(this.payload.data.map(s => Object.freeze({ ...(s.tensorxReasoning === undefined || protocol !== 'openai-completions' ? {} : tensorxReasoningModel(s.tensorxReasoning)), id: s.id, name: s.name ?? s.id, api: protocol, provider, baseUrl: baseURL, reasoning: s.reasoning ?? false, input: s.input ?? ['text'] as ('text' | 'image')[], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: s.contextWindow, maxTokens: s.maxTokens })));
   }
 }
 export function projectOpenAICompatibleCatalog(payload: OpenAICompatibleCatalog): CompanionProviderCatalogView {
-  return { provider: OPENAI_COMPATIBLE_PROVIDER, models: payload.data.map(s => ({ id: s.id, name: s.name ?? s.id, hidden: false, inputModalities: s.input ?? ['text'], context: { default: s.contextWindow, maximum: s.contextWindow } })) };
+  return { provider: OPENAI_COMPATIBLE_PROVIDER, models: payload.data.map(s => ({ id: s.id, name: s.name ?? s.id, hidden: false, ...(s.quantization === undefined ? {} : { description: `Quantization: ${s.quantization.toUpperCase()}` }), inputModalities: s.input ?? ['text'], context: { default: s.contextWindow, maximum: s.contextWindow } })) };
 }

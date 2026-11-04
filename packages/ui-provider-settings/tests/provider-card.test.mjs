@@ -91,6 +91,18 @@ test('renders catalog freshness, models, plan, and allowance usage as quiet nati
   assert.match(html, /<button type="button">Refresh<\/button>/u)
 })
 
+test('renders catalog descriptions as escaped read-only metadata and omits absent descriptions', () => {
+  const catalog = catalogSnapshot('tensorx.first');
+  catalog.models[0].description = 'Quantization: FP8 <script>alert("catalog")</script>';
+  catalog.models.push({ id: 'plain', name: 'No description', hidden: false });
+  const html = renderToStaticMarkup(ProviderDetailsView({
+    state: { catalog }, refreshing: false, onRefresh() {}, t: key => en[key],
+  }));
+  assert.match(html, /<p class="model-description"><small>Quantization: FP8 &lt;script&gt;alert\(&quot;catalog&quot;\)&lt;\/script&gt;<\/small><\/p>/u);
+  assert.equal((html.match(/class="model-description"/gu) ?? []).length, 1);
+  assert.doesNotMatch(html, /<script|<input|<select|<textarea/u);
+});
+
 test('keeps a successful refresh half while reporting the other Host refusal', async () => {
   let registered
   const catalog = catalogSnapshot('codex-wrapper-advanced')

@@ -22,7 +22,7 @@ const client = (overrides = {}) => new TensorXClient({ baseURL: 'https://api.ten
 test('joins only available IDs and accepts identical deployment pool entries', () => {
   const result = normalizeTensorXCatalog(models, metadata([['chat', rich], ['chat', rich], ['unavailable', rich]]));
   assert.deepEqual(result.data.map(row => row.id), ['chat', 'basic']);
-  assert.deepEqual(result.data[0], { id: 'chat', contextWindow: 128000, maxTokens: 16000, reasoning: true, input: ['text', 'image'] });
+  assert.deepEqual(result.data[0], { id: 'chat', contextWindow: 128000, maxTokens: 16000, reasoning: false, input: ['text', 'image'], pricing: { source: 'tensorx-model-info', currency: 'USD', input: 0.000001, output: 0.000003 } });
   assert.equal(result.data[1].reasoning, false);
   assert.equal('price' in result.data[0], false);
   assert.equal('cost' in result.data[0], false);

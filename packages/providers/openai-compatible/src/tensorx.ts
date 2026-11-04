@@ -1,5 +1,7 @@
 /** TensorX discovery uses authenticated availability, never deployment metadata alone. */
+import { tensorxReasoningProfile } from './tensorxReasoning.js';
 import { decodeOpenAICompatibleWireCatalog } from './catalog.js';
+import type { TensorXModelPricing } from './accounting.js';
 import type { ExplicitModel, OpenAICompatibleCatalog } from './catalog.js';
 
 const MAX_ROWS = 10000;
@@ -12,7 +14,7 @@ const positive = (value: unknown): value is number => Number.isSafeInteger(value
 export function normalizeTensorXCatalog(models: unknown, info?: unknown): OpenAICompatibleCatalog {
   const catalog = decodeOpenAICompatibleWireCatalog(models);
   if(info === undefined)
-    return catalog;
+    return { ...catalog, fetchedAt: Date.now() };
   if(!record(info) || !Array.isArray(info.data) || info.data.length > MAX_ROWS)
     throw new Error('Invalid TensorX model metadata');
   const available = new Set(catalog.data.map(model => model.id));
@@ -26,7 +28,7 @@ export function normalizeTensorXCatalog(models: unknown, info?: unknown): OpenAI
     entries.push(row.model_info);
     deployments.set(row.model_name, entries);
   }
-  return { data: catalog.data.map(model => {
+  return { fetchedAt: Date.now(), data: catalog.data.map(model => {
     const rows = deployments.get(model.id);
     if(rows === undefined)
       return model;
@@ -34,13 +36,23 @@ export function normalizeTensorXCatalog(models: unknown, info?: unknown): OpenAI
     const minimum = (key: string, fallback: number): number => Math.min(...rows.map(row => positive(row[key]) ? row[key] as number : fallback));
     const contextWindow = minimum('max_input_tokens', model.contextWindow);
     const maxTokens = Math.min(contextWindow, minimum('max_output_tokens', model.maxTokens));
-    // Pricing fields have no documented currency/unit contract in the metadata API.
-    // Do not manufacture USD prices from similarly named LiteLLM fields.
+    // TensorX documents these metadata fields as USD per token, including cache reads.
+    const pricing: TensorXModelPricing = { source: 'tensorx-model-info', currency: 'USD' };
+    for (const [category, key] of Object.entries({ input: 'input_cost_per_token', output: 'output_cost_per_token', cacheRead: 'cache_read_input_token_cost', cacheWrite: 'cache_creation_input_token_cost' })) {
+      const first: unknown = rows[0]![key];
+      if (typeof first === 'number' && Number.isFinite(first) && first >= 0 && rows.every(row => row[key] === first))
+        Object.assign(pricing, { [category]: first });
+    }
+    const profile = rows.every(row => row.supports_reasoning === true) ? tensorxReasoningProfile(model.id) : undefined;
+    const quantization = rows[0]!.quantization;
     return {
       ...model,
+      ...(profile === undefined ? {} : { tensorxReasoning: profile }),
+      ...(typeof quantization === 'string' && quantization.trim().length > 0 && quantization.length <= 64 && !/[\u0000-\u001f\u007f]/u.test(quantization) && rows.every(row => row.quantization === quantization) ? { quantization } : {}),
+      ...(Object.keys(pricing).length > 2 ? { pricing } : {}),
       contextWindow,
       maxTokens,
-      reasoning: rows.every(row => row.supports_reasoning === true),
+      reasoning: profile !== undefined,
       input: rows.every(row => row.supports_vision === true) ? ['text', 'image'] : ['text'],
     } satisfies ExplicitModel;
   }) };

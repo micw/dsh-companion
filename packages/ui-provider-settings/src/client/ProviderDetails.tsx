@@ -235,6 +235,7 @@ export function ProviderDetailsView({
                         />
                       )}{' '}
                     <code>{model.id}</code> — {model.name}
+                    {model.description ? <p className="model-description"><small>{model.description}</small></p> : null}
                   </li>
                 ))}
               </ul>

@@ -67,6 +67,10 @@ test('pure Extension presentation changes preserve identity while the connector 
   assert.equal(await runtimeHostFingerprint(root), first, 'shared presentation updates preserve backend identity');
   await writeFile(join(root, 'vscode', 'src', 'extension.ts'), 'export const presentation = 2;\n');
   assert.equal(await runtimeHostFingerprint(root), first);
+  await writeFile(join(root, 'vscode', 'src', 'restoreDiagnostics.ts'), 'export const version = 2;\n');
+  assert.notEqual(await runtimeHostFingerprint(root), first, 'bundled client imports are backend inputs');
+  await writeFile(join(root, 'vscode', 'src', 'restoreDiagnostics.ts'), 'export const version = 1;\n');
+  assert.equal(await runtimeHostFingerprint(root), first);
   await writeFile(join(root, 'vscode', 'src', 'dshClient.ts'), 'export const transcript = 2;\n');
   assert.notEqual(await runtimeHostFingerprint(root), first);
   await writeFile(join(root, 'vscode', 'runtime', 'supervisor.mjs'), 'export const version = 2;\n');

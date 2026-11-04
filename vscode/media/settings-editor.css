@@ -36,6 +36,7 @@ progress { width: min(100%, 420px); }
 input:not([type="checkbox"]), select { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); padding: 6px 8px; max-width: 100%; }
 .field input:not([type="checkbox"]) { width: 100%; }
 .model-row { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--vscode-panel-border); overflow-wrap: anywhere; }
+.model-row .model-description { display: block; color: var(--vscode-descriptionForeground); }
 [hidden] { display: none !important; }
 .action-menu { position: relative; }
 .action-menu > summary { list-style: none; padding: 3px 10px; font-size: 18px; }

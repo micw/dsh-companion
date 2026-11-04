@@ -324,8 +324,11 @@
           request({ kind: 'models', provider: provider.id, models: [model.id], enabled: wanted, revision: models.modelPolicyRevision },
             () => { rowBusy.delete(model.id); patchModelRows(); }, () => { rowBusy.delete(model.id); patchModelRows(); });
         });
-        label.append(input, element('span', model.name)); row = { root: label, input }; modelRows.set(model.id, row);
+        const text = element('span'); const nameEl = element('span'); const descriptionEl = element('small', undefined, 'model-description');
+        text.append(nameEl, descriptionEl); label.append(input, text); row = { root: label, input, nameEl, descriptionEl }; modelRows.set(model.id, row);
       }
+      row.nameEl.textContent = model.name;
+      row.descriptionEl.textContent = model.description ?? ''; row.descriptionEl.hidden = !model.description;
       row.input.checked = model.enabled; row.input.disabled = !online() || !models.writable || !provider.enabled || rowBusy.has(model.id) || rowBusy.has(provider.id);
       row.root.hidden = !(filter === 'all' || (filter === 'enabled' ? model.enabled : !model.enabled)) || !`${model.name} ${model.id} ${model.description ?? ''}`.toLocaleLowerCase().includes(query);
       if (host.children[index] !== row.root) host.insertBefore(row.root, host.children[index] ?? null);

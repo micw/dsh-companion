@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Context } from '@deepseek-ai/cordis';
 import { updateVolatile } from '@deepseek-ai/cosmokit';
 import LlmRuntime from '@deepseek-ai/dsh-llm';
-import { Config, OPENAI_COMPATIBLE_FAMILY_ID as FAMILY, apply, inject, name } from '../lib/index.js';
+import { createProfilePlugin, Config, OPENAI_COMPATIBLE_FAMILY_ID as FAMILY, apply, inject, name } from '../lib/index.js';
 test('empty family, native CRUD, partial drafts, raw validation, rollback and disposal', async () => {
     const ctx = new Context();
     const settings = memorySettings({ instances: {}, retiredInstanceIds: [] });
@@ -117,8 +117,8 @@ test('changed explicit models cannot restore a previous catalog identity after r
     } finally { globalThis.fetch = original; }
 });
 
-function mountProvider(ctx, settings) {
-    const config = Config(settings.get());
+function mountProvider(ctx, settings, plugin = { Config, name, inject, apply }) {
+    const config = plugin.Config(settings.get());
     let ownerContext;
     const entry = { get fiber() { return ownerContext?.fiber; } };
     ctx.provide('configEditor', {
@@ -133,11 +133,11 @@ function mountProvider(ctx, settings) {
         },
     });
     return ctx.plugin({
-        name,
-        inject,
+        name: plugin.name,
+        inject: plugin.inject,
         apply(child) {
             ownerContext = child;
-            return apply(child, config);
+            return plugin.apply(child, config);
         },
     });
 }
@@ -235,3 +235,52 @@ async function waitFor(predicate) {
         await new Promise(resolve => setTimeout(resolve, 5));
     }
 }
+
+
+test('catalog TTL refreshes on demand and failed refresh retains models without stale prices', async t => {
+ let now = 1000000;
+ t.mock.method(Date, 'now', () => now);
+ let calls = 0;
+ let fail = false;
+ let rate = 5e-7;
+ const plugin = createProfilePlugin({id:'tensorx',displayName:'TensorX',settingsNamespace:'test-tensorx',defaultProtocol:'openai-completions',defaultCatalogTtlMs:3600000,createClient:({apiKey})=>({apiKey,async models(){
+  calls++;
+  if(fail) throw new Error('offline');
+  return {fetchedAt:now,data:[{id:'m',contextWindow:32768,maxTokens:4096,pricing:{source:'tensorx-model-info',currency:'USD',input:rate,output:1.5e-6}}]};
+ }})});
+ const settings = memorySettings({instances:{test:{enabled:true,baseURL:'http://localhost:9999/v1',catalogTtlMs:1000}},retiredInstanceIds:[]});
+ const ctx = new Context();
+ ctx.provide('settings',settings);
+ ctx.provide('credentials',memoryCredentials({}));
+ ctx.provide('companionProviderCatalog',memoryCatalog());
+ ctx.provide('companionModelPolicy',{isEnabled:()=>true});
+ await ctx.plugin(LlmRuntime);
+ let adapter;
+ const register = ctx.llm.registerAdapter.bind(ctx.llm);
+ t.mock.method(ctx.llm,'registerAdapter',(routes,value)=>{adapter=value;return register(routes,value)});
+ t.mock.method(globalThis,'fetch',async()=>new Response('data: '+JSON.stringify({choices:[{index:0,delta:{role:'assistant',content:'hi'},finish_reason:'stop'}],usage:{prompt_tokens:1,completion_tokens:0,total_tokens:1}})+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}}));
+ const fiber = mountProvider(ctx,settings,plugin);
+ try {
+  await fiber;
+  await waitFor(()=>ctx.llm.listProviders().length===1);
+  assert.equal(calls,1);
+  await adapter.listModels('tensorx-test');
+  assert.equal(calls,1);
+  const first = await adapter.prepareCall('tensorx-test','m');
+  now+=1000; rate=1e-6;
+  await adapter.listModels('tensorx-test');
+  assert.equal(calls,2);
+  const request = {provider:'tensorx-test',model:'m',messages:[{role:'user',content:[{type:'text',text:'hi'}]}]};
+  const collect = async stream => {const chunks=[];for await(const c of stream)chunks.push(c);return chunks.find(c=>c.type==='usage')};
+  assert.equal((await collect(first.stream(request))).accounting.costs[0].amount.nanos,500);
+  assert.equal((await collect(adapter.stream(request))).accounting.costs[0].amount.nanos,1000);
+  now+=1000; fail=true;
+  const stale = await collect(adapter.stream(request));
+  assert.equal(stale.accounting,undefined);
+  assert.equal(stale.usage.inputTokens,1);
+  assert.equal(calls,3);
+  fail=false;
+  assert.equal((await collect(adapter.stream(request))).accounting.costs[0].amount.nanos,1000);
+  assert.equal(calls,4);
+ } finally { await fiber.dispose() }
+});

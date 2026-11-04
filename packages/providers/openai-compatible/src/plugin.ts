@@ -68,6 +68,7 @@ export interface OpenAICompatibleInstanceConfig {
   /** Provider-owned retry policy captured with route registration. */
   retryPolicy?: RetryPolicyConfig
   /** Maximum idle interval while one streamed read is outstanding. */
+  catalogTtlMs?: number
   streamIdleTimeoutMs?: number
   /** Aggregate base64 image payload bound passed to PiAiAdapter. */
   maxRequestImageBytes?: number
@@ -95,7 +96,8 @@ function instanceConfig(allowModelOverrides: boolean): z<OpenAICompatibleInstanc
   protocol: z.union(['openai-completions', 'openai-responses']),
   ...(allowModelOverrides ? { models: z.array(z.any()) } : {}),
   retryPolicy: RetryPolicySchema,
-  streamIdleTimeoutMs: z.number().step(1).min(1).default(300_000),
+  catalogTtlMs: z.number().step(1).min(1),
+   streamIdleTimeoutMs: z.number().step(1).min(1).default(300_000),
   maxRequestImageBytes: z.number().step(1).min(1).default(20 * 1024 * 1024),
   requestImagePixelBudget: z.number().step(1).min(1).default(2048 * 2048),
   requestImageMaxBytes: z.number().step(1).min(1).default(1024 * 1024),
@@ -124,6 +126,7 @@ interface ResolvedInstanceConfig {
   readonly protocol: Protocol
   readonly models: ExplicitModel[] | undefined
   readonly retryPolicy: ReturnType<typeof resolveRetryPolicy>
+  readonly catalogTtlMs: number | undefined
   readonly streamIdleTimeoutMs: number
   readonly maxRequestImageBytes: number
   readonly requestImagePixelBudget: number
@@ -140,6 +143,7 @@ export interface ProfileSpec {
   allowedProtocols?: readonly Protocol[]
   /** Only Custom supports operator-supplied model metadata. Defaults to true for factory compatibility. */
   allowModelOverrides?: boolean
+  defaultCatalogTtlMs?: number
   credentialRequired?: boolean
   createClient?: (options: { baseURL: string; apiKey: string; models: ExplicitModel[] | undefined }) => ProfileClient
 }
@@ -320,13 +324,19 @@ export function createProfilePlugin(profile: ProfileSpec) {
       signal?.throwIfAborted()
       this.ensureSources(identity, client)
       let catalog = this.catalogRegistration?.current()
-      if (catalog === undefined) {
-        await this.ctx.companionProviderCatalog.refresh(this.config.provider)
+      const expired = (payload: OpenAICompatibleCatalog): boolean => this.config.catalogTtlMs !== undefined
+        && (payload.fetchedAt === undefined || payload.fetchedAt > Date.now() || Date.now() - payload.fetchedAt >= this.config.catalogTtlMs)
+      if (catalog === undefined || expired(catalog.payload)) {
+        try { await this.ctx.companionProviderCatalog.refresh(this.config.provider) }
+        catch (error) { if (catalog === undefined) throw error }
         catalog = this.catalogRegistration?.current()
       }
       if (epoch !== this.epoch) throw new LlmError('Provider configuration changed', 'INVALID_CONFIG')
       if (catalog === undefined) throw new LlmError('OpenAI-compatible catalog refresh produced no generation', 'INVALID_CATALOG')
-      return new OpenAICompatibleCatalogGeneration(catalog.payload, this.config.provider, this.config.baseURL, this.config.protocol, client.apiKey, this.config)
+      const payload = expired(catalog.payload)
+        ? { ...catalog.payload, data: catalog.payload.data.map(({ pricing, ...model }) => model) }
+        : catalog.payload
+      return new OpenAICompatibleCatalogGeneration(payload, this.config.provider, this.config.baseURL, this.config.protocol, client.apiKey, this.config)
     }
 
     private ensureSources(identity: string, client: ProfileClient): void {
@@ -456,7 +466,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
   function decodeDraft(value: Readonly<Record<string, unknown>>): OpenAICompatibleInstanceConfig {
     const allowed = new Set([
       'baseURL', 'protocol', ...(allowModelOverrides ? ['models'] : []), 'retryPolicy', 'streamIdleTimeoutMs', 'maxRequestImageBytes',
-      'requestImagePixelBudget', 'requestImageMaxBytes',
+      'requestImagePixelBudget', 'requestImageMaxBytes', 'catalogTtlMs',
     ])
     for (const key of Object.keys(value)) {
       if (!allowed.has(key)) throw new LlmError(`OpenAI-compatible config field "${key}" is not editable`, 'INVALID_CONFIG')
@@ -492,6 +502,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
               jitterRatio: config.retryPolicy.jitterRatio,
             },
           },
+      ...config.catalogTtlMs === undefined ? {} : { catalogTtlMs: config.catalogTtlMs },
       streamIdleTimeoutMs: config.streamIdleTimeoutMs,
       maxRequestImageBytes: config.maxRequestImageBytes,
       requestImagePixelBudget: config.requestImagePixelBudget,
@@ -526,7 +537,10 @@ export function createProfilePlugin(profile: ProfileSpec) {
     return {
       provider,
       identity,
-      load: async signal => decodeOpenAICompatibleCatalog(await client.models(signal)),
+      load: async signal => {
+        const catalog = decodeOpenAICompatibleCatalog(await client.models(signal))
+        return { ...catalog, fetchedAt: catalog.fetchedAt ?? Date.now() }
+      },
       decode: decodeOpenAICompatibleCatalog,
       project: (catalog) => {
         const projected = projectOpenAICompatibleCatalog(catalog)
@@ -553,7 +567,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
   }
 
   function resolveInstance(id: string, config: VolatileSnapshot<OpenAICompatibleInstanceConfig>): ResolvedInstanceConfig {
-    const allowed = new Set(['displayName','enabled','provider','baseURL','apiKeyEnv','protocol','models','retryPolicy','streamIdleTimeoutMs','maxRequestImageBytes','requestImagePixelBudget','requestImageMaxBytes'])
+    const allowed = new Set(['displayName','enabled','provider','baseURL','apiKeyEnv','protocol','models','retryPolicy','catalogTtlMs','streamIdleTimeoutMs','maxRequestImageBytes','requestImagePixelBudget','requestImageMaxBytes'])
     if (Object.keys(config).some(key => !allowed.has(key))) throw new LlmError('Unknown endpoint instance field', 'INVALID_CONFIG')
     if (config.provider !== undefined && typeof config.provider !== 'string') throw new LlmError('Invalid route identity', 'INVALID_CONFIG')
     if (id.length === 0) throw new LlmError('OpenAI-compatible instance id must be non-empty', 'INVALID_CONFIG')
@@ -583,6 +597,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
       models: !allowModelOverrides || config.models === undefined || (Array.isArray(config.models) && config.models.length === 0) ? undefined : decodeExplicitModels(config.models),
       apiKeyEnv: apiKeyEnv === undefined ? undefined : credentialRef(apiKeyEnv),
       retryPolicy: resolveRetryPolicy(detachRetryPolicy(config.retryPolicy), `provider-openai-compatible ${id} retryPolicy`),
+      catalogTtlMs: config.catalogTtlMs === undefined && profile.defaultCatalogTtlMs === undefined ? undefined : positive(config.catalogTtlMs, profile.defaultCatalogTtlMs ?? 3600000, 'catalogTtlMs'),
       streamIdleTimeoutMs: positive(config.streamIdleTimeoutMs, 300_000, 'streamIdleTimeoutMs'),
       maxRequestImageBytes: positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes'),
       requestImagePixelBudget: positive(config.requestImagePixelBudget, 2048 * 2048, 'requestImagePixelBudget'),
@@ -633,7 +648,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
   function sourceIdentity(config: ResolvedInstanceConfig, apiKey: string): string {
     // A restored last-known-good catalog is valid only for this exact catalog policy.
     // Explicit models have already been decoded into deterministic, validated field order.
-    return createHash('sha256').update('openai-profiles-catalog-v2\0')
+    return createHash('sha256').update(profile.id === 'tensorx' ? 'tensorx-catalog-v4\0' : 'openai-profiles-catalog-v3\0')
       .update(JSON.stringify({ profile: profile.id, baseURL: config.baseURL,
         protocol: config.protocol, models: config.models ?? null }))
       .update('\0').update(apiKey).digest('hex')

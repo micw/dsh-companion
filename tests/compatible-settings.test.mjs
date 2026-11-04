@@ -39,6 +39,32 @@ test('endpoint profiles accept supported protocols only', () => {
 });
 
 
+test('catalog descriptions are plain read-only text and refresh without replacing model controls', async () => {
+  const { fixture, sampleModels, sampleSearch } = await import('./settings-fixture.mjs');
+  const ui = fixture({ category: 'models', id: 'route' });
+  ui.connected();
+  const snapshot = structuredClone(sampleModels);
+  snapshot.providers[0].models[0].description = 'Quantization: FP8 <script>alert(1)</script>';
+  ui.reply({ models: snapshot, search: structuredClone(sampleSearch) });
+  const description = ui.content.querySelector('small');
+  const checkbox = description.parent.parent.querySelector('input');
+  assert.equal(description.textContent, snapshot.providers[0].models[0].description);
+  assert.equal(description.hidden, false);
+  assert.equal(description.children.length, 0, 'catalog text must not be parsed as HTML');
+  ui.button('Enable all').click();
+  snapshot.providers[0].models[0].description = 'Quantization: BF16';
+  ui.reply({ models: snapshot, search: structuredClone(sampleSearch) });
+  assert.equal(ui.content.querySelector('small'), description);
+  assert.equal(description.parent.parent.querySelector('input'), checkbox);
+  assert.equal(description.textContent, 'Quantization: BF16');
+  ui.button('Enable all').click();
+  delete snapshot.providers[0].models[0].description;
+  ui.reply({ models: snapshot, search: structuredClone(sampleSearch) });
+  assert.equal(description.hidden, true);
+  assert.equal(description.textContent, '');
+  assert.equal(description.parent.parent.querySelector('input'), checkbox);
+});
+
 test('profile editors expose manual metadata only for Custom and omit it on named-profile saves', async () => {
   const { fixture, sampleModels, sampleSearch } = await import('./settings-fixture.mjs');
   for (const familyId of ['openai', 'tensorx', 'openai-compatible']) {
