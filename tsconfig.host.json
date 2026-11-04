@@ -26,6 +26,9 @@
       "path": "packages/web-search"
     },
     {
+      "path": "packages/image-generation"
+    },
+    {
       "path": "packages/ui-provider-settings"
     }
   ]

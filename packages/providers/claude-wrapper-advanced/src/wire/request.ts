@@ -1,5 +1,5 @@
 /** OpenAI-chat-like serialization for Claude Wrapper Advanced `/wire/v1/responses`. */
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { LlmError, offloadedImageText, requestImageHandleText } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, ImageBlock, RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ClaudeWireRequest } from './types.js'
@@ -73,7 +73,16 @@ async function inputContent(contentBlocks: readonly ContentBlock[], imageUrl: Cl
   const content: unknown[] = []
   for (const block of contentBlocks) {
     if (block.type === 'text') content.push({ type: 'text', text: block.text })
-    else if (block.type === 'image') content.push({ type: 'image_url', image_url: { url: await imageUrl((block as ImageBlock).attachment, signal) } })
+    else if (block.type === 'image') {
+      const ref = (block as ImageBlock).attachment
+      if (block.offloaded === true) {
+        content.push({ type: 'text', text: offloadedImageText(ref) })
+        continue
+      }
+      // Derive the handle from this logged occurrence, just as DSH's native adapters do.
+      content.push({ type: 'text', text: requestImageHandleText(ref, ref) })
+      content.push({ type: 'image_url', image_url: { url: await imageUrl(ref, signal) } })
+    }
     else if (block.type === 'reasoning' || block.type === 'tool-call') content.push({ type: 'text', text: embeddedText(block) })
     else throw new LlmError(`Unsupported input block ${JSON.stringify(block.type)}`, 'UNSUPPORTED_CONTENT')
   }

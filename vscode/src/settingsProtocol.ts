@@ -1,6 +1,11 @@
 /** Bounded Settings-editor messages; passwords are accepted only on explicit save. */
 import { z } from 'zod';
 import { commandSchema } from '@dsh-companion/web-search/protocol';
+import { decodeImageCommand } from '@dsh-companion/image-generation/protocol';
+const imageCommand = z.unknown().transform((value, ctx) => {
+  try { return decodeImageCommand(value); }
+  catch { ctx.addIssue({ code: 'custom', message: 'Invalid image settings command' }); return z.NEVER; }
+});
 const id = z.string().min(1).max(300);
 const name = z.string().trim().min(1).max(100);
 const revision = z.number().int().nonnegative();
@@ -20,6 +25,7 @@ const compatibleFields = { protocol: compatibleProtocolSchema.optional(), modelO
 const operation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('load') }),
   z.strictObject({ kind: z.literal('status') }),
+  z.strictObject({ kind: z.literal('images'), command: imageCommand }),
   z.strictObject({ kind: z.literal('search'), command: commandSchema }),
   z.strictObject({ kind: z.literal('saveProvider'), provider: id, revision, enabled: z.boolean(), displayName: name.optional(), baseURL, apiKey, ...compatibleFields, test: z.boolean().optional() }),
   z.strictObject({ kind: z.literal('createProvider'), family: id, displayName: name, enabled: z.boolean(), baseURL, apiKey, ...compatibleFields }),

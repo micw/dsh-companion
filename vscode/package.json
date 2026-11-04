@@ -181,6 +181,7 @@
     "@dsh-companion/chat-ui": "workspace:*",
     "@dsh-companion/provider-client": "workspace:*",
     "@dsh-companion/web-search": "workspace:*",
+    "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/remote-access": "workspace:*",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^22.0.0",

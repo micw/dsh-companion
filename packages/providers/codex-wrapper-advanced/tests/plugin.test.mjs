@@ -26,6 +26,28 @@ const model = {
 }
 
 
+test('image registration shares the enabled instance route without depending on chat catalog refresh', async () => {
+  const ctx = new Context(); const routes = new Map()
+  ctx.provide('configEditor', {})
+  ctx.provide('credentials', { resolve: async () => undefined })
+  ctx.provide('companionProviderCatalog', memoryCatalog())
+  ctx.provide('companionModelPolicy', { isEnabled: () => true })
+  ctx.provide('companionImages', { register: provider => { routes.set(provider.id, provider); return () => routes.delete(provider.id) } })
+  await ctx.plugin(LlmRuntime); await ctx.plugin(CompanionProviderAccounts)
+  const fiber = ctx.plugin({ name, inject, Config, apply }, { instances: {
+    active: { displayName: 'Images', provider: 'codex-images', enabled: true, baseURL: 'https://wrapper.example', apiKeyEnv: 'EXISTING_KEY' },
+    disabled: { displayName: 'Off', provider: 'codex-off', enabled: false, baseURL: 'https://wrapper.example', apiKeyEnv: 'DISABLED_KEY' },
+  } })
+  try {
+    await fiber; await waitFor(() => routes.size === 1)
+    assert.equal(routes.get('codex-images').accountProvider, 'codex-images')
+    assert.equal(routes.get('codex-images').model, 'gpt-image-2')
+    assert.deepEqual(routes.get('codex-images').operations, ['generate', 'edit'])
+    assert.deepEqual(ctx.llm.listProviders(), [])
+    await fiber.dispose(); assert.equal(routes.size, 0)
+  } finally { await ctx.fiber.dispose() }
+})
+
 test('defaults to zero instances', () => {
   assert.deepEqual({ ...Config({}).instances.get() }, {})
   assert.deepEqual([...Config({}).retiredInstanceIds.get()], [])

@@ -1,6 +1,6 @@
 /** Serialization from immutable DSH requests to the wrapper Responses vocabulary. */
 
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { LlmError, offloadedImageText, requestImageHandleText } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, ImageBlock, Message, RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { CodexWireRequest } from './types.js'
@@ -211,9 +211,17 @@ async function inputContent(
       case 'text':
         content.push({ type: 'input_text', text: block.text })
         break
-      case 'image':
-        content.push({ type: 'input_image', image_url: await imageUrl((block as ImageBlock).attachment, signal) })
+      case 'image': {
+        const ref = (block as ImageBlock).attachment
+        if (block.offloaded === true) {
+          content.push({ type: 'input_text', text: offloadedImageText(ref) })
+          break
+        }
+        // Derive the handle from this logged occurrence, just as DSH's native adapters do.
+        content.push({ type: 'input_text', text: requestImageHandleText(ref, ref) })
+        content.push({ type: 'input_image', image_url: await imageUrl(ref, signal) })
         break
+      }
       case 'reasoning':
       case 'tool-call':
         content.push({ type: 'input_text', text: embeddedAssistantText(block) })

@@ -48,6 +48,18 @@
           && text(e.failure.message, 200) && integer(e.failure.failedAt) && (e.failure.blockedUntil === null || integer(e.failure.blockedUntil))
           && ['provider', 'default', 'manual'].includes(e.failure.retrySource))));
   }
+  function imagesValid(value) {
+    return record(value) && keys(value, ['routes', 'enabledRoutes'])
+      && Array.isArray(value.routes) && value.routes.length <= 32
+      && new Set(value.routes.map(r => r?.id)).size === value.routes.length
+      && value.routes.every(r => record(r) && keys(r, ['id', 'displayName', 'accountProvider', 'model', 'operations'])
+        && text(r.id) && text(r.displayName) && text(r.accountProvider) && r.model === 'gpt-image-2'
+        && Array.isArray(r.operations) && r.operations.length > 0 && r.operations.length <= 2
+        && new Set(r.operations).size === r.operations.length && r.operations.every(o => ['generate', 'edit'].includes(o)))
+      && Array.isArray(value.enabledRoutes) && value.enabledRoutes.length <= 32
+      && new Set(value.enabledRoutes).size === value.enabledRoutes.length
+      && value.enabledRoutes.every(id => text(id));
+  }
   function versionValid(value) {
     return record(value) && keys(value, ['installedVersion', 'target', 'channel', 'phase', 'available', 'canInstall', 'blockedReason', 'progress', 'message'])
       && text(value.installedVersion) && text(value.target) && ['master', 'stable'].includes(value.channel)
@@ -68,7 +80,7 @@
       && ['disabled', 'waiting-runtime', 'connecting', 'connected', 'retrying', 'error'].includes(value.state);
   }
   function restoredView(value) {
-    if (!record(value) || !['models', 'search', 'remote', 'version'].includes(value.category)) return { category: 'models' };
+    if (!record(value) || !['models', 'search', 'images', 'remote', 'version'].includes(value.category)) return { category: 'models' };
     return { category: value.category, ...(['models', 'search'].includes(value.category) && text(value.id) ? { id: value.id } : {}),
       ...(Number.isFinite(value.scroll) && value.scroll >= 0 ? { scroll: Math.min(value.scroll, 1000000) } : {}) };
   }
@@ -81,5 +93,5 @@
     const until = entry.failure.blockedUntil;
     return `${reason} · ${until === null ? 'manual retry required' : until <= now ? 'eligible for retry' : `retry in ${Math.ceil((until - now) / 60000)} min`}`;
   }
-  globalThis.dshCompanionSettingsState = { modelOverridesValid, modelsValid, searchValid, versionValid, remoteValid, restoredView, searchSummary };
+  globalThis.dshCompanionSettingsState = { modelOverridesValid, modelsValid, searchValid, imagesValid, versionValid, remoteValid, restoredView, searchSummary };
 })();

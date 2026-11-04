@@ -1,7 +1,7 @@
 /* Standalone settings presentation. Runtime values are read-only snapshots; drafts remain ephemeral. */
 (() => {
   const vscode = acquireVsCodeApi();
-  const { modelOverridesValid, modelsValid, searchValid, versionValid, remoteValid, restoredView, searchSummary } = globalThis.dshCompanionSettingsState;
+  const { modelOverridesValid, modelsValid, searchValid, imagesValid, versionValid, remoteValid, restoredView, searchSummary } = globalThis.dshCompanionSettingsState;
   const content = document.getElementById('content');
   const connection = document.getElementById('connection');
   let view = restoredView(vscode.getState());
@@ -15,6 +15,7 @@
     if (view.category === 'version') render();
   }
   let remote; let remotePending; let remoteStatus; let remoteTimer; let remoteDraftRevision; let remoteStale = false; let remoteUncertain = false;
+  let images; let imageBusy = false; let imageUnavailable = false; let imageUncertain = false;
   let models; let search; let phase = 'connecting'; let generation = 0; let loaded = false;
   let dirty = false; let nextRequest = 0; let saveDraft; let form; let formBusy = false;
   let notice; let rows = new Map(); let modelRows = new Map();
@@ -53,6 +54,7 @@
     content.scrollTop = scrolls.get(view.category + ':' + (view.id ?? '')) ?? target.scroll ?? 0;
     persist();
     if (view.category === 'version') versionRequest('load');
+    if (view.category === 'images') loadImages();
     remotePolling(); if (view.category === 'remote') remoteRequest({ kind: 'load' });
     else if (!loaded && phase === 'connected') load();
   }
@@ -62,18 +64,75 @@
     rows = new Map(); modelRows = new Map(); form = undefined; saveDraft = undefined; filterInput = undefined; filterSelect = undefined;
     content.replaceChildren();
     for (const tab of document.querySelectorAll('[data-category]')) tab.setAttribute('aria-current', tab.dataset.category === view.category ? 'page' : 'false');
-    const head = element('div', undefined, 'section-heading'); head.append(element('h2', view.category === 'models' ? 'Models' : view.category === 'version' ? 'Version' : view.category === 'remote' ? 'Remote' : 'Web Search'));
+    const head = element('div', undefined, 'section-heading'); head.append(element('h2', view.category === 'images' ? 'Image generation' : view.category === 'models' ? 'Models' : view.category === 'version' ? 'Version' : view.category === 'remote' ? 'Remote' : 'Web Search'));
     if (view.category === 'models') head.append(button('Refresh', () => {
       if (phase !== 'connected') { vscode.postMessage({ type: 'settingsReconnect' }); return; }
       if (dirty) { navigate({ ...view }); return; }
       load();
     })); content.append(head);
     notice = element('p', '', 'notice'); notice.setAttribute('role', 'status'); content.append(notice);
+    if (view.category === 'images') { renderImages(); return; }
     if (view.category === 'version') { renderVersion(); return; }
     if (view.category === 'remote') { renderRemote(); return; }
     if (!loaded) { notice.textContent = phase === 'connected' ? 'Loading settings…' : 'Connecting to DSH…'; return; }
     if (view.category === 'models') renderModels(); else renderSearch();
     controls();
+  }
+  function loadImages() {
+    if (imageBusy || phase !== 'connected') return;
+    imageBusy = true;
+    request({ kind: 'images', command: { kind: 'list' } }, result => {
+      imageBusy = false; imageUnavailable = !imagesValid(result.images);
+      if (!imageUnavailable) { images = result.images; imageUncertain = false; if (view.category === 'images') setDirty(false); }
+      if (view.category === 'images') render();
+    }, () => { imageBusy = false; imageUnavailable = true; if (view.category === 'images') render(); });
+  }
+  function renderImages() {
+    content.append(button('Refresh', () => {
+      if (dirty && !imageUncertain) { navigate({ category: 'images' }); return; }
+      loadImages();
+    }));
+    if (!images || imageUnavailable) {
+      notice.textContent = imageUnavailable ? 'Image generation settings are unavailable in this Runtime. A newer Runtime will be used on a future activation.' : 'Loading image generation settings…'; return;
+    }
+    content.append(element('p', 'Enable image routes and arrange their priority. Disabled by default. Connections share their existing provider account and budget. No automatic failover occurs after dispatch.'));
+    if (imageUncertain) notice.textContent = 'The save outcome is unknown. Refresh before saving again.';
+    const ordered = [...images.enabledRoutes, ...images.routes.map(r => r.id).filter(id => !images.enabledRoutes.includes(id))];
+    let selected = [...images.enabledRoutes];
+    beginForm('Available image routes');
+    const host = element('div'); form.append(host);
+    const paint = () => {
+      host.replaceChildren();
+      for (const id of [...selected, ...ordered.filter(id => !selected.includes(id))]) {
+        const route = images.routes.find(r => r.id === id);
+        const row = element('article', undefined, 'summary-row');
+        const label = element('label'); const check = element('input'); check.type = 'checkbox'; check.checked = selected.includes(id);
+        check.addEventListener('change', () => { selected = check.checked ? [...selected, id] : selected.filter(value => value !== id); setDirty(true); paint(); });
+        label.append(check, element('span', route ? `${route.displayName} · ${route.model}` : `Unavailable route · ${id}`));
+        const details = element('p', route ? `${route.id} · ${route.accountProvider} · ${route.operations.map(o => o === 'generate' ? 'Generate' : 'Edit').join(' / ')}` : 'This route is no longer available. Disable it before saving.');
+        const actions = element('div', undefined, 'row-actions');
+        for (const [title, delta] of [['Move up', -1], ['Move down', 1]]) {
+          const index = selected.indexOf(id); const move = button(title, () => { const next = index + delta; [selected[index], selected[next]] = [selected[next], selected[index]]; setDirty(true); paint(); });
+          move.dataset.readonly = String(index < 0 || index + delta < 0 || index + delta >= selected.length); actions.append(move);
+        }
+        row.append(label, details, actions); host.append(row);
+      }
+      controls();
+    };
+    paint();
+    const save = () => {
+      if (phase !== 'connected' || imageBusy || imageUncertain) { vscode.postMessage({ type: 'settingsSaveRejected' }); return; }
+      const owner = form;
+      imageBusy = true; formBusy = true; controls();
+      request({ kind: 'images', command: { kind: 'configure', routes: selected } }, result => {
+        imageBusy = false; formBusy = false;
+        if (!imagesValid(result.images)) { imageUncertain = true; controls(); showError('Image settings response was invalid. Refresh before saving again.'); vscode.postMessage({ type: 'settingsSaveRejected' }); return; }
+        images = result.images;
+        if (view.category === 'images' && owner === form) { setDirty(false); render(); }
+      }, () => { imageBusy = false; formBusy = false; imageUncertain = true; controls(); showError('Image settings could not be confirmed. Refresh before saving again.'); vscode.postMessage({ type: 'settingsSaveRejected' }); });
+    };
+    const actions = element('div', undefined, 'toolbar'); actions.append(button('Save', save), button('Discard', () => navigate({ category: 'images' }))); form.append(actions);
+    saveDraft = save; form.addEventListener('submit', e => { e.preventDefault(); save(); }); controls();
   }
   function remotePolling() {
     clearInterval(remoteTimer); remoteTimer = undefined;
@@ -405,7 +464,7 @@
     if (!search.entries.length) notice.textContent = 'No search access configured. Add a Brave or Exa access.';
     controls();
   }
-  function patch() { if (['version', 'remote'].includes(view.category) || !loaded) return; if (view.category === 'models') patchModels(); else patchSearch(); controls(); }
+  function patch() { if (['images', 'version', 'remote'].includes(view.category) || !loaded) return; if (view.category === 'models') patchModels(); else patchSearch(); controls(); }
   window.addEventListener('message', ({ data: message }) => {
     if (!message || typeof message !== 'object') return;
     if (['remoteSettingsState', 'remoteSettingsFailed'].includes(message.type)) {
@@ -447,6 +506,7 @@
         for (const r of requests.values()) { clearTimeout(r.timer); r.failure?.(); } requests.clear(); loadingRequest = undefined; statusPending = false;
       }
       remoteControls(); if (phase === 'connected' && view.category === 'remote') remoteRequest({ kind: 'load' });
+      if (phase === 'connected' && view.category === 'images') loadImages();
       controls(); if (phase === 'connected' && view.category !== 'remote' && (changed || !loaded)) load(); else if (!loaded && !['version', 'remote'].includes(view.category)) render(); return;
     }
     if (message.type === 'settingsDiscardResult') {

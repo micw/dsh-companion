@@ -32,6 +32,9 @@
     - id: dsh-companion-web-search
       name: '@dsh-companion/web-search'
 
+    - id: dsh-companion-image-generation
+      name: '@dsh-companion/image-generation'
+
     - id: dsh-companion-provider-catalog
       name: '@dsh-companion/provider-catalog'
 

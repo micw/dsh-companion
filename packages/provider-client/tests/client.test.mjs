@@ -22,9 +22,11 @@ test('mounts all generated Remote contributions and disposes them in reverse ord
     '@dsh-companion/session-title',
     '@dsh-companion/web-search',
     '@dsh-companion/remote-access',
+    '@dsh-companion/image-generation',
   ])
   await dispose()
   assert.deepEqual(disposed, [
+    '@dsh-companion/image-generation',
     '@dsh-companion/remote-access',
     '@dsh-companion/web-search',
     '@dsh-companion/session-title',
@@ -56,6 +58,7 @@ test('emits a self-registering lazy-CJS browser artifact with codecs inlined', a
   assert.match(bundle, /companionProviderAccounts\/refresh/u)
   assert.match(bundle, /companionSessionTitle\/refreshTitle/u)
   assert.match(bundle, /companionWebSearch\/manage/u)
+  assert.match(bundle, /companionImages\/manage/u)
   assert.doesNotMatch(bundle, /^import\s/mu)
   assert.doesNotMatch(bundle, /require\("zod"\)/u)
 

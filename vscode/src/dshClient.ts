@@ -1482,6 +1482,21 @@ export class DshClient {
     return decodeSearchSnapshot(unwrapCanonicalResult(value, 'companionWebSearch.manage'));
   }
 
+  /** Image routing is global Runtime configuration, independent of the Chat model catalog. */
+  async listImageProviders(): Promise<import('@dsh-companion/image-generation/protocol').ImageSnapshot> {
+    return this.imageProviders({ kind: 'list' });
+  }
+
+  async configureImageProviders(routes: string[]): Promise<import('@dsh-companion/image-generation/protocol').ImageSnapshot> {
+    return this.imageProviders({ kind: 'configure', routes });
+  }
+
+  private async imageProviders(command: import('@dsh-companion/image-generation/protocol').ImageCommand): Promise<import('@dsh-companion/image-generation/protocol').ImageSnapshot> {
+    const { decodeImageCommand, decodeImageSnapshot } = await import('@dsh-companion/image-generation/protocol');
+    const result = await callCanonicalRemote(this.requireCanonical().graph, 'companionImages', 'manage', decodeImageCommand(command));
+    return decodeImageSnapshot(unwrapCanonicalResult(result, 'companionImages.manage'));
+  }
+
   /** Manages runtime-owned remote access; responses contain status, never credential values. */
   async remoteAccess(command: RemoteCommand): Promise<RemoteSnapshot> {
     const result = await callCanonicalRemote(this.requireCanonical().graph, 'companionRemoteAccess', 'manage', decodeRemoteCommand(command));

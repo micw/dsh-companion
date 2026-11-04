@@ -7,6 +7,7 @@ import { mountCompanionProviderRemotes } from '../runtime.js'
 export type {} from '@dsh-companion/provider-account/remote'
 export type {} from '@dsh-companion/provider-catalog/remote'
 export type {} from '@dsh-companion/web-search/remote'
+export type {} from '@dsh-companion/image-generation/remote'
 export type {
   CompanionProviderAccountRemoteSnapshot,
 } from '@dsh-companion/provider-account/types'

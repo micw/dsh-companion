@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-tool-session-query": "link:../../../deepseek-harness/packages/session-query/tool-session-query",
+    "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/model-policy": "workspace:*",
     "@dsh-companion/provider-account": "workspace:*",
     "@dsh-companion/provider-catalog": "workspace:*",

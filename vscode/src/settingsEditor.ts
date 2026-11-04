@@ -207,7 +207,7 @@ function settingsHtml(webview: vscode.Webview, root: vscode.Uri): string {
 <meta name="viewport" content="width=device-width, initial-scale=1.0"><link rel="stylesheet" href="${uri('settings-editor.css')}">
 <title>DSH Companion Settings</title></head><body>
 <header><h1>DSH Companion Settings</h1><span id="connection" role="status">Connecting to DSH…</span></header>
-<div id="layout"><nav aria-label="Settings categories"><button data-category="models" aria-current="page">Models</button><button data-category="search">Web Search</button><button data-category="remote">Remote</button><button data-category="version">Version</button></nav>
+<div id="layout"><nav aria-label="Settings categories"><button data-category="models" aria-current="page">Models</button><button data-category="search">Web Search</button><button data-category="images">Image generation</button><button data-category="remote">Remote</button><button data-category="version">Version</button></nav>
 <main id="content"><p>Connecting to DSH…</p></main></div>
 <script nonce="${nonce}" src="${uri('settings-state.js')}"></script><script nonce="${nonce}" src="${uri('settings-editor.js')}"></script></body></html>`;
 }

@@ -36,6 +36,8 @@ import type {
   CompanionProviderId as CompanionProviderRouteId,
 } from '@dsh-companion/provider-catalog'
 import { CompanionProviderId } from '@dsh-companion/provider-catalog'
+import type {} from '@dsh-companion/image-generation'
+import { CodexImageAdapter } from './image.js'
 import { CodexAccountProjection } from './account.js'
 import { CodexWrapperAdvancedAdapter } from './adapter.js'
 import type { CodexAdapterGeneration } from './adapter.js'
@@ -185,6 +187,9 @@ class CodexWrapperAdvancedInstanceRuntime {
   private generationQueue: Promise<void> = Promise.resolve()
   private epoch = 0
   private disposed = false
+  private imageRegistration: (() => void) | undefined
+  private imageScope: (() => void) | undefined
+  private syncImages: (() => void) | undefined
   private readonly adapter: CodexWrapperAdvancedAdapter
 
   constructor(private readonly ctx: Context, config: ResolvedInstanceConfig) {
@@ -202,6 +207,28 @@ class CodexWrapperAdvancedInstanceRuntime {
       },
       modelEnabled: (provider, model) => this.ctx.companionModelPolicy.isEnabled(provider, model, CODEX_WRAPPER_ADVANCED_PROVIDER),
     })
+    const imageFiber = ctx.inject(['companionImages'], child => {
+      const sync = (): void => {
+        this.imageRegistration?.()
+        this.imageRegistration = undefined
+        if (this.disposed || !this.config.enabled) return
+        const adapter = new CodexImageAdapter({ connection: async () => {
+          if (this.disposed || !this.config.enabled) throw new Error('Image account is unavailable')
+          const credential = await this.ctx.credentials.resolve(this.config.apiKeyEnv)
+          if (credential === undefined) throw new Error('Image account credential is unavailable')
+          return { baseURL: this.config.baseURL, apiKey: assertUsableApiKey(credential.value, 'provider-codex-wrapper-advanced', this.config.apiKeyEnv) }
+        } })
+        this.imageRegistration = child.companionImages.register({
+          id: this.config.provider, accountProvider: this.config.provider,
+          displayName: this.config.displayName, model: 'gpt-image-2', operations: ['generate', 'edit'],
+          run: (request, signal) => adapter.run(request, signal),
+        })
+      }
+      this.syncImages = sync
+      sync()
+      child.effect(() => () => { this.imageRegistration?.(); this.imageRegistration = undefined; this.syncImages = undefined })
+    })
+    this.imageScope = () => { void imageFiber.dispose() }
     this.warm()
   }
 
@@ -212,6 +239,7 @@ class CodexWrapperAdvancedInstanceRuntime {
     if (JSON.stringify(config) === JSON.stringify(this.config)) return
     this.epoch += 1
     this.config = config
+    this.syncImages?.()
     this.disposeSources()
     this.syncRoute(false)
     this.warm()
@@ -326,6 +354,10 @@ class CodexWrapperAdvancedInstanceRuntime {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.imageScope?.()
+    this.imageScope = undefined
+    this.imageRegistration?.()
+    this.imageRegistration = undefined
     this.epoch += 1
     this.adapterRegistration?.()
     this.adapterRegistration = undefined

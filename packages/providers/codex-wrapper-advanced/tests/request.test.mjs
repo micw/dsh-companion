@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { offloadedImageText, requestImageHandleText } from '@deepseek-ai/dsh-llm'
+
+const attachment = { attachmentId: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png', width: 640, height: 480, bytes: 123 }
 import { serializeCodexWireRequest } from '../lib/index.js'
 
 const base = {
@@ -19,7 +22,7 @@ test('serializes instructions, multimodal user input, non-strict tools, and stab
       message('system', [{ type: 'text', text: 'System instructions.' }], { kind: 'plugin', plugin: 'system' }),
       message('user', [
         { type: 'text', text: 'Inspect this.' },
-        { type: 'image', attachment: { id: 'image-data', mediaType: 'image/png' } },
+        { type: 'image', attachment: { ...attachment, id: 'image-data' } },
       ], { kind: 'user' }),
     ],
   }, { wireModel: 'gpt-5.6-sol', imageUrl })
@@ -31,6 +34,7 @@ test('serializes instructions, multimodal user input, non-strict tools, and stab
       role: 'user',
       content: [
         { type: 'input_text', text: 'Inspect this.' },
+        { type: 'input_text', text: requestImageHandleText(attachment, attachment) },
         { type: 'input_image', image_url: 'data:image/png;base64,image-data' },
       ],
     }],
@@ -186,3 +190,48 @@ function message(role, content, source) {
   nextMessage += 1
   return { id: `${role}-${String(nextMessage)}`, role, content, source }
 }
+
+
+test('keeps canonical image IDs beside each occurrence across request restore', async () => {
+  const first = { ...attachment, name: 'first.png' }
+  const second = { ...attachment, attachmentId: `sha256:${'b'.repeat(64)}`, name: 'second.png' }
+  const reused = { ...first, name: 'same bytes, another occurrence.png' }
+  const request = {
+    provider: 'codex-wrapper-advanced', model: 'model',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'Compare these images.' },
+        { type: 'image', attachment: first }, { type: 'image', attachment: second }] },
+      { role: 'tool', toolCallId: 'read-image', content: [
+        { type: 'text', text: 'Read image result' }, { type: 'image', attachment: reused }] },
+    ],
+  }
+  const original = structuredClone(request)
+  const seen = []
+  const options = { wireModel: 'model', imageUrl: async ref => {
+    seen.push(ref)
+    return 'data:image/png;base64,AA=='
+  } }
+  const body = await serializeCodexWireRequest(request, options)
+  assert.deepEqual(request, original)
+  assert.deepEqual(body, await serializeCodexWireRequest(JSON.parse(JSON.stringify(request)), options))
+  const [user, tool] = body.input.map(message => message.content ?? message.output)
+  assert.equal(user[1].type, 'input_text')
+  assert.equal(user[1].text, requestImageHandleText(first, first))
+  assert.match(user[1].text, /sha256:a{64}/u)
+  assert.equal(user[2].type, 'input_image')
+  assert.equal(user[3].text, requestImageHandleText(second, second))
+  assert.match(user[3].text, /sha256:b{64}/u)
+  assert.equal(user[4].type, 'input_image')
+  assert.equal(tool[1].text, requestImageHandleText(reused, reused))
+  assert.equal(tool[2].type, 'input_image')
+  assert.deepEqual(seen.slice(0, 3), [first, second, reused])
+})
+
+
+test('keeps offloaded image identities without loading or sending their pixels', async () => {
+  const body = await serializeCodexWireRequest({
+    provider: 'codex-wrapper-advanced', model: 'model',
+    messages: [{ role: 'user', content: [{ type: 'image', attachment, offloaded: true }] }],
+  }, { wireModel: 'model', imageUrl: async () => { throw new Error('Offloaded pixels must not be read') } })
+  assert.deepEqual(body.input[0].content, [{ type: 'input_text', text: offloadedImageText(attachment) }])
+})

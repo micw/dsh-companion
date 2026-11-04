@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "link:../../../../deepseek-harness/vendor/schemastery",
+    "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/model-policy": "workspace:*",
     "@dsh-companion/provider-account": "workspace:*",
     "@dsh-companion/provider-catalog": "workspace:*",

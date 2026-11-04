@@ -2,7 +2,7 @@
 import type { DshClient } from './dshClient';
 import type { SettingsRequest } from './settingsProtocol';
 export type SettingsClient = Pick<DshClient, 'providerSettings' | 'searchSettings' | 'updateProviderSettings'
-  | 'testProviderConnection' | 'createProviderInstance' | 'deleteProviderInstance' | 'setProviderModelsEnabled'>;
+  | 'listImageProviders' | 'configureImageProviders' | 'testProviderConnection' | 'createProviderInstance' | 'deleteProviderInstance' | 'setProviderModelsEnabled'>;
 export async function executeSettingsOperation(
   client: SettingsClient, operation: SettingsRequest['operation'], confirmRemoval: (name: string) => Promise<boolean>,
 ): Promise<object> {
@@ -11,6 +11,8 @@ export async function executeSettingsOperation(
       const [models, search] = await Promise.all([client.providerSettings(), client.searchSettings({ kind: 'list' })]);
       return { models, search };
     }
+    case 'images': return { images: operation.command.kind === 'list'
+      ? await client.listImageProviders() : await client.configureImageProviders(operation.command.routes) };
     case 'status': return { search: await client.searchSettings({ kind: 'list' }) };
     case 'search': {
       if (operation.command.kind === 'remove' && !await confirmRemoval('this search access')) return { cancelled: true };

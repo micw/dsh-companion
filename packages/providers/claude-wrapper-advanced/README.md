@@ -37,7 +37,7 @@ The provider adds no prompt or tools of its own. It forwards DSH messages, syste
 
 ### Token effect
 
-No fixed addition; request size follows the forwarded Session content.
+No fixed addition; request size follows the forwarded Session content. Each image occurrence gains DSH's canonical attachment handle immediately before its image, including its existing attachment ID and preview dimensions. These deterministic labels derive from logged attachment references without changing Session history or creating another image inventory. Offloaded images retain DSH's text placeholder instead of sending pixels.
 
 ### KV Cache effect
 

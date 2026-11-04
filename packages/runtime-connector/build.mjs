@@ -10,6 +10,7 @@ const shared = {
   alias: {
     '@dsh-companion/provider-client/runtime': './src/provider-remotes.ts',
     '@dsh-companion/web-search/protocol': '../../packages/web-search/src/protocol.ts',
+    '@dsh-companion/image-generation/protocol': '../../packages/image-generation/src/protocol.ts',
     '@dsh-companion/remote-access/protocol': '../../packages/remote-access/src/protocol.ts',
   },
 };
