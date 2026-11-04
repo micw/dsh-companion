@@ -130,6 +130,17 @@
       "affectedModules": [
         "@deepseek-ai/dsh-api-session-controller"
       ]
+    },
+    {
+      "id": "explicit-title-refresh-route",
+      "file": "patches/0012-explicit-title-refresh-route.patch",
+      "sha256": "387b6f44c7646870e47b271a230be01506619489e26ab33b993f70adce8f3548",
+      "assessment": "patches/explicit-title-refresh-route.md",
+      "upstreamDiscussion": null,
+      "affectedModules": [
+        "@deepseek-ai/dsh-session-title",
+        "@deepseek-ai/dsh-tool-cordis"
+      ]
     }
   ]
 }

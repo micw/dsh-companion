@@ -6,6 +6,8 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import CompanionSessionTitle from '../lib/index.js'
 import remote from '../lib/typert.remote-client.js'
+// Exercise DSH's actual durable selection fold, not a Companion-owned substitute.
+import { installModelSelectionProjection } from '../../../../deepseek-harness/packages/api/session-controller/lib/types/model-selection-projection.js'
 
 test('generated Remote descriptor validates arguments, title, and cancellation', () => {
   assert.equal(remote.package, '@dsh-companion/session-title')
@@ -29,6 +31,7 @@ async function fixture() {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
+  installModelSelectionProjection(ctx)
   await ctx.plugin(SessionTitleService, config)
   await ctx.plugin(CompanionSessionTitle)
   return ctx
@@ -89,4 +92,120 @@ test('prepares an inherited user title without changing the source title', async
   assert.equal(child.seq, seq)
   await assert.rejects(ctx.companionSessionTitle.prepareForkTitle('source', signal), /ordinary fork/u)
   await ctx.fiber.dispose()
+})
+
+for (const restored of [false, true]) {
+  test(`explicit refresh uses pending model selection without a new prompt (restored: ${restored})`, async () => {
+    const original = await fixture()
+    const source = original.sessions.create(SessionId('selected-route'))
+    source.append('turn/start', { turn: 1 })
+    source.append('user/message', {
+      id: 'restore-route-message', role: 'user',
+      content: [{ type: 'text', text: 'Refresh this old conversation title' }], source: { kind: 'user' },
+    }, { surfaceOp: 'append' })
+    source.append('request/header', { header: { config: { provider: 'old-provider', model: 'old-model' } }, reason: 'initial' })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    source.append('model/selection', { provider: 'selected-provider', model: 'selected-model', reasoningEffort: 'high' })
+    const events = source.snapshotEvents()
+    const ctx = restored ? await fixture() : original
+    const session = restored ? ctx.sessions.create(source.id, { seed: events, meta: source.header }) : source
+    const before = ctx.sessionProjections.stateOf(session, 'modelSelection')
+    const requestCount = session.snapshotEvents().filter(event => event.type === 'request/header').length
+    const seen = []
+    ctx.sessionTitle.register({
+      id: 'route-test', automatic: 'first-prompt',
+      async generate(request) {
+        seen.push(request.route)
+        return { title: 'Selected model title', messageSeqs: request.messages.map(message => message.seq), model: request.route }
+      },
+    })
+    try {
+      assert.equal(await ctx.companionSessionTitle.refreshTitle(session.id, new AbortController().signal), 'Selected model title')
+      assert.deepEqual(seen, [{ provider: 'selected-provider', model: 'selected-model' }])
+      assert.deepEqual(ctx.sessionProjections.stateOf(session, 'modelSelection'), before)
+      assert.equal(session.snapshotEvents().filter(event => event.type === 'request/header').length, requestCount)
+      assert.deepEqual(session.requestHeader().config, { provider: 'old-provider', model: 'old-model' })
+    } finally {
+      await ctx.fiber.dispose()
+      if (restored) await original.fiber.dispose()
+    }
+  })
+}
+
+test('a later mismatching request header does not consume pending intent after restore', async () => {
+  const original = await fixture()
+  const restored = await fixture()
+  try {
+    const source = original.sessions.create(SessionId('in-flight-route'))
+    source.append('user/message', {
+      id: 'in-flight-prompt', role: 'user',
+      content: [{ type: 'text', text: 'An existing conversation' }], source: { kind: 'user' },
+    }, { surfaceOp: 'append' })
+    source.append('model/selection', { provider: 'selected-provider', model: 'selected-model' })
+    source.append('request/header', { header: { config: { provider: 'in-flight-provider', model: 'in-flight-model' } }, reason: 'initial' })
+    const session = restored.sessions.create(source.id, { seed: source.snapshotEvents(), meta: source.header })
+    let route
+    restored.sessionTitle.register({ id: 'in-flight-test', automatic: 'first-prompt', async generate(request) {
+      route = request.route
+      return { title: 'Pending intent title', messageSeqs: request.messages.map(message => message.seq) }
+    } })
+    const before = restored.sessionProjections.stateOf(session, 'modelSelection')
+    await restored.companionSessionTitle.refreshTitle(session.id, new AbortController().signal)
+    assert.deepEqual(route, { provider: 'selected-provider', model: 'selected-model' })
+    assert.deepEqual(restored.sessionProjections.stateOf(session, 'modelSelection'), before)
+    assert.deepEqual(before.pending, route)
+    assert.deepEqual(before.lastUsed, { provider: 'in-flight-provider', model: 'in-flight-model' })
+  } finally {
+    await restored.fiber.dispose()
+    await original.fiber.dispose()
+  }
+})
+
+test('selection without a request header supplies the explicit title route', async () => {
+  const ctx = await fixture()
+  try {
+    const session = ctx.sessions.create(SessionId('selected-no-header'))
+    session.append('user/message', {
+      content: [{ type: 'text', text: 'Imported prompt without a request header' }], source: { kind: 'user' },
+    }, { surfaceOp: 'append' })
+    session.append('model/selection', { provider: 'selected-provider', model: 'selected-model' })
+    let route
+    ctx.sessionTitle.register({ id: 'no-header-test', automatic: 'first-prompt', async generate(request) {
+      route = request.route
+      return { title: 'Selected title', messageSeqs: request.messages.map(message => message.seq) }
+    } })
+    await ctx.companionSessionTitle.refreshTitle(session.id, new AbortController().signal)
+    assert.deepEqual(route, { provider: 'selected-provider', model: 'selected-model' })
+    assert.equal(session.requestHeader(), undefined)
+  } finally { await ctx.fiber.dispose() }
+})
+
+test('refresh retains the last-used model when there is no pending selection', async () => {
+  const ctx = await fixture()
+  try {
+    const session = ctx.sessions.create(SessionId('last-used-route'))
+    session.append('user/message', {
+      content: [{ type: 'text', text: 'Existing conversation' }], source: { kind: 'user' },
+    }, { surfaceOp: 'append' })
+    session.append('request/header', { header: { config: { provider: 'last-provider', model: 'last-model' } }, reason: 'initial' })
+    let route
+    ctx.sessionTitle.register({ id: 'last-used-test', automatic: 'first-prompt', async generate(request) {
+      route = request.route
+      return { title: 'Existing route title', messageSeqs: request.messages.map(message => message.seq) }
+    } })
+    await ctx.companionSessionTitle.refreshTitle(session.id, new AbortController().signal)
+    assert.deepEqual(route, { provider: 'last-provider', model: 'last-model' })
+  } finally { await ctx.fiber.dispose() }
+})
+
+test('refresh fails explicitly when the authoritative selection projection is absent', async () => {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SessionTitleService, config)
+  await ctx.plugin(CompanionSessionTitle)
+  try {
+    ctx.sessions.create(SessionId('missing-projection'))
+    await assert.rejects(ctx.companionSessionTitle.refreshTitle('missing-projection', new AbortController().signal), /model-selection projection is unavailable/u)
+  } finally { await ctx.fiber.dispose() }
 })

@@ -39,6 +39,7 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
     'reproducible-sea-bootstrap',
     'reuse-unchanged-live-search-observations',
     'search-api-lookahead',
+    'explicit-title-refresh-route',
   ]);
 });
 

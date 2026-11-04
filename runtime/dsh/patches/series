@@ -9,3 +9,4 @@
 0009-reproducible-sea-bootstrap.patch
 0010-reuse-unchanged-live-search-observations.patch
 0011-search-api-lookahead.patch
+0012-explicit-title-refresh-route.patch

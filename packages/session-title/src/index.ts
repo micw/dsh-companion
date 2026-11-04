@@ -3,6 +3,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import '@deepseek-ai/dsh-session-title'
+import '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -12,13 +14,13 @@ declare module '@deepseek-ai/cordis' {
 
 /** Exposes explicit title regeneration without retaining a second title state. */
 export class CompanionSessionTitle extends TypertRemoteService {
-  static inject = ['sessions', 'sessionTitle']
+  static inject = ['sessions', 'sessionTitle', 'sessionProjections']
 
   constructor(ctx: Context) {
     super(ctx, 'companionSessionTitle')
   }
 
-  /** Refresh only an existing live session; absent sessions have no title to refresh. */
+  /** Refresh a live session with its durable next-request model selection, without consuming that selection. */
   @Remote('refreshTitle')
   async refreshTitle(sessionId: string, signal: AbortSignal): Promise<string | undefined> {
     signal.throwIfAborted()
@@ -27,7 +29,11 @@ export class CompanionSessionTitle extends TypertRemoteService {
     }
     const session = this.ctx.sessions.get(SessionId(sessionId))
     if (session === undefined) throw new Error(`Session ${JSON.stringify(sessionId)} is not live`)
-    const snapshot = await this.ctx.sessionTitle.refresh(session, signal)
+    const selection = this.ctx.sessionProjections.stateOf(session, 'modelSelection')
+    if (selection === undefined) throw new Error('The DSH model-selection projection is unavailable')
+    const next = selection.pending ?? selection.lastUsed
+    const route = next === null ? undefined : { provider: next.provider, model: next.model }
+    const snapshot = await this.ctx.sessionTitle.refresh(session, signal, route)
     return snapshot?.title
   }
 
