@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ProviderDetailsView } from '../lib/types/client/ProviderDetails.js'
+import { ProviderDetailsView, modelEnabled } from '../lib/types/client/ProviderDetails.js'
 import { apply } from '../lib/types/client/index.js'
 import { en } from '../lib/types/client/locales.js'
 
@@ -29,6 +29,7 @@ test('registers under the provider settings namespace and reads both Host author
     },
     remote: {
       settings: settings.service,
+      llm: nativeService(),
       credentials: {
         async set(ref, value) { credentials.push({ ref, value }); return { ok: true, value: undefined } },
       },
@@ -43,31 +44,29 @@ test('registers under the provider settings namespace and reads both Host author
     },
   }
   apply(ctx)
-  assert.deepEqual(registrations.map(item => item.options.key), [
-    'dsh-companion-openrouter',
-    'dsh-companion-codex-wrapper-advanced',
-    'dsh-companion-claude-wrapper-advanced',
-  ])
-  const registered = registrations[1]
+  await Promise.resolve()
+  assert.deepEqual(registrations.map(item => item.options.key), ['sample-family-settings'])
+  const registered = registrations[0]
   assert.equal(registered.options.name, 'settings.models.provider-card')
   assert.equal(registered.options.locale, 'dsh-companion.provider-settings')
   assert.equal(typeof registered.component, 'function')
   const operations = registered.options.inject()
   assert.deepEqual(await operations.load(provider), { catalog, account })
-  assert.deepEqual(await operations.loadConfiguration(), {
+  assert.deepEqual(await operations.loadConfiguration(provider), {
     status: 'ready',
     writable: true,
+    familyId: 'sample-family',
     providerRevision: 1,
     policyRevision: 1,
-    provider: { enabled: true, apiKeyEnv: 'CODEX_WRAPPER_ADVANCED_API_KEY' },
+    provider: { enabled: true, baseURL: 'https://existing.example' },
     policy: { defaultModelState: 'enabled', providers: {} },
   })
   assert.deepEqual(await operations.refresh(provider), { catalog, account })
-  await operations.saveProvider(true, 'https://wrapper.example', 'new-key', 1)
+  await operations.saveProvider(provider, true, 'https://wrapper.example', 'new-key', 1)
   await operations.setModelEnabled(provider, 'gpt-5.6-sol', false, 1)
-  assert.deepEqual(credentials, [{ ref: 'CODEX_WRAPPER_ADVANCED_API_KEY', value: 'new-key' }])
+  assert.deepEqual(credentials, [])
+  assert.deepEqual(ctx.remote.llm.saved, [{ familyId: 'sample-family', options: { instanceId: 'first', displayName: 'First', enabled: true, config: { baseURL: 'https://wrapper.example' }, credential: { kind: 'replace', value: 'new-key' } } }])
   assert.deepEqual(settings.mutations.map(item => item.namespace), [
-    'dsh-companion-codex-wrapper-advanced',
     'dsh-companion-model-policy',
   ])
 })
@@ -105,6 +104,7 @@ test('keeps a successful refresh half while reporting the other Host refusal', a
     },
     remote: {
       settings: settings.service,
+      llm: nativeService(),
       credentials: { async set() { return { ok: true, value: undefined } } },
       companionProviderCatalog: {
         async list() { return { ok: false, error: { message: 'offline' } } },
@@ -117,6 +117,7 @@ test('keeps a successful refresh half while reporting the other Host refusal', a
     },
   }
   apply(ctx)
+  await Promise.resolve()
   const operations = registered.inject()
   assert.deepEqual(await operations.load('codex-wrapper-advanced'), { error: 'offline' })
   assert.deepEqual(await operations.refresh('codex-wrapper-advanced'), {
@@ -176,8 +177,8 @@ function settingsBinder() {
   const mutations = []
   const snapshots = [
     {
-      ns: 'dsh-companion-codex-wrapper-advanced',
-      value: { enabled: true, apiKeyEnv: 'CODEX_WRAPPER_ADVANCED_API_KEY' },
+      ns: 'sample-family-settings',
+      value: { instances: { first: { enabled: true, baseURL: 'https://existing.example' } } },
       revision: 1,
     },
     {
@@ -200,3 +201,77 @@ function settingsBinder() {
     },
   }
 }
+
+function nativeService() {
+  const saved = []
+  return {
+    saved,
+    async listProviderFamilies() { return { ok: true, value: [{ id: 'sample-family', settingsNs: 'sample-family-settings' }] } },
+    async listProviderInstances() { return { ok: true, value: [{ id: 'first', familyId: 'sample-family', provider: 'codex-wrapper-advanced', displayName: 'First', enabled: true, settingsNs: 'sample-family-settings', settingsPath: ['instances', 'first'] }] } },
+    async saveProviderInstance(familyId, options) { saved.push({ familyId, options }); return { ok: true } },
+  }
+}
+
+test('registers no assumed wrappers and joins same-family instance configuration by exact route', async () => {
+  const registrations = []
+  let families = []
+  const ctx = {
+    effect(factory) { return factory() },
+    locale: { register() {} },
+    slots: {
+      inject(_name, factory) { return factory() },
+      register(options) { registrations.push(options); return () => {} },
+    },
+    remote: {
+      settings: { async describe() { return { ok: true, value: { writable: true, namespaces: [{
+        ns: 'arbitrary', revision: 3,
+        value: { instances: { a: { baseURL: 'https://a.example' }, b: { baseURL: 'https://b.example' } } },
+      }] } } } },
+      llm: {
+        async listProviderFamilies() { return { ok: true, value: families } },
+        async listProviderInstances() { return { ok: true, value: ['a', 'b'].map(id => ({
+          id, familyId: 'arbitrary-family', provider: `manually-mapped-${id}`, enabled: true,
+          settingsNs: 'arbitrary', settingsPath: ['instances', id],
+        })) } },
+      },
+    },
+  }
+  apply(ctx)
+  await Promise.resolve()
+  assert.equal(registrations.length, 0)
+  families = [{ id: 'arbitrary-family', settingsNs: 'arbitrary' }]
+  apply(ctx)
+  await Promise.resolve()
+  assert.equal(registrations.length, 1)
+  const operations = registrations[0].inject()
+  assert.equal((await operations.loadConfiguration('manually-mapped-a')).provider.baseURL, 'https://a.example')
+  assert.equal((await operations.loadConfiguration('manually-mapped-b')).provider.baseURL, 'https://b.example')
+  await assert.rejects(operations.saveProvider('unknown', true, '', ''), /unavailable/u)
+})
+
+test('checkbox policy inherits family defaults while exact route policy takes precedence', () => {
+  const family = 'native-family'
+  const route = 'manually-mapped-route'
+  const inherited = { defaultModelState: 'enabled', providers: {
+    [family]: { defaultModelState: 'disabled', models: { allowed: 'enabled' } },
+  } }
+  assert.equal(modelEnabled(inherited, route, 'ordinary', family), false)
+  assert.equal(modelEnabled(inherited, route, 'allowed', family), true)
+  assert.equal(modelEnabled({ ...inherited, providers: {
+    [family]: { enabled: false, models: { allowed: 'enabled' } },
+  } }, route, 'allowed', family), false)
+  const exact = { ...inherited, providers: {
+    ...inherited.providers,
+    [route]: { models: { ordinary: 'enabled', allowed: 'disabled' } },
+  } }
+  assert.equal(modelEnabled(exact, route, 'ordinary', family), true)
+  assert.equal(modelEnabled(exact, route, 'allowed', family), false)
+  assert.equal(modelEnabled(exact, route, 'other', family), false)
+  const html = renderToStaticMarkup(ProviderDetailsView({
+    state: { catalog: catalogSnapshot(route) }, refreshing: false, onRefresh() {},
+    t: key => en[key], modelEnabled: model => modelEnabled(inherited, route, model, family),
+    onModelEnabled() {},
+  }))
+  assert.match(html, /aria-label="GPT-5\.6-Sol: Disabled"/u)
+  assert.doesNotMatch(html, /checked=""/u)
+})

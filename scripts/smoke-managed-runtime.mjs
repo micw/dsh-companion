@@ -125,7 +125,7 @@ try {
   }
   const providerSettings = await sessionClient.providerSettings();
   if (!providerSettings.families.some(family => family.id === 'openrouter')
-    || providerSettings.providers.some(provider => provider.instanceId !== undefined)) {
+    || providerSettings.providers.length !== 0) {
     throw new Error('Managed DSH Client did not project the empty provider-instance baseline');
   }
   const braveBefore = await sessionClient.braveSearchCredential();

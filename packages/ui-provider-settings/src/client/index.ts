@@ -1,7 +1,6 @@
 /** DSH Web Models-card contribution for Companion-managed provider state. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -14,7 +13,6 @@ import type {
 import { ProviderDetails } from './ProviderDetails.js'
 import type {
   ProviderConfigurationState,
-  ProviderConnectionSettings,
   ProviderDetailsInjected,
   ProviderDetailsState,
 } from './ProviderDetails.js'
@@ -38,86 +36,82 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 const NS = 'dsh-companion.provider-settings'
 const POLICY_NAMESPACE = 'dsh-companion-model-policy'
-const PROVIDERS = [
-  { settingsNamespace: 'dsh-companion-openrouter', defaultApiKeyRef: 'OPENROUTER_API_KEY' },
-  {
-    settingsNamespace: 'dsh-companion-codex-wrapper-advanced',
-    defaultApiKeyRef: 'CODEX_WRAPPER_ADVANCED_API_KEY',
-  },
-  {
-    settingsNamespace: 'dsh-companion-claude-wrapper-advanced',
-    defaultApiKeyRef: 'CLAUDE_WRAPPER_ADVANCED_API_KEY',
-  },
-] as const
-
 /** Services required by the provider settings card. */
 export const inject = [
   'slots', 'locale', 'remote', 'remote.settings', 'remote.companionProviderCatalog',
-  'remote.companionProviderAccounts', 'remote.credentials',
+  'remote.companionProviderAccounts', 'remote.llm',
 ]
 
 /** Register provider-card details for every Companion-managed dynamic route. */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-companion provider settings: dictionaries')
-  for (const provider of PROVIDERS) {
-    const operations: ProviderDetailsInjected = {
-      load: providerId => loadProvider(ctx, providerId),
-      loadConfiguration: () => loadConfiguration(ctx, provider.settingsNamespace),
-      refresh: async (providerId) => {
-        const [catalog, account] = await Promise.all([
-          ctx.remote.companionProviderCatalog.refresh(providerId),
-          ctx.remote.companionProviderAccounts.refresh(providerId),
-        ])
-        return joinResults(catalog, account)
-      },
-      saveProvider: async (enabled, baseURL, apiKey, revision) => {
-        const ops: SettingsPathOpView[] = [
-          { op: 'set', path: ['enabled'], value: enabled },
-          baseURL === ''
-            ? { op: 'unset', path: ['baseURL'] }
-            : { op: 'set', path: ['baseURL'], value: baseURL },
-        ]
-        const changed = await ctx.remote.settings.mutate(provider.settingsNamespace, ops, revision)
-        if (!changed.ok) throw changed.error
-        const key = apiKey.trim()
-        if (key === '') return
-        const value = record(changed.value.value)
-        const ref = typeof value?.apiKeyEnv === 'string' ? value.apiKeyEnv : provider.defaultApiKeyRef
-        const stored = await ctx.remote.credentials.set(ref, key)
-        if (!stored.ok) throw stored.error
-      },
-      setModelEnabled: async (providerId, model, enabled, revision) => {
-        const changed = await ctx.remote.settings.mutate(POLICY_NAMESPACE, [{
-          op: 'set', path: ['providers', providerId, 'models', model],
-          value: enabled ? 'enabled' : 'disabled',
-        }], revision)
-        if (!changed.ok) throw changed.error
-      },
-    }
-    ctx.slots.inject('settings.models.provider-card', () => ctx.slots.register({
-      name: 'settings.models.provider-card',
-      key: provider.settingsNamespace,
-      locale: NS,
-      inject: () => operations,
-    }, ProviderDetails))
-  }
+  ctx.effect(() => {
+    let active = true
+    const disposers: (() => void)[] = []
+    void ctx.remote.llm.listProviderFamilies().then(result => {
+      if (!active || !result.ok) return
+      for (const namespace of new Set(result.value.map(family => family.settingsNs))) {
+        const operations: ProviderDetailsInjected = {
+          load: provider => loadProvider(ctx, provider),
+          loadConfiguration: provider => loadConfiguration(ctx, provider),
+          refresh: async provider => {
+            const [catalog, account] = await Promise.all([
+              ctx.remote.companionProviderCatalog.refresh(provider),
+              ctx.remote.companionProviderAccounts.refresh(provider),
+            ])
+            return joinResults(catalog, account)
+          },
+          saveProvider: async (provider, enabled, baseURL, apiKey) => {
+            const instances = await ctx.remote.llm.listProviderInstances()
+            if (!instances.ok) throw instances.error
+            const instance = instances.value.find(item => item.provider === provider)
+            if (instance === undefined) throw new Error('The requested provider instance is unavailable')
+            const key = apiKey.trim()
+            const saved = await ctx.remote.llm.saveProviderInstance(instance.familyId, {
+              instanceId: instance.id,
+              displayName: instance.displayName,
+              enabled,
+              config: baseURL.trim() === '' ? {} : { baseURL: baseURL.trim() },
+              ...(key === '' ? {} : { credential: { kind: 'replace' as const, value: key } }),
+            })
+            if (!saved.ok) throw saved.error
+          },
+          setModelEnabled: async (provider, model, enabled, revision) => {
+            const changed = await ctx.remote.settings.mutate(POLICY_NAMESPACE, [{
+              op: 'set', path: ['providers', provider, 'models', model],
+              value: enabled ? 'enabled' : 'disabled',
+            }], revision)
+            if (!changed.ok) throw changed.error
+          },
+        }
+        disposers.push(ctx.slots.inject('settings.models.provider-card', () => ctx.slots.register({
+          name: 'settings.models.provider-card', key: namespace, locale: NS,
+          inject: () => operations,
+        }, ProviderDetails)))
+      }
+    })
+    return () => { active = false; for (const dispose of disposers) dispose() }
+  }, 'dsh-companion provider settings: family cards')
 }
 
-async function loadConfiguration(ctx: Context, namespace: string): Promise<ProviderConfigurationState> {
-  const result = await ctx.remote.settings.describe()
-  if (!result.ok) return { status: 'error', writable: false }
-  const provider = result.value.namespaces.find(candidate => candidate.ns === namespace)
-  const policy = result.value.namespaces.find(candidate => candidate.ns === POLICY_NAMESPACE)
-  if (provider === undefined || policy === undefined) return { status: 'error', writable: result.value.writable }
-  const providerValue = record(provider.value)
-  const policyValue = record(policy.value)
+async function loadConfiguration(ctx: Context, provider: string): Promise<ProviderConfigurationState> {
+  const [result, instances] = await Promise.all([
+    ctx.remote.settings.describe(), ctx.remote.llm.listProviderInstances(),
+  ])
+  if (!result.ok || !instances.ok) return { status: 'error', writable: false }
+  const instance = instances.value.find(item => item.provider === provider)
+  const namespace = result.value.namespaces.find(item => item.ns === instance?.settingsNs)
+  if (instance === undefined || namespace === undefined) return { status: 'error', writable: result.value.writable }
+  let profile: unknown = namespace.value
+  for (const segment of instance.settingsPath) profile = record(profile)?.[segment]
+  const policy = result.value.namespaces.find(item => item.ns === POLICY_NAMESPACE)
   return {
-    status: 'ready',
-    writable: result.value.writable,
-    providerRevision: provider.revision,
-    policyRevision: policy.revision,
-    provider: providerValue ?? {},
-    policy: policyValue ?? {},
+    status: 'ready', writable: result.value.writable,
+    familyId: instance.familyId,
+    providerRevision: namespace.revision,
+    ...(policy === undefined ? {} : { policyRevision: policy.revision }),
+    provider: { ...record(profile), enabled: instance.enabled },
+    policy: record(policy?.value) ?? {},
   }
 }
 

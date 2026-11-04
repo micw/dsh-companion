@@ -29,7 +29,7 @@ export class CodexCatalogGeneration {
   private readonly advertised: readonly LlmModelInfo[]
 
   /** Build one complete generation from an already validated wrapper response. */
-  constructor(catalog: CodexWireCatalog) {
+  constructor(catalog: CodexWireCatalog, private readonly provider: string = CODEX_WRAPPER_ADVANCED_PROVIDER) {
     const models = new Map<string, ProjectedModel>()
     for (const model of catalog.models) {
       this.add(models, model.id, model, model.defaultContextLength, model.hidden)
@@ -107,7 +107,7 @@ export class CodexCatalogGeneration {
       ? ReasoningEffortId(source.reasoning.default)
       : undefined
     const info: LlmResolvedModelInfo = Object.freeze({
-      provider: CODEX_WRAPPER_ADVANCED_PROVIDER,
+      provider: this.provider,
       id,
       name: long ? `${source.displayName} (Long context)` : source.displayName,
       ...source.description === undefined ? {} : { description: source.description },

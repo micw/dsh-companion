@@ -469,25 +469,6 @@ interface ProviderInstanceSnapshot {
 }
 
 const MODEL_POLICY_NAMESPACE = 'dsh-companion-model-policy';
-interface ProviderSettingsDefinition {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: DshProviderSettingsEntry['kind'];
-  readonly namespace: string;
-  readonly credentialRef: string;
-}
-
-const PROVIDER_SETTINGS: readonly ProviderSettingsDefinition[] = [
-  {
-    id: 'claude-wrapper-advanced', name: 'Claude Wrapper Advanced', kind: 'wrapper',
-    namespace: 'dsh-companion-provider-claude-wrapper-advanced', credentialRef: 'CLAUDE_WRAPPER_ADVANCED_API_KEY',
-  },
-  {
-    id: 'codex-wrapper-advanced', name: 'Codex Wrapper Advanced', kind: 'wrapper',
-    namespace: 'dsh-companion-provider-codex-wrapper-advanced', credentialRef: 'CODEX_WRAPPER_ADVANCED_API_KEY',
-  },
-];
-
 let canonicalAssemblyQueue: Promise<void> = Promise.resolve();
 
 interface CostSample {
@@ -598,31 +579,6 @@ export function permissionDefaultSelection(settings: SettingsSnapshot): DshPermi
   return parsePermissionSelection({ options, currentValue });
 }
 
-function parseActiveProviders(value: unknown): ReadonlySet<string> {
-  if (!Array.isArray(value)) throw new Error('DSH returned an invalid LLM provider list');
-  const ids = new Set<string>();
-  for (const item of value) {
-    if (!isRecord(item) || typeof item.id !== 'string' || item.id.length === 0
-      || typeof item.name !== 'string' || ids.has(item.id)) throw new Error('DSH returned an invalid LLM provider');
-    ids.add(item.id);
-  }
-  return ids;
-}
-
-function parseConfigurableProviders(value: unknown): ReadonlySet<string> {
-  if (!Array.isArray(value)) throw new Error('DSH returned an invalid configurable-provider directory');
-  const ids = new Set<string>();
-  for (const item of value) {
-    if (!isRecord(item) || typeof item.provider !== 'string' || item.provider.length === 0
-      || typeof item.displayName !== 'string' || typeof item.settingsNs !== 'string'
-      || !Array.isArray(item.settingsPath) || !item.settingsPath.every(path => typeof path === 'string')) {
-      throw new Error('DSH returned an invalid configurable-provider entry');
-    }
-    ids.add(item.provider);
-  }
-  return ids;
-}
-
 function parseProviderFamilies(value: unknown): readonly ProviderFamilySnapshot[] {
   if (!Array.isArray(value)) throw new Error('DSH returned an invalid provider-family list');
   return value.map((item) => {
@@ -713,65 +669,6 @@ function parseCredentialDescriptions(
     });
   }
   return descriptions;
-}
-
-function providerSettingsRows(
-  settings: SettingsSnapshot,
-  activeProviders: ReadonlySet<string>,
-  catalogs: ReadonlyMap<string, ProviderCatalogSnapshot>,
-  modelCatalog: DshModelCatalog,
-): DshProviderSettingsEntry[] {
-  const policyNamespace = settings.namespaces.get(MODEL_POLICY_NAMESPACE);
-  const policyProviders = isRecord(policyNamespace?.value.providers) ? policyNamespace.value.providers : {};
-  return PROVIDER_SETTINGS.map((definition): DshProviderSettingsEntry => {
-    const namespace = settings.namespaces.get(definition.namespace);
-    const profile = definition.kind === 'catalog'
-      ? (isRecord(namespace?.value.providers) && isRecord(namespace.value.providers[definition.id])
-        ? namespace.value.providers[definition.id] as Record<string, unknown>
-        : undefined)
-      : namespace?.value;
-    const credentialRef = typeof profile?.apiKeyEnv === 'string' && profile.apiKeyEnv.length > 0
-      ? profile.apiKeyEnv
-      : definition.credentialRef;
-    const enabled = definition.kind === 'catalog' ? profile !== undefined : profile?.enabled === true;
-    const catalogGroup = modelCatalog.groups.find(group => group.id === definition.id);
-    const wrapperCatalog = catalogs.get(definition.id);
-    const fallbackModels: { id: string; name: string; description?: string }[] = definition.kind === 'native'
-      && Array.isArray(profile?.models)
-      ? profile.models.flatMap((model) => isRecord(model) && typeof model.id === 'string'
-        ? [{ id: model.id, name: typeof model.name === 'string' ? model.name : model.id }]
-        : [])
-      : [];
-    const sourceModels = definition.kind === 'wrapper' || definition.kind === 'dynamic'
-      ? wrapperCatalog?.models.filter(model => !model.hidden) ?? catalogGroup?.models ?? []
-      : catalogGroup?.models ?? fallbackModels;
-    const policyCandidate = policyProviders[definition.id];
-    const providerPolicy = isRecord(policyCandidate) ? policyCandidate : undefined;
-    const modelPolicy = providerPolicy !== undefined && isRecord(providerPolicy.models)
-      ? providerPolicy.models
-      : {};
-    const providerDefault = providerPolicy?.defaultModelState;
-    const sharedDefault = policyNamespace?.value.defaultModelState;
-    return {
-      id: definition.id,
-      name: definition.name,
-      kind: definition.kind,
-      active: activeProviders.has(definition.id),
-      enabled,
-      ...(typeof profile?.baseURL === 'string' ? { baseURL: profile.baseURL } : {}),
-      credential: { ref: credentialRef, configured: false, writable: false },
-      revision: namespace?.revision ?? 0,
-      models: sourceModels.map(model => ({
-        id: model.id,
-        name: model.name,
-        ...(model.description === undefined ? {} : { description: model.description }),
-        enabled: providerPolicy?.enabled !== false
-          && (modelPolicy[model.id] === 'enabled'
-            || (modelPolicy[model.id] !== 'disabled'
-              && (providerDefault ?? sharedDefault ?? 'enabled') === 'enabled')),
-      })),
-    };
-  });
 }
 
 /** Project provider-family settings with route overrides and inherited family defaults. */
@@ -1449,36 +1346,20 @@ export class DshClient {
     await this.publishProviderAccounts();
   }
 
-  /** Reads configured provider instances and legacy wrapper rows from DSH authorities. */
+  /** Reads every configured provider instance from DSH authorities. */
   async providerSettings(): Promise<DshProviderSettingsSnapshot> {
     const graph = this.requireCanonical().graph;
-    const [settingsResult, providersResult, directoryResult, catalogsResult, familiesResult, instancesResult] = await Promise.all([
+    const [settingsResult, catalogsResult, familiesResult, instancesResult] = await Promise.all([
       callCanonicalRemote(graph, 'settings', 'describe'),
-      callCanonicalRemote(graph, 'llm', 'listProviders'),
-      callCanonicalRemote(graph, 'llm', 'listConfigurableProviders'),
       callCanonicalRemote(graph, 'companionProviderCatalog', 'list'),
       callCanonicalRemote(graph, 'llm', 'listProviderFamilies'),
       callCanonicalRemote(graph, 'llm', 'listProviderInstances'),
     ]);
     const settings = parseSettingsDescribe(unwrapCanonicalResult(settingsResult, 'settings.describe'));
-    const activeProviders = parseActiveProviders(unwrapCanonicalResult(providersResult, 'llm.listProviders'));
-    const directory = parseConfigurableProviders(
-      unwrapCanonicalResult(directoryResult, 'llm.listConfigurableProviders'),
-    );
-    const missing = PROVIDER_SETTINGS.find(definition => !directory.has(definition.id));
-    if (missing !== undefined) throw new Error(`DSH omits required configurable provider ${missing.id}`);
     const catalogs = parseProviderCatalogList(unwrapCanonicalResult(catalogsResult, 'companionProviderCatalog.list'));
     const families = parseProviderFamilies(unwrapCanonicalResult(familiesResult, 'llm.listProviderFamilies'));
     const instances = parseProviderInstances(unwrapCanonicalResult(instancesResult, 'llm.listProviderInstances'));
-    const rows = [
-      ...providerFamilyRows(settings, catalogs, families, instances),
-      ...providerSettingsRows(settings, activeProviders, catalogs, this.modelCatalogValue),
-    ];
-    const refs = [...new Set(rows.map(row => row.credential.ref).filter(ref => ref.length > 0))];
-    const credentialsResult = await callCanonicalRemote(graph, 'credentials', 'describe', refs);
-    const credentials = parseCredentialDescriptions(
-      unwrapCanonicalResult(credentialsResult, 'credentials.describe'), refs,
-    );
+    const rows = providerFamilyRows(settings, catalogs, families, instances);
     return {
       writable: settings.writable,
       modelPolicyRevision: settings.namespaces.get(MODEL_POLICY_NAMESPACE)?.revision ?? 0,
@@ -1488,12 +1369,7 @@ export class DshClient {
         maxInstances: family.maxInstances,
         instanceCount: instances.filter(instance => instance.familyId === family.id).length,
       })),
-      providers: rows.map(row => ({
-        ...row,
-        credential: row.credential.ref.length === 0
-          ? row.credential
-          : { ref: row.credential.ref, ...credentials.get(row.credential.ref)! },
-      })),
+      providers: rows,
     };
   }
 
@@ -1564,9 +1440,9 @@ export class DshClient {
           ...(current.instanceId === undefined ? {} : { instanceId: current.instanceId }),
           displayName,
           enabled: update.enabled,
-          config: update.baseURL === undefined || update.baseURL.trim() === ''
-            ? {}
-            : { baseURL: update.baseURL.trim() },
+          config: (update.baseURL ?? current.baseURL)?.trim()
+            ? { baseURL: (update.baseURL ?? current.baseURL)!.trim() }
+            : {},
           ...(apiKey === undefined || apiKey.length === 0
             ? {}
             : { credential: { kind: 'replace', value: apiKey } }),
@@ -1576,37 +1452,7 @@ export class DshClient {
       await this.publishProviderAccounts();
       return this.providerSettings();
     }
-    const definition = PROVIDER_SETTINGS.find(candidate => candidate.id === update.provider);
-    if (definition === undefined) throw new Error('The requested provider is not managed by this Preview');
-    const ops: unknown[] = definition.kind === 'catalog'
-      ? [update.enabled
-        ? { op: 'set', path: ['providers', definition.id, 'apiKeyEnv'], value: definition.credentialRef }
-        : { op: 'unset', path: ['providers', definition.id] }]
-      : [
-        { op: 'set', path: ['enabled'], value: update.enabled },
-        ...(definition.kind === 'wrapper' || definition.kind === 'dynamic'
-          ? [update.baseURL === undefined || update.baseURL.trim() === ''
-            ? { op: 'unset', path: ['baseURL'] }
-            : { op: 'set', path: ['baseURL'], value: update.baseURL.trim() }]
-          : []),
-      ];
-    unwrapCanonicalResult(
-      await callCanonicalRemote(graph, 'settings', 'mutate', definition.namespace, ops, update.revision),
-      'settings.mutate',
-    );
-    const apiKey = update.apiKey?.trim();
-    if (apiKey !== undefined && apiKey.length > 0) {
-      const credentialRef = definition.kind === 'catalog'
-        ? definition.credentialRef
-        : before.providers.find(provider => provider.id === definition.id)?.credential.ref;
-      if (credentialRef === undefined) throw new Error('DSH omitted the provider credential reference before saving');
-      unwrapCanonicalResult(
-        await callCanonicalRemote(graph, 'credentials', 'set', credentialRef, apiKey),
-        'credentials.set',
-      );
-    }
-    await this.refreshModelCatalog();
-    return this.providerSettings();
+    throw new Error('The requested provider instance is unavailable');
   }
 
   /** Creates and tests one new instance through its DSH-owned family controller. */
@@ -1664,17 +1510,9 @@ export class DshClient {
 
   /** Verifies one saved dynamic endpoint and credential through its catalog and account operations. */
   async testProviderConnection(provider: string): Promise<DshProviderConnectionTest> {
-    const familySnapshot = await this.providerSettings();
-    const familyRows = familySnapshot.providers.filter(row => row.id === provider || row.familyId === provider);
-    if (familyRows.some(row => row.familyId !== undefined)) {
-      return {
-        snapshot: familySnapshot,
-        modelCount: familyRows.reduce((sum, row) => sum + row.models.length, 0),
-      };
-    }
-    const definition = PROVIDER_SETTINGS.find(candidate => candidate.id === provider);
-    if (definition?.kind !== 'wrapper' && definition?.kind !== 'dynamic') {
-      throw new Error('Connection testing is available only for dynamic providers');
+    const snapshot = await this.providerSettings();
+    if (!snapshot.providers.some(row => row.id === provider)) {
+      throw new Error('The requested provider instance is unavailable');
     }
     const graph = this.requireCanonical().graph;
     const catalogValue = unwrapCanonicalResult(await callCanonicalRemote(

@@ -20,7 +20,6 @@ export interface ProviderDetailsState {
 export interface ProviderConnectionSettings {
   readonly enabled?: boolean
   readonly baseURL?: string
-  readonly apiKeyEnv?: string
 }
 
 /** Joined editable configuration needed by one provider card. */
@@ -30,15 +29,16 @@ export interface ProviderConfigurationState {
   readonly providerRevision?: number
   readonly policyRevision?: number
   readonly provider?: ProviderConnectionSettings
+  readonly familyId?: string
   readonly policy?: ModelPolicySettings
 }
 
 /** Registration-injected operations over canonical DSH services. */
 export interface ProviderDetailsInjected {
   load(provider: string): Promise<ProviderDetailsState>
-  loadConfiguration(): Promise<ProviderConfigurationState>
+  loadConfiguration(provider: string): Promise<ProviderConfigurationState>
   refresh(provider: string): Promise<ProviderDetailsState>
-  saveProvider(enabled: boolean, baseURL: string, apiKey: string, revision?: number): Promise<void>
+  saveProvider(provider: string, enabled: boolean, baseURL: string, apiKey: string, revision?: number): Promise<void>
   setModelEnabled(provider: string, model: string, enabled: boolean, revision?: number): Promise<void>
 }
 
@@ -85,8 +85,12 @@ export function ProviderDetails(props: ProviderDetailsProps) {
 
   useEffect(() => {
     let active = true
+    setConfiguration({ status: 'loading', writable: false })
+    setDraftDirty(false)
+    setDraftApiKey('')
+    setSaveError(undefined)
     void load(providerId).then((next) => { if (active) setState(next) })
-    void loadConfiguration().then((next) => { if (active) setConfiguration(next) })
+    void loadConfiguration(providerId).then((next) => { if (active) setConfiguration(next) })
     return () => { active = false }
   }, [load, loadConfiguration, providerId])
 
@@ -98,23 +102,23 @@ export function ProviderDetails(props: ProviderDetailsProps) {
   const runSave = useCallback(() => {
     setSaving(true)
     setSaveError(undefined)
-    void saveProvider(draftEnabled, draftBaseURL, draftApiKey, configuration.providerRevision)
+    void saveProvider(providerId, draftEnabled, draftBaseURL, draftApiKey, configuration.providerRevision)
       .then(async () => {
-        setConfiguration(await loadConfiguration())
+        setConfiguration(await loadConfiguration(providerId))
         setDraftApiKey('')
         setDraftDirty(false)
       })
       .catch((error: unknown) => { setSaveError(error instanceof Error ? error.message : String(error)) })
       .finally(() => { setSaving(false) })
-  }, [configuration.providerRevision, draftApiKey, draftBaseURL, draftEnabled, loadConfiguration, saveProvider])
+  }, [configuration.providerRevision, draftApiKey, draftBaseURL, draftEnabled, loadConfiguration, providerId, saveProvider])
 
   const enabled = useCallback(
-    (model: string) => modelEnabled(configuration.policy, providerId, model),
-    [configuration.policy, providerId],
+    (model: string) => modelEnabled(configuration.policy, providerId, model, configuration.familyId),
+    [configuration.policy, configuration.familyId, providerId],
   )
   const setEnabled = useCallback((model: string, value: boolean) => {
     void setModelEnabled(providerId, model, value, configuration.policyRevision).then(async () => {
-      setConfiguration(await loadConfiguration())
+      setConfiguration(await loadConfiguration(providerId))
     }).catch((error: unknown) => { setSaveError(error instanceof Error ? error.message : String(error)) })
   }, [configuration.policyRevision, loadConfiguration, providerId, setModelEnabled])
 
@@ -233,17 +237,21 @@ export function ProviderDetailsView({
   )
 }
 
-function modelEnabled(
+/** Resolve model policy with the same route-over-family precedence as the runtime. */
+export function modelEnabled(
   policyValue: ModelPolicySettings | undefined,
   provider: string,
   model: string,
+  familyId?: string,
 ): boolean {
-  const policy = policyValue?.providers?.[provider]
+  const routePolicy = policyValue?.providers?.[provider]
+  const familyPolicy = familyId === undefined ? undefined : policyValue?.providers?.[familyId]
+  const policy = routePolicy ?? familyPolicy
   if (policy?.enabled === false) return false
   const override = policy?.models?.[model]
   if (override !== undefined) return override === 'enabled'
-  if (policy?.defaultModelState !== undefined) return policy.defaultModelState === 'enabled'
-  return (policyValue?.defaultModelState ?? 'enabled') === 'enabled'
+  return (routePolicy?.defaultModelState ?? familyPolicy?.defaultModelState
+    ?? policyValue?.defaultModelState ?? 'enabled') === 'enabled'
 }
 
 function statusLabel(

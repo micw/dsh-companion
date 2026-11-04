@@ -10,18 +10,18 @@ export const CLAUDE_WRAPPER_ADVANCED_PROVIDER = CompanionProviderId('claude-wrap
 interface Projected { readonly info: LlmResolvedModelInfo; readonly wireModel: string; readonly limitGroups: readonly string[] }
 export class ClaudeCatalogGeneration {
   private readonly models: ReadonlyMap<string, Projected>
-  constructor(catalog: ClaudeWireCatalog) {
-    this.models = new Map(catalog.models.map(model => [model.id, { info: projectInfo(model), wireModel: model.id, limitGroups: model.limitGroups }]))
+  constructor(catalog: ClaudeWireCatalog, provider: string = CLAUDE_WRAPPER_ADVANCED_PROVIDER) {
+    this.models = new Map(catalog.models.map(model => [model.id, { info: projectInfo(model, provider), wireModel: model.id, limitGroups: model.limitGroups }]))
   }
   listModels(): readonly LlmModelInfo[] { return [...this.models.values()].map(value => value.info) }
   resolveModel(id: string): LlmResolvedModelInfo { const found = this.models.get(id); if (found === undefined) throw unknown(id); return found.info }
   wireModel(id: string): string { const found = this.models.get(id); if (found === undefined) throw unknown(id); return found.wireModel }
   limitGroups(id: string): readonly string[] { const found = this.models.get(id); if (found === undefined) throw unknown(id); return found.limitGroups }
 }
-function projectInfo(model: ClaudeWireModel): LlmResolvedModelInfo {
+function projectInfo(model: ClaudeWireModel, provider: string): LlmResolvedModelInfo {
   const modalities = model.inputModalities.map((value): ModelModality => { if (value === 'text' || value === 'image') return value; throw new LlmError(`Unsupported modality ${value}`, 'INVALID_CATALOG') })
   const efforts = model.efforts.supported.map(value => ({ id: ReasoningEffortId(value), name: value[0]?.toUpperCase() + value.slice(1) }))
-  return { provider: CLAUDE_WRAPPER_ADVANCED_PROVIDER, id: model.id, name: model.name, inputModalities: modalities, context: { contextWindow: model.contextLength }, ...efforts.length === 0 ? {} : { reasoning: { efforts, ...model.efforts.default === undefined ? {} : { defaultEffort: ReasoningEffortId(model.efforts.default) } } } }
+  return { provider, id: model.id, name: model.name, inputModalities: modalities, context: { contextWindow: model.contextLength }, ...efforts.length === 0 ? {} : { reasoning: { efforts, ...model.efforts.default === undefined ? {} : { defaultEffort: ReasoningEffortId(model.efforts.default) } } } }
 }
 export function projectCompanionCatalog(catalog: ClaudeWireCatalog): CompanionProviderCatalogView {
   const models: CompanionProviderModel[] = catalog.models.map(model => ({ id: model.id, name: model.name, hidden: false, inputModalities: [...model.inputModalities], context: { default: model.contextLength, maximum: model.contextLength }, reasoning: { efforts: [...model.efforts.supported], ...model.efforts.default === undefined ? {} : { defaultEffort: model.efforts.default }, summarySupported: false } }))

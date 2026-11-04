@@ -19,7 +19,25 @@ pnpm --filter @dsh-companion/provider-codex-wrapper-advanced test
 
 This package is part of the root pnpm workspace; internal Companion dependencies use `workspace:*`. Local development links the pinned DSH source checkout in `../deepseek-harness` relative to the monorepo root (`../../../../deepseek-harness` relative to this package). Distribution and optional installation policy remain undecided; development and internal builds install this package locally.
 
-The provider is disabled by default. Enabling it requires an explicit service URL; credentials remain in DSH's credential store.
+The installed family starts with zero instances. Native DSH provider-instance operations create, save and test, disable, and delete independent connections. Each instance owns a stable route, credential reference, catalog, and account state. New routes are `codex-wrapper-advanced-${instanceId}`; names are editable without changing routing identity. Deleted identities are retired.
+
+The family reads `instances` and `retiredInstanceIds`. Additional root fields are ignored, so old flat fields may coexist temporarily with the new configuration without preventing loading. They do not create a connection or override an instance, and are not synchronized or automatically migrated. Populate an instance manually as below, retaining the exact existing credential reference and route so saved sessions still resolve:
+
+```yaml
+instances:
+  existing-connection:
+    displayName: Codex
+    enabled: true
+    provider: codex-wrapper-advanced
+    baseURL: https://wrapper.example
+    apiKeyEnv: CODEX_WRAPPER_ADVANCED_API_KEY
+    retryPolicy:
+      mode: normal
+      maxRetries: 3
+retiredInstanceIds: []
+```
+
+`apiKeyEnv` is a DSH credential-store reference, not a secret or direct environment lookup. Never place API keys in provider configuration. Native save-and-test validates the endpoint before persisting changes and stages replacement secrets separately, preserving the previous instance on failure. Disabling/deleting one connection does not remove other instances. Model policy first uses the instance route and falls back to the `codex-wrapper-advanced` family.
 
 ## Model-step recovery
 

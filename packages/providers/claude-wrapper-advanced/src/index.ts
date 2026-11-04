@@ -1,5 +1,5 @@
 /** DSH Companion provider integration for Claude Wrapper Advanced. */
-export { CLAUDE_WRAPPER_ADVANCED_SETTINGS_NAMESPACE, Config, DEFAULT_CLAUDE_WRAPPER_ADVANCED_API_KEY_REF, apply, inject, name } from './plugin.js'
+export { CLAUDE_WRAPPER_ADVANCED_FAMILY_ID, CLAUDE_WRAPPER_ADVANCED_SETTINGS_NAMESPACE, Config, DEFAULT_CLAUDE_WRAPPER_ADVANCED_API_KEY_REF, apply, inject, name } from './plugin.js'
 export type { Config as ProviderConfig } from './plugin.js'
 export { ClaudeAccountProjection } from './account.js'
 export type { ClaudeAdapterGeneration, ClaudeAdapterOptions } from './adapter.js'

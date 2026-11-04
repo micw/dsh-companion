@@ -309,13 +309,13 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(dshClient, /emitFinalReasoningStatus/);
   assert.match(dshClient, /await client\.publishProviderAccounts\(\)/);
   assert.match(dshClient, /callCanonicalRemote\(graph, 'settings', 'describe'\)/);
-  assert.match(dshClient, /callCanonicalRemote\(graph, 'credentials', 'describe', refs\)/);
-  assert.match(dshClient, /callCanonicalRemote\(graph, 'credentials', 'set', credentialRef, apiKey\)/);
+  assert.match(dshClient, /'saveProviderInstance'/);
+  assert.doesNotMatch(dshClient, /PROVIDER_SETTINGS|providerSettingsRows|parseConfigurableProviders/);
   assert.match(dshClient, /companionProviderCatalog', 'refresh', provider/);
   assert.match(dshClient, /companionProviderAccounts', 'refresh', provider/);
-  assert.match(dshClient, /credentials', 'set', credentialRef, apiKey[\s\S]*await this\.refreshModelCatalog\(\)/);
+  assert.match(dshClient, /'saveProviderInstance'[\s\S]*await this\.refreshModelCatalog\(\)/);
   assert.match(dshClient, /models\.map\(model => \(\{[\s\S]*value: enabled \? 'enabled' : 'disabled'/);
-  assert.match(dshClient, /definition\.kind === 'wrapper'[\s\S]*wrapperCatalog\?\.models\.filter[\s\S]*catalogGroup\?\.models/);
+  assert.match(dshClient, /providerFamilyRows\(settings, catalogs, families, instances\)/);
   assert.doesNotMatch(dshClient, /credentials', 'get'/);
   assert.match(dshClient, /const request = \+\+this\.providerAccountsRequest/);
   assert.match(dshClient, /if \(this\.connectionInterrupted\)[\s\S]*this\.publishProviderAccounts\(\)/);

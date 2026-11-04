@@ -15,6 +15,8 @@ import type {
 
 /** Stateful merge owned by one endpoint/credential identity. */
 export class CodexAccountProjection {
+  constructor(private readonly provider = CODEX_WRAPPER_ADVANCED_PROVIDER) {}
+
   private account: CodexWireAccount = {}
   private groups = new Map<string, CodexWireLimitGroup>()
   private activeGroup: string | undefined
@@ -44,7 +46,7 @@ export class CodexAccountProjection {
     const plan = this.account.plan
     const credits = projectCredits(this.account)
     return {
-      provider: CODEX_WRAPPER_ADVANCED_PROVIDER,
+      provider: this.provider,
       accountStatus: 'ready',
       ...plan === undefined
         ? {}

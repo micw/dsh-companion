@@ -21,10 +21,13 @@ import { serializeCodexWireRequest } from './wire/request.js'
 export interface CodexAdapterGeneration {
   readonly client: CodexWireClient
   readonly catalog: CodexCatalogGeneration
+  readonly onLimits?: (limits: CodexWireTurnLimits) => void
 }
 
 /** Dependencies supplied by the provider plugin around the wire adapter. */
 export interface CodexAdapterOptions {
+  readonly provider?: string
+  readonly displayName?: () => string
   /** Resolve the complete generation used by the next operation. */
   readonly generation: (signal?: AbortSignal) => Promise<CodexAdapterGeneration>
   /** Resolve one durable DSH image to a wrapper-accepted URL. */
@@ -45,7 +48,7 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
 
   override providerInfo(provider: string): LlmProviderInfo {
     this.assertProvider(provider)
-    return { id: provider, name: 'Codex' }
+    return { id: provider, name: this.options.displayName?.() ?? 'Codex' }
   }
 
   override providerRetryPolicy(provider: string): ResolvedRetryPolicy | undefined {
@@ -103,7 +106,8 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
     yield* translateCodexWireStream(events, {
       limits: (limits) => {
         try {
-          this.options.onLimits?.(limits)
+          if (generation.onLimits !== undefined) generation.onLimits(limits)
+          else this.options.onLimits?.(limits)
         } catch {
           // Account presentation must not turn a completed model response into a failed attempt.
         }
@@ -112,7 +116,7 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
   }
 
   private assertProvider(provider: string): void {
-    if (provider !== CODEX_WRAPPER_ADVANCED_PROVIDER) {
+    if (provider !== (this.options.provider ?? CODEX_WRAPPER_ADVANCED_PROVIDER)) {
       throw new LlmError(
         `Codex Wrapper Advanced adapter does not own provider ${JSON.stringify(provider)}`,
         'NO_ADAPTER',

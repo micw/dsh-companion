@@ -1,9 +1,11 @@
 /** Claude quota projection into Companion provider-account snapshots. */
 import type { CompanionAllowanceGroup, CompanionProviderAccountView } from '@dsh-companion/provider-account'
+import { CompanionProviderId } from '@dsh-companion/provider-catalog'
 import { CLAUDE_WRAPPER_ADVANCED_PROVIDER } from './catalog.js'
 import type { ClaudeWireUsageReport } from './wire/types.js'
 
 export class ClaudeAccountProjection {
+  constructor(private readonly provider: string = CLAUDE_WRAPPER_ADVANCED_PROVIDER) {}
   private current: ClaudeWireUsageReport | undefined
   acceptUsage(report: ClaudeWireUsageReport): CompanionProviderAccountView { this.current = report; return this.view() }
   acceptTurn(report: ClaudeWireUsageReport, limitGroups: readonly string[] = []): CompanionProviderAccountView {
@@ -15,7 +17,7 @@ export class ClaudeAccountProjection {
     const allowances = this.current.groups.map(projectGroup)
     const activeAllowance = limitGroups.find(id => allowances.some(group => group.id === id))
     return {
-      provider: CLAUDE_WRAPPER_ADVANCED_PROVIDER,
+      provider: CompanionProviderId(this.provider),
       accountStatus: 'ready',
       ...activeAllowance === undefined ? {} : { activeAllowance },
       allowances,
