@@ -56,7 +56,7 @@ test('pure Extension presentation changes preserve identity while the connector 
   await mkdir(join(root, 'scripts'));
   await writeFile(join(root, 'scripts', 'product-packages.mjs'), 'export const providers = [];\n');
   await writeFile(join(root, 'vscode', 'src', 'dshClient.ts'), 'export const transcript = 1;\n');
-  for (const name of ['braveCredential.ts', 'restoreDiagnostics.ts', 'forkDraft.ts', 'queueMessages.ts']) {
+  for (const name of ['braveCredential.ts', 'restoreDiagnostics.ts', 'forkInbox.ts', 'forkDraft.ts', 'queueMessages.ts']) {
     await writeFile(join(root, 'vscode', 'src', name), 'export const version = 1;\n');
   }
   const first = await runtimeHostFingerprint(root);

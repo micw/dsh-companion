@@ -8,6 +8,7 @@ import { eventWindowTrace, permissionProjectionTrace, restoreTrace } from './res
 import { decodeRemoteCommand, decodeRemoteSnapshot, type RemoteCommand, type RemoteSnapshot } from '@dsh-companion/remote-access/protocol';
 import { branchTitleRevision, hasCompletedTurnAt, includesForkPreviewEvent, isForkChildId } from './forkDraft';
 import type { UserImageUpload } from './queueMessages';
+import { assertForkChild, assertForkRemovalAccepted, ForkInboxJournalPending, forkInboxIds } from './forkInbox';
 
 /** Fixed source-development DSH Web origin. */
 export const DSH_ORIGIN = 'http://127.0.0.1:3081';
@@ -378,7 +379,7 @@ interface ObservableValue {
 
 interface CanonicalSession extends ObservableValue {
   readonly sessionId: string;
-  readonly projections: { faceOf(key: string): ObservableValue };
+  readonly projections: { faceOf(key: string): ObservableValue; seqOf?(key: string): number | undefined };
   beginSubmission(input: {
     mode: 'queue' | 'steer';
     text: string;
@@ -1238,6 +1239,62 @@ export class DshClient {
     const childId = await this.requireCanonical().graph.sessions.fork({ sessionId: this.requireSessionId(), atSeq });
     if (!isForkChildId(childId)) throw new Error('DSH returned an invalid fork Session id');
     return childId;
+  }
+
+  /** Clears only a fresh child's inherited pending work before the caller admits its first prompt.
+   * Persist the child returned by forkAt before calling this method, so a failed preparation can be retried.
+   */
+  async prepareForkChild(childId: string, atSeq: number): Promise<void> {
+    if (!isForkChildId(childId) || !Number.isSafeInteger(atSeq) || atSeq < 0) throw new Error('Invalid fork preparation target');
+    const graph = this.requireCanonical().graph;
+    const sourceId = this.requireSessionId();
+    await graph.sessions.refresh();
+    assertForkChild(graph.sessions.list.getSnapshot(), sourceId, childId);
+    const reference = graph.sessions.retain(childId, { source: 'companion-fork-inbox' });
+    try {
+      const binding = await reference.ready;
+      const inbox = binding.session.projections.faceOf('inbox');
+      const pending = () => forkInboxIds(binding.session.getSnapshot(), binding.eventSource.getSnapshot(), inbox.getSnapshot(), atSeq,
+        binding.session.projections.seqOf?.('inbox'));
+      // Control projections and journal entries arrive independently. Never capture identities
+      // until the journal covers the accepted Host watermark of the projection being inspected.
+      const observed = (removedId?: string) => new Promise<readonly string[]>((resolve, reject) => {
+          let settled = false;
+          const disposers: (() => void)[] = [];
+          const finish = (error?: unknown, ids: readonly string[] = []) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            for (const dispose of disposers) dispose();
+            if (error !== undefined) reject(error); else resolve(ids);
+          };
+          const check = () => {
+            try {
+              const ids = pending();
+              if (removedId === undefined || !ids.includes(removedId)) finish(undefined, ids);
+            } catch (error) {
+              if (!(error instanceof ForkInboxJournalPending)) finish(error);
+            }
+          };
+          const timer = setTimeout(() => finish(new Error('Timed out observing inherited fork inbox removal')), 10_000);
+          disposers.push(inbox.subscribe(check), binding.eventSource.subscribe(check), binding.session.subscribe(check));
+          check();
+        });
+      await observed();
+      const inheritedIds = pending();
+      for (const id of inheritedIds) {
+        await observed();
+        // Synchronous revalidation immediately before issuing the mutation also rejects
+        // any newly arrived projection whose journal has not caught up yet.
+        if (!pending().includes(id)) continue;
+        assertForkRemovalAccepted(unwrapCanonicalResult(await binding.session.updateQueue(id, { kind: 'remove' }), 'session.updateQueue'));
+        await observed(id);
+      }
+      await observed();
+      if (pending().length !== 0) throw new Error('Fork inbox changed during preparation');
+    } finally {
+      reference.release();
+    }
   }
 
   /** Sends one text-and-image prompt using DSH's requested queue or steering mode. */

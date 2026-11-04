@@ -24,6 +24,8 @@ Closed or history-only approvals retain their subject and outcome but hide the e
 
 Runtime/channel/connection-generation checks remain in each transport shell. Approval answers are one-shot live tokens, never persisted in viewing state or automatically replayed. A canonical decision, channel reset or dispose prevents a late callback from changing a newer presentation. Disclosure state contains boolean values only.
 
+A VS Code fork preview admits no new work until the newly minted child has been verified as an idle fork of the selected source boundary and its inherited pending inbox has been removed through canonical child-only queue operations. History and parent queues are unchanged. Cleanup failures retain the draft and child identity for retry; restored drafts do not bind an unprepared child. A child with its own admissions or activity is not cleaned automatically.
+
 Opening VS Code's model picker requests a fresh canonical catalog and provider-settings snapshot, including changes made in other windows. A refresh does not change the Session model, discard the active search query or create a Session; concurrent refresh requests for one panel share a single in-flight operation.
 
 The PWA owns mobile navigation/composer/auth and its light palette. VS Code owns editor chrome, composer/model/settings/interactive queue, host attachment loading and scroll diagnostics. Both instantiate the same common presenter; neither contains a separate conversation renderer. Content CSS is scoped to `.companion-transcript`, with semantic theme variables mapped separately for each host.

@@ -219,7 +219,10 @@ export function activate(context: vscode.ExtensionContext): void {
         const draft = editorState?.forkDraft;
         const candidate = draft === undefined ? undefined
           : context.workspaceState.get<unknown>(`forkDraftChild:${draft.draftId}`);
-        const activatedId = isForkChildId(candidate) ? candidate : undefined;
+        // A minted child may still contain inherited pending work after a failed
+        // preparation. Keep its draft until inbox isolation has completed.
+        const activatedId = isForkChildId(candidate)
+          && context.workspaceState.get<boolean>(`forkInboxPrepared:${candidate}`) === true ? candidate : undefined;
         const boundId = activatedId ?? editorState?.sessionId;
         const storedTitle = boundId === undefined ? undefined
           : context.workspaceState.get<unknown>(`provisionalForkTitle:${boundId}`);
@@ -600,6 +603,8 @@ function configureChatEditor(
         activationChildId = childId;
       }
       await context.workspaceState.update(key, childId);
+      await source.prepareForkChild(childId, initialForkDraft.atSeq);
+      await context.workspaceState.update(`forkInboxPrepared:${childId}`, true);
       await context.workspaceState.update(`provisionalForkTitle:${childId}`, {
         title: `(forked) ${initialForkDraft.sourceTitle}`, atSeq: initialForkDraft.atSeq,
       });
