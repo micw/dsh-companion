@@ -1,6 +1,8 @@
 export type ApprovalOutcome = 'allowed-once' | 'rejected';
 export type FullAccessApprovalStatus = 'accepted' | 'cancelled' | 'unavailable' | 'permission-failed' | 'permission-changed-approval-unavailable' | 'permission-state-unknown';
+export interface MarkdownImage { readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'; readonly data: string }
 export interface TranscriptHost {
+    loadMarkdownImage?(path: string): Promise<MarkdownImage>;
     canApproveWithFullAccess?(): boolean;
     approveWithFullAccess?(token: string): Promise<{ status: FullAccessApprovalStatus }>;
     loadImage?(image: unknown, element: HTMLImageElement): void;

@@ -2,6 +2,7 @@ import { decodeTranscriptEvent, type ProcessOperation, type Role } from './contr
 import { approvalOperation, type TranscriptHost } from './host';
 import { StreamingRenderer, ScrollController } from './streaming';
 import { MermaidController, type MermaidApi } from './mermaid';
+import { MarkdownImagesController } from './markdownImages';
 import { renderTurnSummary, updateTurnSummary } from './summary';
 export interface TranscriptOptions {
     markdown: {
@@ -52,6 +53,7 @@ interface Turn {
 export class TranscriptPresenter {
     readonly scroll: ScrollController;
     private mermaid?: MermaidController;
+    private markdownImages?: MarkdownImagesController;
     private pendingContext = new Map<string, Row>();
     private committedContext = new Set<string>();
     private activeTurnNumber?: number;
@@ -98,9 +100,10 @@ export class TranscriptPresenter {
                     link.setAttribute('role', this.options.host?.copy ? 'button' : 'note');
                     if (this.options.host?.copy) link.tabIndex = 0;
                     else link.removeAttribute('tabindex');
-                } this.layout(); this.options.onMutation?.(); void this.mermaid?.scan(body); } });
+                } this.layout(); this.options.onMutation?.(); void this.mermaid?.scan(body); this.markdownImages?.scan(); } });
         if (options.loadMermaid)
             this.mermaid = new MermaidController({ load: options.loadMermaid, theme: options.optionalTheme ?? (() => 'default'), onLayoutChanged: () => { this.layout(); options.onMutation?.(); } });
+        if (options.host?.loadMarkdownImage) this.markdownImages = new MarkdownImagesController(container, path => options.host!.loadMarkdownImage!(path), () => this.layout());
         container.addEventListener('click', this.click);
         container.addEventListener('keydown', this.key);
     }
@@ -805,7 +808,7 @@ export class TranscriptPresenter {
         this.updateProcessLabels();
     }
     flush() { this.renderer.flush(); this.updateProcessLabels(); }
-    reset() { this.epoch++; this.mermaid?.reset(); this.pendingContext.clear(); this.committedContext.clear(); this.activeTurnNumber = undefined; this.renderer.reset(); this.container.replaceChildren(); this.turns.clear(); this.rows.clear(); this.asked.clear(); this.pending.clear(); this.disclosures.clear(); this.prefix = undefined; this.prefixTurns = undefined; this.prefixRows = undefined; this.live = undefined; this.announced = undefined; this.prefixScope = undefined; this.activePrompt = ''; this.scroll.reset(); this.options.onRunning?.(false); }
+    reset() { this.epoch++; this.mermaid?.reset(); this.markdownImages?.reset(); this.pendingContext.clear(); this.committedContext.clear(); this.activeTurnNumber = undefined; this.renderer.reset(); this.container.replaceChildren(); this.turns.clear(); this.rows.clear(); this.asked.clear(); this.pending.clear(); this.disclosures.clear(); this.prefix = undefined; this.prefixTurns = undefined; this.prefixRows = undefined; this.live = undefined; this.announced = undefined; this.prefixScope = undefined; this.activePrompt = ''; this.scroll.reset(); this.options.onRunning?.(false); }
     dispose() { if (this.disposed)
-        return; this.reset(); this.disposed = true; this.renderer.dispose(); this.mermaid?.dispose(); this.scroll.dispose(); this.container.removeEventListener('click', this.click); this.container.removeEventListener('keydown', this.key); }
+        return; this.reset(); this.disposed = true; this.renderer.dispose(); this.mermaid?.dispose(); this.markdownImages?.dispose(); this.scroll.dispose(); this.container.removeEventListener('click', this.click); this.container.removeEventListener('keydown', this.key); }
 }

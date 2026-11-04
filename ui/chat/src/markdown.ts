@@ -40,6 +40,8 @@ export function parseFileLinkTarget(href: string): FileLinkTarget | undefined {
 export type MarkdownLinkTarget = ({ readonly kind: 'file' } & FileLinkTarget)
   | { readonly kind: 'external'; readonly href: string };
 export interface MarkdownPolicy {
+  /** Explicit trusted-host opt-in; emits inert local raster placeholders only. */
+  readonly allowLocalImages?: boolean;
   /** Trusted host decoration, applied only to validated links. */
   readonly decorateLink?: (token: Token, target: MarkdownLinkTarget) => void;
 }
@@ -77,6 +79,18 @@ export function createMarkdownRenderer(policy: 'browser' | MarkdownPolicy = 'bro
       ? validate(href) : !href.startsWith('//') && !href.startsWith('\\') && parseFileLinkTarget(href) !== undefined;
     engine.renderer.rules.image = (tokens, index, options, _environment, renderer) =>
       engine.utils.escapeHtml(renderer.renderInlineAsText(tokens[index].children ?? [], options, _environment));
+  }
+  if (policy !== 'browser' && policy.allowLocalImages) {
+    markdown.renderer.rules.image = (tokens, index, options, environment, renderer) => {
+      const token = tokens[index], href = token.attrGet('src') ?? '';
+      const alt = markdown.utils.escapeHtml(renderer.renderInlineAsText(token.children ?? [], options, environment));
+      const target = parseFileLinkTarget(href);
+      if (/^(?:[a-z][a-z\d+.-]*:|[\\/]{2})/iu.test(href) && !/^[a-z]:[\\/]/iu.test(href)) return alt;
+      if (!target || target.line !== undefined || !/\.(?:png|jpe?g|webp|gif)$/iu.test(target.path)) return alt;
+      const path = markdown.utils.escapeHtml(target.path);
+      // A button rather than an anchor remains valid when an image is itself linked.
+      return `<span class="markdown-image" data-image-path="${path}"><img data-local-image-path="${path}" alt="${alt}" loading="lazy"><button type="button" class="markdown-image-open" data-file-path="${path}" aria-label="Open image: ${alt || path}">Open image</button></span>`;
+    };
   }
   markdown.renderer.rules.link_open = (tokens, index, options, _environment, renderer) => {
     const token = tokens[index];

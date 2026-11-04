@@ -7,7 +7,8 @@ export function reconcileTranscriptNodes(parent: Node, incoming: Node): void {
     if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) parent.replaceChild(next, current);
     else if (current.nodeType === 1) {
       const old = current as Element, fresh = next as Element;
-      for (const name of old.getAttributeNames()) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+      const preserveImage = old.tagName === 'IMG' && old.getAttribute('src')?.startsWith('blob:') && old.parentElement?.matches('.markdown-image[data-image-path]') && old.getAttribute('data-local-image-path') !== null && old.getAttribute('data-local-image-path') === fresh.getAttribute('data-local-image-path');
+      for (const name of old.getAttributeNames()) if (!fresh.hasAttribute(name) && !(name === 'src' && preserveImage)) old.removeAttribute(name);
       for (const name of fresh.getAttributeNames()) if (old.getAttribute(name) !== fresh.getAttribute(name)) old.setAttribute(name, fresh.getAttribute(name)!);
       reconcileTranscriptNodes(old, fresh);
     } else if (current.nodeValue !== next.nodeValue) {

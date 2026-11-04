@@ -165,6 +165,7 @@ let hostStatus = 'Connecting…';
 const chatUi = globalThis.dshCompanionChatUi;
 const sharedTranscript = new chatUi.TranscriptPresenter(output, {
   markdown: chatUi.createMarkdownRenderer({
+    allowLocalImages: true,
     decorateLink(token, target) {
       if (target.kind === 'external') {
         token.attrSet('href', '#');
@@ -225,6 +226,7 @@ const sharedTranscript = new chatUi.TranscriptPresenter(output, {
       vscode.postMessage({ type: 'answerApproval', token, outcome });
     },
     loadImage: attachDurableImage,
+    loadMarkdownImage: requestMarkdownImage,
     forkAt: atSeq => {
       if (state.forkDraft === undefined && Number.isSafeInteger(atSeq) && atSeq >= 0) {
         vscode.postMessage({ type: 'forkAt', atSeq });
@@ -630,6 +632,21 @@ document.addEventListener('keydown', (event) => {
   closeStatControls();
 });
 
+const markdownImageRequests = new Map();
+function clearMarkdownImageRequests() {
+  for (const pending of markdownImageRequests.values()) { clearTimeout(pending.timer); pending.reject(new Error('Image unavailable')); }
+  markdownImageRequests.clear();
+}
+function requestMarkdownImage(path) {
+  if (typeof path !== 'string' || !path || path.length > 4096 || !state.sessionId || markdownImageRequests.size >= 32) return Promise.reject(new Error('Image unavailable'));
+  const requestId = crypto.randomUUID(), sessionId = state.sessionId;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { markdownImageRequests.delete(requestId); reject(new Error('Image unavailable')); }, 30000);
+    markdownImageRequests.set(requestId, { resolve, reject, timer, sessionId });
+    vscode.postMessage({ type: 'loadMarkdownImage', requestId, path });
+  });
+}
+
 window.addEventListener('message', (event) => {
   applyHostMessage(event.data);
 });
@@ -644,6 +661,18 @@ function reportDiagnosticBatch(batchId, processed, failed) {
 
 function applyHostMessage(message) {
   if (!isRecord(message)) return;
+  if (message.type === 'markdownImageLoaded' || message.type === 'markdownImageFailed') {
+    const pending = markdownImageRequests.get(message.requestId);
+    if (!pending) return;
+    markdownImageRequests.delete(message.requestId); clearTimeout(pending.timer);
+    const image = message.image;
+    if (pending.sessionId === state.sessionId && message.type === 'markdownImageLoaded' && isRecord(image)
+      && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image.mediaType)
+      && typeof image.data === 'string' && image.data.length > 0 && image.data.length <= 27962028
+      && image.data.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/u.test(image.data)) pending.resolve({ mediaType: image.mediaType, data: image.data });
+    else pending.reject(new Error('Image unavailable'));
+    return;
+  }
   if (message.type === 'openProviderSettings' && Object.keys(message).length === 1) {
     openProviderSettings();
     return;
@@ -684,6 +713,7 @@ function applyHostMessage(message) {
     && Number.isSafeInteger(message.draft.atSeq)) {
     state.forkDraft = message.draft;
     sharedTranscript.refreshHostCapabilities?.();
+    clearMarkdownImageRequests();
     state.sessionId = undefined;
     forkDraftBanner.hidden = false;
     providerSettingsTrigger.disabled = true;
@@ -695,6 +725,7 @@ function applyHostMessage(message) {
     return;
   }
   if (message.type === 'session') {
+    if (state.sessionId !== message.sessionId) clearMarkdownImageRequests();
     state.sessionId = message.sessionId;
     state.forkDraft = undefined;
     sharedTranscript.refreshHostCapabilities?.();
@@ -1035,6 +1066,7 @@ function applySharedTranscriptMessage(message) {
   switch (message.type) {
     case 'resetTranscript':
       clearFullAccessRequests();
+      clearMarkdownImageRequests();
       committedAgentIds.clear();
       activeTurn = undefined;
       prependState = undefined;
@@ -2507,6 +2539,7 @@ function isRecord(value) {
 }
 
 window.addEventListener('beforeunload', () => {
+  clearMarkdownImageRequests();
   clearFullAccessRequests();
   transcriptThemeObserver.disconnect();
   sharedTranscript.dispose();

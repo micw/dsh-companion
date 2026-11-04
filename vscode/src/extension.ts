@@ -6,6 +6,7 @@ import {
 import { renderPortableMarkdown } from './markdown';
 import { isOpenFileMessage, resolveLocalFilePath, uriForLocalFile } from './fileLinks';
 import type { OpenFileMessage } from './fileLinks';
+import { isLoadMarkdownImageMessage, readSessionMarkdownImage } from './localMarkdownImages';
 import { isCopyTextMessage } from './clipboardMessages';
 import { isLoadImageMessage, isQueueActionMessage, isStopMessage, isSubmitMessage } from './queueMessages';
 import type { LoadImageMessage, QueueActionMessage, SubmitMessage } from './queueMessages';
@@ -518,7 +519,32 @@ function configureChatEditor(
       'Enable Full Access and Allow Once',
     ) === 'Enable Full Access and Allow Once',
   });
+  const markdownImageRequests = new Set<string>();
+  const loadMarkdownImage = async (message: import('./localMarkdownImages').LoadMarkdownImageMessage) => {
+    if (disposed || markdownImageRequests.has(message.requestId)) return;
+    if (markdownImageRequests.size >= 8) {
+      post(panel, { type: 'markdownImageFailed', requestId: message.requestId });
+      return;
+    }
+    markdownImageRequests.add(message.requestId);
+    const initialClient = client;
+    let initialCwd: string | undefined;
+    let bound: DshClient | undefined;
+    let sessionId: string | undefined;
+    const current = () => !disposed && client === bound && client?.sessionId === sessionId && sessionCwd === initialCwd;
+    try {
+      bound = await ready;
+      sessionId = bound.sessionId;
+      initialCwd = sessionCwd;
+      if ((initialClient !== undefined && initialClient !== bound) || !current()) return;
+      const image = await readSessionMarkdownImage(initialCwd, message.path);
+      if (current()) post(panel, { type: 'markdownImageLoaded', requestId: message.requestId, image });
+    } catch {
+      if (current()) post(panel, { type: 'markdownImageFailed', requestId: message.requestId });
+    } finally { markdownImageRequests.delete(message.requestId); }
+  };
   const receive = panel.webview.onDidReceiveMessage((message: unknown) => {
+    if (isLoadMarkdownImageMessage(message)) { void loadMarkdownImage(message); return; }
     if (typeof message === 'object' && message !== null && !Array.isArray(message)
       && Object.keys(message).length === 1 && Reflect.get(message, 'type') === 'openSettings') {
       void vscode.commands.executeCommand('dshCompanion.openProviderSettings');
@@ -854,6 +880,13 @@ async function openSessionFile(
     }
     const uri = uriForLocalFile(file, vscode.workspace.workspaceFolders?.map(folder => folder.uri) ?? [],
       (root, relative) => vscode.Uri.joinPath(root, relative), absolute => vscode.Uri.file(absolute));
+    if (message.line === undefined && message.endLine === undefined) {
+      await vscode.commands.executeCommand('vscode.open', uri, {
+        preview: true,
+        ...(message.action === 'openBeside' ? { viewColumn: vscode.ViewColumn.Beside } : {}),
+      });
+      return;
+    }
     const document = await vscode.workspace.openTextDocument(uri);
     const start = message.line === undefined ? undefined
       : document.validatePosition(new vscode.Position(message.line - 1, 0));
