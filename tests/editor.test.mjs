@@ -56,13 +56,14 @@ test('high provider usage keeps readable text and uses a warning symbol instead 
   assert.doesNotMatch(style, /\.provider-usage-fill\.(?:warning|danger)/);
 });
 
-test('an orphan Tool result does not create a Webview Turn placeholder', async () => {
-  const script = await readFile(new URL('../vscode/media/main.js', import.meta.url), 'utf8');
-  const processEvent = script.slice(script.indexOf('function applyProcessEvent(event) {'),
-    script.indexOf('function createProcessSegment('));
-  assert.match(processEvent,
-    /if \(event\.type === 'tool-result'\) \{\s*appendToolResult\(event\);\s*return;\s*\}[\s\S]*?activeTurn = event\.turn;\s*const turn = ensureTurn\(event\.turn\)/);
-  assert.match(script, /function appendToolResult\(event\) \{\s*const row = tools\.get\(event\.callId\);\s*if \(row === undefined\) return;/);
+test('an orphan Tool result does not create a shared transcript Turn placeholder', async () => {
+  const { sharedTranscriptFixture } = await import('./shared-transcript-fixture.mjs');
+  const f = sharedTranscriptFixture();
+  try {
+    f.process({ type:'tool-result', turn:1, callId:'unknown',detail:'result',isError:false });
+    assert.equal(f.root.querySelector('.turn-process'),null);
+    assert.equal(f.root.querySelector('.process-row'),null);
+  } finally { f.close(); }
 });
 
 test('tab titles and activity are derived from canonical Session and Turn events', async () => {
@@ -87,6 +88,14 @@ test('the editor has output, process, persistent state, composer, send, and stop
   const sessionsScript = await readFile(new URL('../vscode/media/sessions.js', import.meta.url), 'utf8');
   const sessionsStyle = await readFile(new URL('../vscode/media/sessions.css', import.meta.url), 'utf8');
   assert.match(script, /getElementById\('output'\)/);
+  assert.match(script, /globalThis\.dshCompanionChatUi/);
+  assert.match(script, /new chatUi\.TranscriptPresenter\(output,/);
+  assert.match(script, /if \(applySharedTranscriptMessage\(message\)\) return/);
+  assert.match(script, /case 'assistantRender': event = \{ type: 'assistantSnapshot', args: \[message\.text\]/);
+  assert.match(script, /sharedTranscript\.viewingState = state\.disclosures/);
+  assert.match(script, /document\.addEventListener\('selectionchange', \(\) => sharedTranscript\.flush\(\)\)/);
+  assert.doesNotMatch(script, /function (?:appendMessage|applyProcessEvent|renderAssistant|appendRetry|appendApprovalAsked)\(/);
+
   assert.match(script, /getElementById\('sticky-prompt'\)/);
   assert.match(script, /getElementById\('queue'\)/);
   assert.match(script, /getElementById\('composer'\)/);
@@ -125,15 +134,12 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(script, /className = 'provider-usage-time-marker'/);
   assert.match(script, /aria-valuenow', String\(width\)/);
   assert.match(script, /providerUsageRendering/);
-  assert.match(script, /item\.contextLabel \?\? 'Context update'/);
-  assert.match(script, /event\.summary \?\? 'Delivered'/);
   assert.match(script, /compactCostSummary\(sessionCost, 3\)/);
   assert.match(script, /amount\.currency === 'USD' \? 'en-US' : undefined/);
   assert.match(script, /money\.remainingNanos \}\)\} remaining/);
   assert.match(script, /money\.usedNanos \}\)\}`\s*\+ ` of/);
   assert.doesNotMatch(script, /setInterval\(renderProviderUsage/);
   assert.match(script, /type: 'refreshProviderUsage'/);
-  assert.match(script, /function applyCompactionEvent/);
   assert.match(script, /compactionSubmitGate\.request\(\);\s*setCompacting\(true\)/);
   assert.match(script, /compactionSubmitGate\.observe\(message\.event\)/);
   assert.match(script, /if \(compactionSubmitGate\.settle\(\)\) updateInputAvailability\(\)/);
@@ -149,27 +155,8 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.doesNotMatch(script, /restoredScrollTop/);
   assert.match(script, /message\.sessionId === restoredSessionId[\s\S]*requestAnimationFrame\(setOutputFollow\)/);
   assert.match(script, /disclosures: \{ \.\.\.restoredDisclosures \}/);
-  assert.match(script, /root\.dataset\.disclosureId = disclosureId/);
-  assert.match(script, /function applyProcessEvent/);
-  assert.match(script, /function appendModelStatus/);
-  assert.match(script, /reasoning-token-progress/);
-  assert.match(script, /reasoning tokens/);
-  assert.match(script, /function setMessageTime/);
-  assert.match(script, /function completeTurn/);
-  assert.match(script, /function markTurnIncomplete/);
-  assert.match(script, /Interrupted/);
-  assert.match(script, /`Thought for \$\{formatDuration\(measuredRunMs\)\}`/);
-  assert.match(script, /turn-process turn-process-static/);
-  assert.doesNotMatch(script, /Thought for a while/);
-  assert.match(script, /function updateTurnProcessLabel/);
-  assert.match(script, /labels\.push\('Reasoning'\)/);
-  assert.match(script, /contextCount/);
   assert.match(script, /function autoGrowPrompt/);
   assert.match(script, /Math\.min\(prompt\.scrollHeight, 200\)/);
-  assert.match(script, /function appendTurnSummary/);
-  assert.match(script, /function appendTurnSummary[\s\S]*activeAssistantMessage\.append\(footer\);[\s\S]*followOutput\(\)/);
-  assert.match(script, /function usageControl/);
-  assert.match(script, /function costControl/);
   assert.match(script, /function compactCostSummary/);
   assert.match(script, /known subtotal/);
   assert.match(script, /return `≥\$\{amount\} known`/);
@@ -183,20 +170,12 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.doesNotMatch(dshClient, /providerAccountsTimer/);
   assert.doesNotMatch(script, /sessionCostControl\.open/);
   assert.match(extension, /<div id="session-cost-control">[\s\S]*<strong id="session-cost-summary">/);
-  assert.match(script, /function timingControl/);
   assert.match(script, /function closeStatControls/);
   assert.match(script, /function renderQueue/);
   assert.match(script, /function requestOlderHistory/);
   assert.match(script, /requestOlderHistory\(true\)/);
   assert.match(script, /initial && output\.querySelector\('\.message\.user'\)/);
-  assert.match(script, /function resetTranscript/);
-  assert.match(script, /function beginHistoryPrepend/);
-  assert.match(script, /mergePrependedTurnState/);
-  assert.match(script, /advanceTurnProcessSegment/);
-  assert.match(script, /placeEmptyTurnProcessAfterMessage/);
   assert.match(script, /following: scrollMode === 'follow'/);
-  assert.match(script, /if \(previous\.following\) \{[\s\S]*followOutput\(\)/);
-  assert.match(script, /reattachTranscriptTail\(output, \[\.\.\.fragment\.childNodes\], previous\.nodes\)/);
   assert.match(script, /output\.scrollTop = previous\.scrollTop \+ output\.scrollHeight - previous\.scrollHeight/);
   assert.match(script, /function updateStickyPrompt/);
   assert.match(script, /function setStickyPrompt/);
@@ -204,14 +183,6 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(script, /stickyPromptTarget\.scrollIntoView/);
   assert.match(script, /function markUserScrollIntent/);
   assert.match(script, /function finishPointerInteraction/);
-  assert.match(script, /document\.addEventListener\('selectionchange', flushAssistantRenders\)/);
-  assert.match(script, /pendingAssistantRenders\.set\(activeAssistant, html\)/);
-  assert.match(script, /reconcileTranscriptNodes\(body, template\.content\)/);
-  assert.match(script, /captureAssistantSelection\(body, selection\)/);
-  assert.match(script, /restoreAssistantSelection\(body, selection, savedSelection\)/);
-  assert.match(script, /mermaid\.render\(/);
-  assert.match(script, /new Blob\(\[svg\], \{ type: 'image\/svg\+xml' \}\)/);
-  assert.match(script, /type: 'copyText', format, text: markdown/);
   assert.match(extension, /renderTimer \?\?= setTimeout\(flushRender, 32\)/);
   assert.doesNotMatch(script, /activeAssistant\.innerHTML = html/);
   assert.match(script, /function setOutputSticky/);
@@ -226,16 +197,16 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(script, /const refreshScrollBounds = createScrollBoundsRefresher\(output, requestAnimationFrame,/);
   assert.match(script, /scrollMode !== 'follow' \|\| userScrollIntent \|\| pointerScrolling/);
   assert.match(script, /output\.addEventListener\('wheel', markUserScrollIntent/);
-  assert.match(script, /message\.type === 'userCommitted'/);
+  assert.match(script, /case 'userCommitted':/);
   assert.match(script, /message\.type === 'submissionObserved'/);
   assert.match(script, /event\.key !== 'Escape'/);
-  assert.match(script, /Usage \$\{compactTokens\(total\)\} tok/);
-  assert.match(script, /Number\(usage\.reasoningTokens\) > 0/);
   assert.match(style, /grid-template-rows: minmax\(0, 1fr\) auto auto auto/);
   assert.match(style, /html,[\s\S]*body \{[\s\S]*padding: 0;[\s\S]*overflow: hidden/);
   assert.match(style, /\.turn-process/);
   assert.match(style, /\.turn-process-static/);
-  assert.match(style, /\.message\.assistant pre/);
+  const sharedContentStyle = await readFile(new URL('../ui/chat/src/content.css', import.meta.url), 'utf8');
+  assert.match(sharedContentStyle, /\.companion-transcript \.message \.body pre/);
+  assert.doesNotMatch(style, /\.message\.assistant pre/);
   assert.match(style, /#output \{[\s\S]*padding: 24px 20px/);
   assert.match(style, /#output \{[\s\S]*overflow-anchor: none/);
   assert.match(style, /#sticky-prompt \{[\s\S]*position: absolute/);
@@ -243,7 +214,7 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(style, /#scroll-bottom \{[\s\S]*position: absolute/);
   assert.match(style, /#scroll-bottom \{[\s\S]*background: var\(--vscode-button-background\)/);
   assert.match(style, /#sticky-prompt-jump svg,[\s\S]*#scroll-bottom svg/);
-  assert.match(style, /\.message\.assistant blockquote \{[\s\S]*border-radius: 6px/);
+  assert.match(sharedContentStyle, /\.companion-transcript \.message \.body blockquote \{[^}]*border-radius: 6px/);
   assert.match(style, /\.stat-panel/);
   assert.match(style, /\.stat-trigger \{[\s\S]*background: transparent/);
   assert.match(style, /\.stat-icon \{[\s\S]*width: 14px/);
@@ -849,8 +820,8 @@ test('composer and queue dock keep steering, removal, and take-back in the DSH S
   assert.match(script, /type: 'submit', requestId, text, mode,\s*images: pendingImages\.map/);
   assert.match(script, /vscode\.postMessage\(\{ type: 'queueAction', itemId, action \}\)/);
   assert.match(script, /typeof item\.id === 'string' && item\.sourceKind === 'user'/);
-  assert.match(script, /appendPendingAgentRows\(turn, activeTurn, hostQueue, pendingAgentRows, committedAgentIds/);
-  assert.match(script, /settleAgentMessageRow\(pendingAgentRows, committedAgentIds, messageId, turn\.rows/);
+  assert.match(script, /sharedTranscript\.event\(\{ type: 'queue', args: \[hostQueue\] \}\)/);
+  assert.match(script, /committedAgentIds\.add\(message\.event\.messageId\)/);
   assert.match(script, /if \(item\.placement === 'queued'\) \{\s*const steer = document\.createElement\('button'\)/);
   assert.match(script, /steer\.disabled = !canSteerQueued\(item, running\) \|\| stopping/);
   assert.match(script, /requestQueueAction\(item\.id, 'steer'\)/);
@@ -859,7 +830,7 @@ test('composer and queue dock keep steering, removal, and take-back in the DSH S
   assert.match(script, /prompt\.readOnly = sending \|\| \[\.\.\.pendingQueueActions\.values\(\)\]\.includes\('takeBack'\)/);
   assert.match(script, /stop\.hidden = state\.forkDraft !== undefined \|\| !running && !compacting && !hasWaitingQueue\(\)/);
   assert.match(script, /send\.disabled = [^;]*stopping/);
-  assert.match(script, /appendMessage\('user', message\.text, undefined, message\.time, message\.step, message\.images\)/);
+  assert.match(script, /type: 'userCommitted', args: \[message\.requestId, message\.text, message\.time, message\.turn, message\.step, message\.images\]/);
   assert.match(extension, /isQueueActionMessage\(message\).*queueAction\(panel, ready, message\)/);
   assert.match(extension, /await client\.steerQueued\(message\.itemId\)/);
   assert.match(extension, /post\(panel, \{ type: 'queueItemSteered', itemId: message\.itemId \}\)/);
@@ -881,7 +852,7 @@ test('pasted user images remain in the composer on failure and use DSH for queue
   assert.match(script, /if \(message\.type === 'submissionAccepted'\)/);
   assert.match(script, /if \(message\.type === 'submissionFailed'\)/);
   assert.match(script, /if \(message\.type === 'imageLoaded'\)/);
-  assert.match(script, /appendImageGallery\(article, images\)/);
+  assert.match(script, /loadImage: attachDurableImage/);
   assert.match(script, /appendImageGallery\(content, item\.images\)/);
   assert.match(extension, /await \(await ready\)\.readImage\(message\.attachmentId\)/);
   assert.match(extension, /images: item\.restoredImages \?\? \[\]/);
@@ -1076,7 +1047,13 @@ test('a restore seed retires an interrupted compaction without changing DSH hist
   assert.equal(client.compactionActive(), false);
   const script = await readFile(new URL('../vscode/media/main.js', import.meta.url), 'utf8');
   assert.match(script, /if \(value\.type === 'interrupted'\) return true/u);
-  assert.match(script, /item\.label\.textContent = 'Context compaction interrupted'/u);
+  const { sharedTranscriptFixture } = await import('./shared-transcript-fixture.mjs');
+  const f = sharedTranscriptFixture();
+  try {
+    f.view.event({type:'compaction',args:[{type:'start',id:'compaction-test',time:1000}]});
+    f.view.event({type:'compaction',args:[{type:'interrupted',id:'compaction-test',time:2000}]});
+    assert.match(f.root.textContent,/Context compaction interrupted/);
+  } finally {f.close();}
 });
 
 test('live seed retires only the prior compaction and does not stop a later one', () => {
@@ -1136,4 +1113,52 @@ test('managed launch authentication rejects another origin before connecting', a
     exchangeLaunchUrl('http://127.0.0.1:9999/?token=wrong'),
     /Expected the launch URL printed by DSH/,
   );
+});
+
+
+test('the VS Code shell initializes and drives the actual common presenter exactly once', async () => {
+  const { sharedTranscriptFixture } = await import('./shared-transcript-fixture.mjs');
+  const chatUi = await import('../ui/chat/lib/index.js');
+  const fixture = sharedTranscriptFixture(), { dom } = fixture;
+  try {
+    const script = await readFile(new URL('../vscode/media/main.js', import.meta.url), 'utf8');
+    const ids = [...script.matchAll(/getElementById\('([^']+)'\)/g)].map(match => match[1]);
+    for (const id of new Set(ids)) {
+      if (dom.window.document.getElementById(id)) continue;
+      const node = dom.window.document.createElement(id === 'prompt' ? 'textarea' : id === 'composer' ? 'form' : 'div');
+      node.id = id; dom.window.document.body.append(node);
+    }
+    dom.window.document.getElementById('context-meter').innerHTML = '<span class="context-fill"></span>';
+    const posted = [];
+    dom.window.acquireVsCodeApi = () => ({ getState: () => ({}), setState() {}, postMessage: message => posted.push(message) });
+    const presentationErrors = [];
+    dom.window.dshCompanionChatUi = { ...chatUi, TranscriptPresenter: class extends chatUi.TranscriptPresenter {
+      constructor(root, options) { super(root, { ...options, onStatus: text => presentationErrors.push(text) }); }
+    } };
+    dom.window.dshCompanionLoadMermaid = async () => { throw new Error('No diagrams in this fixture'); };
+    dom.window.requestAnimationFrame = () => 0;
+    dom.window.cancelAnimationFrame = () => {};
+    dom.window.globalThis = dom.window;
+    const vm = await import('node:vm'), context = vm.createContext(dom.window);
+    for (const name of ['transcript-state.js','scroll-diagnostics.js']) {
+      vm.runInContext(await readFile(new URL(`../vscode/media/${name}`, import.meta.url), 'utf8'), context);
+    }
+    vm.runInContext(script, context);
+    vm.runInContext(`applyHostMessage({type:'batch',batchId:1,trace:true,messages:[
+      {type:'message',role:'user',text:'<b>literal</b>',turn:1,step:1,time:1000},
+      {type:'process',event:{type:'turn-start',turn:1,time:1000}},
+      {type:'assistantStart',turn:1,step:1},
+      {type:'assistantRender',text:'**Safe**',html:'<script>evil</script>'},
+      {type:'assistantTime',time:2000}
+    ]})`, context);
+    const output = dom.window.document.getElementById('output');
+    assert.deepEqual(presentationErrors, [], 'valid host events must not fail inside the common presenter');
+    assert.equal(output.querySelectorAll('.message.user').length, 1);
+    assert.equal(output.querySelectorAll('.message.assistant').length, 1);
+    assert.equal(output.querySelector('.message.user .body').textContent, '<b>literal</b>');
+    assert.equal(output.querySelectorAll('script').length, 0);
+    assert.equal(output.querySelector('.message.assistant .body strong').textContent, 'Safe');
+    assert.equal(posted.filter(message => message.type === 'diagnosticBatch').length, 1);
+    dom.window.dispatchEvent(new dom.window.Event('beforeunload'));
+  } finally { fixture.close(); }
 });

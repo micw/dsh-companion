@@ -1,0 +1,48 @@
+# Shared chat UI
+
+Browser-only presentation used by both the VS Code webview and the standalone PWA. DSH remains the authority for sessions, turns, history, queue and permissions. This package owns only transient DOM presentation, disclosures, selection, scroll intent and rendering resources. It has no Node, VS Code, credential, transport or runtime plugin dependencies.
+
+## Modules
+
+- `markdown`: HTML-disabled markdown-it rendering, safe HTTP(S)/local link classification, code-copy controls, closed Mermaid fence markers and portable clipboard HTML. Images are escaped alt text, never fetched from model Markdown.
+- `contracts`: bounded known event validation for canonical sink projections. Unknown extensions are ignored; malformed recognized events cannot start presentation mutation. Display events cannot invoke generic RPC or host commands.
+- `transcript`: the common presenter for literal user/error messages, assistant Markdown, streamed settlement/abandonment, process segments, reasoning, paired tools, contexts, retries, compaction, current approvals and history prepend. Process work joins only across direct chronological adjacency; visible intermediate messages and compaction split new work, while updates retain exact existing rows. Live assistant starts announce identity without inventing empty text; bounded/restored history can recover its presentation turn from canonical process events even when a text event omits the turn. Prepend parsing is isolated from the live tail. Empty bookkeeping segments retain identities but are not displayed.
+- `streaming`: coalesced DOM reconciliation preserving existing nodes and selections; gesture-driven follow/sticky scrolling and prepend anchors. VS Code supplies its existing scroll owner through `manageScroll: false`.
+- `mermaid`: adapter-injected lazy engine loading, strict security settings, closed-fence/source bounds, theme/source cache, generation cancellation and Blob-image lifecycle. SVG is never directly inserted into transcript DOM.
+- `summary`: independent accessible Usage, Cost and Run time panels plus completion clock. Known-subtotal coverage and reported/estimated/virtual costs remain distinct; currencies are never converted or silently added together.
+- `insights`: read-only canonical session metadata and queue snapshots for hosts that do not provide their own controls.
+
+## Editor presentation reference
+
+The pre-extraction VS Code renderer is the visual reference, not the initial simplified PWA. Shared process headers retain chevrons, per-segment reasoning/tool/context counts and inline icon/title/preview rows. Reasoning-token progress is an informational row. Assistant-only Copy Markdown/Copy HTML actions stay right-aligned, while Usage, cost, Ran for, Fork and the completion clock share the original flat footer. Exact token counts remain in floating detail panels; compact labels use K/M notation. The explicit `smoke-editor-presentation.mjs` browser check renders the same fixture through the actual Git reference renderer and the shared editor adapter and compares visible text, action placement, icons and computed styles.
+
+## Hosts and capabilities
+
+`TranscriptPresenter` accepts raw text and typed sink events, not server-provided HTML. Platform adapters supply explicitly supported copy, HTML-copy, external-link, file-open, attachment and approval actions. VS Code keeps file/context-menu metadata and re-renders raw Markdown for HTML clipboard output. The PWA uses browser clipboard feature detection and manual-copy fallback; local paths are inert or copied, never navigated as gateway-relative URLs. Unsupported uploads, downloads, model changes, queue mutations and forks are not enabled through a general-purpose RPC bridge.
+
+Runtime/channel/connection-generation checks remain in each transport shell. Approval answers are one-shot live tokens, never persisted in viewing state or automatically replayed. A canonical decision, channel reset or dispose prevents a late callback from changing a newer presentation. Disclosure state contains boolean values only.
+
+The PWA owns mobile navigation/composer/auth and its light palette. VS Code owns editor chrome, composer/model/settings/interactive queue, host attachment loading and scroll diagnostics. Both instantiate the same common presenter; neither contains a separate conversation renderer. Content CSS is scoped to `.companion-transcript`, with semantic theme variables mapped separately for each host.
+
+## Build and runtime isolation
+
+From the product root:
+
+```sh
+pnpm run build:ui
+pnpm run test:ui
+```
+
+ESM and CJS library outputs and declarations are written to `lib`. The Extension build produces browser `chat-ui.js` and shared CSS; the PWA bundles the core and emits a separately lazy-loaded `mermaid.js`. Its service worker pre-caches only the small shell; diagrams are cached only when requested. VS Code loads its Mermaid bundle only when a completed diagram is encountered, using its existing script nonce and strict CSP.
+
+The package lives under `ui/`, outside the runtime package staging/fingerprint tree. Pure shared UI source changes do not replace the managed DSH payload. Workspace/root lock or manifest changes remain conservative one-time runtime inputs under the current existing fingerprint policy; this is not a claim that dependency changes are universally backend-free.
+
+## Validation
+
+Shared tests cover Markdown/link policy, DOM/selection identity, stream batching, history over process boundaries, queue-to-context ordering, current approval correlation, stale callbacks, retries/compaction, rich summaries, metadata/queue reset and Mermaid cleanup/theme/render reconciliation. VS Code regressions now exercise the actual presenter rather than extracted dead render functions. The explicit browser smokes cover the built PWA and actual VS Code shell HTML with mock host transport; they never open an active DSH session or extension host.
+
+```sh
+node scripts/smoke-shared-chat-ui.mjs --playwright /path/to/playwright/index.mjs --browser /path/to/chromium
+```
+
+Physical mobile behavior, a native VS Code smoke after installation, and deployment qualification are separate from these isolated browser checks. This work package does not change session formats, enroll runtimes, deploy images or install an extension automatically.

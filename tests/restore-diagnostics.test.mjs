@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import vm from 'node:vm';
 import { eventWindowTrace, installRestoreTraceSink, isDiagnosticBatchMessage, isDiagnosticScrollMessage, permissionProjectionTrace, restoreTrace, sequenceRange } from '../vscode/out/restoreDiagnostics.js';
 import { WebviewMessenger } from '../vscode/out/webviewMessenger.js';
 
@@ -117,6 +118,33 @@ test('rejected Webview batches are reported without logging their content', asyn
   assert.equal(failures.length, 1);
   assert.deepEqual(reported, [{ id: 1, count: 1, accepted: false, trace: true }]);
   assert.doesNotMatch(JSON.stringify(reported), /do not log me/u);
+});
+
+test('VS Code host batches deliver shared transcript events exactly once and in FIFO order', async () => {
+  const script = await readFile(new URL('../vscode/media/main.js', import.meta.url), 'utf8');
+  const source = script.slice(script.indexOf('function reportDiagnosticBatch('), script.indexOf('function hasWaitingQueue() {'));
+  const delivered = [], acknowledgments = [];
+  const context = vm.createContext({
+    isRecord: value => value !== null && typeof value === 'object' && !Array.isArray(value),
+    sharedTranscript: { event: value => delivered.push(JSON.parse(JSON.stringify(value))) },
+    scrollTrace: { setBatch() {}, record() {}, afterMutation() {} },
+    scrollHostKinds: {}, vscode: { postMessage: value => acknowledgments.push(value) },
+    followOutput() {}, scheduleStickyPrompt() {},
+  });
+  vm.runInContext(source, context);
+  vm.runInContext(`applyHostMessage({type:'batch',batchId:7,trace:true,messages:[
+    {type:'message',role:'user',text:'<script>literal</script>',turn:1,step:1},
+    {type:'assistantStart',turn:1,step:1},
+    {type:'assistantRender',text:'**raw**',html:'<img onerror="evil()">'},
+    {type:'assistantTime',time:1000}
+  ]})`, context);
+  assert.deepEqual(delivered, [
+    {type:'history',args:['user','<script>literal</script>',null,1,1,null]},
+    {type:'assistantStart',args:[1,1]}, {type:'assistantSnapshot',args:['**raw**']},
+    {type:'assistantTime',args:[1000]},
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(acknowledgments)), [{type:'diagnosticBatch',batchId:7,processed:4,failed:false}]);
+  assert.doesNotMatch(JSON.stringify(delivered), /onerror|evil/u);
 });
 
 test('Webview application sends bounded success and failure acknowledgments', async () => {

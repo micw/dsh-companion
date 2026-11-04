@@ -1,0 +1,23 @@
+/* Light browser theme; deliberately does not style the page shell. */
+.companion-transcript {
+  --companion-foreground: #202938;
+  --companion-background: #ffffff;
+  --companion-panel-background: #ffffff;
+  --companion-panel-shadow: 0 4px 12px rgb(15 23 42 / 12%);
+  --companion-muted: #596579;
+  --companion-error: #b42318;
+  --companion-focus: #2563eb;
+  --companion-border: #cbd5e1;
+  --companion-quote-border: #64748b;
+  --companion-quote-background: #f1f5f9;
+  --companion-code-foreground: #283548;
+  --companion-code-background: #f1f5f9;
+  --companion-link: #1d4ed8;
+  --companion-link-active: #1e40af;
+  --companion-button-foreground: #ffffff;
+  --companion-button-background: #334155;
+  --companion-button-hover-background: #1e293b;
+  --companion-font-family: system-ui, sans-serif;
+  --companion-font-size: 14px;
+  --companion-code-font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}

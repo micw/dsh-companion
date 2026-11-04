@@ -11,7 +11,14 @@ let connectionGeneration = 0;
 const syncNavigation = setupSidebar();
 const link = new URL(document.URL).searchParams;
 let wantedRuntime = link.get('runtime') ?? '', wantedSession = link.get('session') ?? '';
-const view = new ChatView(get('chat'), (token, outcome) => { void run('session.approval', { channelId, token, outcome }).then(result => { if (record(result) && result.accepted === false) status('Approval was not accepted. Refresh the session before retrying.'); }).catch(() => {}); }, value => { get<HTMLButtonElement>('stop').disabled = !value; }, status);
+const view = new ChatView(get('chat'), async (token, outcome) => {
+  const owner = connectionGeneration, runtimeId = selectedRuntime, activeChannel = channelId;
+  if (!transport || !activeChannel) return false;
+  const result = await transport.request(runtimeId, 'session.approval', { channelId: activeChannel, token, outcome });
+  if (owner !== connectionGeneration || runtimeId !== selectedRuntime || activeChannel !== channelId) return false;
+  if (!record(result) || typeof result.accepted !== 'boolean') throw new Error('Approval outcome indeterminate. Refresh before retrying.');
+  return result.accepted;
+}, value => { get<HTMLButtonElement>('stop').disabled = !value; }, status, hasMore => { get<HTMLButtonElement>('history').disabled = !connected || !hasMore; });
 function saveDraft() { if (selectedRuntime && selectedSession) try { sessionStorage.setItem(draftKey(selectedRuntime, selectedSession), composer.value); } catch { status('Draft storage unavailable; keep this tab open.'); } }
 function restoreDraft() { try { composer.value = sessionStorage.getItem(draftKey(selectedRuntime, selectedSession)) ?? ''; } catch { composer.value = ''; } }
 composer.addEventListener('input', saveDraft);
@@ -63,7 +70,7 @@ get('login').addEventListener('submit', async e => {
 });
 runtime.onchange = async () => { const owner = connectionGeneration; saveDraft(); wantedRuntime = ''; wantedSession = ''; await detach(); if (owner !== connectionGeneration) return; selectedRuntime = runtime.value; selectedSession = ''; session.replaceChildren(); composer.value = ''; view.reset(); syncNavigation(); if (selectedRuntime) await refreshSessions(); };
 async function attachSelected() {
-  view.reset(); restoreDraft(); if (!selectedSession || !connected) return;
+  view.reset(); get<HTMLButtonElement>('history').disabled = true; restoreDraft(); if (!selectedSession || !connected) return;
   const current = crypto.randomUUID(); channelId = current;
   try { await run('session.attach', { sessionId: selectedSession, channelId: current }); if (channelId === current) status('Session attached.'); } catch { if (channelId === current) channelId = ''; }
 }
@@ -83,7 +90,7 @@ get('stop').onclick = () => { if (channelId) void run('session.stop', { channelI
 get('history').onclick = () => { if (channelId) void run('session.history', { channelId }).catch(() => {}); };
 get('refresh').onclick = () => { if (selectedRuntime) void refreshSessions(); };
 get('reconnect').onclick = () => void connect();
-get('latest').onclick = () => { get('chat').scrollTop = get('chat').scrollHeight; };
+get('latest').onclick = () => view.scrollToLatest();
 window.addEventListener('pagehide', saveDraft);
 controls(false); void connect();
 void configureDeployment().catch(() => status('Static shell offline cache unavailable.'));

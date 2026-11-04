@@ -170,7 +170,7 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p ./ && node ../scripts/bundle-mermaid.mjs",
+    "compile": "tsc -p ./ && node ../scripts/bundle-mermaid.mjs && node ../scripts/bundle-chat-ui.mjs",
     "watch": "tsc --watch -p ./"
   },
   "dependencies": {
@@ -178,6 +178,7 @@
     "markdown-it": "^14.1.0"
   },
   "devDependencies": {
+    "@dsh-companion/chat-ui": "workspace:*",
     "@dsh-companion/provider-client": "workspace:*",
     "@dsh-companion/web-search": "workspace:*",
     "@dsh-companion/remote-access": "workspace:*",

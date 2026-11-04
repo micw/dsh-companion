@@ -60,6 +60,11 @@ test('pure Extension presentation changes preserve identity while the connector 
     await writeFile(join(root, 'vscode', 'src', name), 'export const version = 1;\n');
   }
   const first = await runtimeHostFingerprint(root);
+  await mkdir(join(root, 'ui', 'chat', 'src'), { recursive: true });
+  await writeFile(join(root, 'ui', 'chat', 'src', 'transcript.ts'), 'export const renderer = 1;\n');
+  assert.equal(await runtimeHostFingerprint(root), first, 'browser-only shared UI is not a backend host input');
+  await writeFile(join(root, 'ui', 'chat', 'src', 'transcript.ts'), 'export const renderer = 2;\n');
+  assert.equal(await runtimeHostFingerprint(root), first, 'shared presentation updates preserve backend identity');
   await writeFile(join(root, 'vscode', 'src', 'extension.ts'), 'export const presentation = 2;\n');
   assert.equal(await runtimeHostFingerprint(root), first);
   await writeFile(join(root, 'vscode', 'src', 'dshClient.ts'), 'export const transcript = 2;\n');

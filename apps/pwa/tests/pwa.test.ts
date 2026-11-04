@@ -22,19 +22,19 @@ test('safe markdown rejects raw HTML, unsafe links and image tracking', () => {
 });
 test('sink reset, streaming, restore and approvals are transient and safe', () => {
   const root = document.createElement('main'), approvals: unknown[] = [];
-  const view = new ChatView(root, (...args) => approvals.push(args), () => {}, () => {});
+  const view = new ChatView(root, async (...args) => { approvals.push(args); return true; }, () => {}, () => {});
   const event = (type: string, ...args: unknown[]) => view.event({type,args});
-  event('history','user','restored'); event('assistantStart',1,1); event('assistantDelta','Hello '); event('assistantDelta','**world**');
+  event('history','user','restored'); event('assistantStart',1,1); event('assistantDelta','Hello '); event('assistantDelta','**world**'); view.flush();
   assert.equal(root.querySelectorAll('article').length, 2); assert.match(root.textContent!, /Hello world/);
-  event('process', {type:'approval-pending',token:'token',toolName:'<script>',state:'answerable'});
-  assert.equal(root.querySelector('script'), null); (root.querySelector('button') as HTMLButtonElement).click();
-  assert.deepEqual(approvals, [['token','allowed-once']]); assert.equal(root.querySelector('button')?.disabled, true);
+  event('process', {type:'approval-pending',turn:1,token:'token',toolName:'<script>',state:'answerable'});
+  assert.equal(root.querySelector('script'), null); (root.querySelector('.approval-panel button') as HTMLButtonElement).click();
+  assert.deepEqual(approvals, [['token','allowed-once']]); assert.equal(root.querySelector<HTMLButtonElement>('.approval-panel button')?.disabled, true);
   event('reset'); assert.equal(root.children.length,0); event('history','assistant','restored again'); assert.match(root.textContent!, /restored again/);
 });
 test('stream preserves reading position and history prepend anchor', () => {
   const root = document.createElement('main'); let height = 1000;
   Object.defineProperties(root, {scrollHeight:{get:()=>height},clientHeight:{value:200}}); root.scrollTop = 100;
-  const view = new ChatView(root,()=>{},()=>{},()=>{});
+  const view = new ChatView(root,async()=>true,()=>{},()=>{});
   view.event({type:'assistantStart',args:[1,1]}); height = 1100;
   view.event({type:'assistantDelta',args:['more']}); assert.equal(root.scrollTop,100);
   view.event({type:'historyPrependStart',args:[]}); view.event({type:'history',args:['user','older']}); view.event({type:'historyPrependEnd',args:[]}); assert.equal(root.scrollTop,100);
@@ -70,4 +70,26 @@ test('service worker intercepts only exact static shell URLs, never APIs or comm
   for (const [url,method,expected] of [['https://gateway.example.com/dsh/','GET',true],['https://gateway.example.com/dsh/app.js','GET',true],['https://gateway.example.com/dsh/api/me','GET',false],['https://gateway.example.com/dsh/api/login','POST',false],['https://gateway.example.com/dsh/client','GET',false],['https://gateway.example.com/dsh/app.js?private=1','GET',false],['https://other.invalid/dsh/app.js','GET',false]] as const) {
     let intercepted = false; handler({request:{url,method},respondWith:()=>{intercepted=true;}}); assert.equal(intercepted,expected,url);
   }
+});
+
+
+test('PWA adapter resets canonical queue and insights before accepting a different session snapshot', () => {
+  const fixture = new JSDOM('<div id="session-extras"></div><main id="chat"></main><div id="queue-preview"></div>', { url: 'https://gateway.example.com/dsh/' });
+  const doc = fixture.window.document;
+  const view = new ChatView(doc.getElementById('chat')!, async () => true, () => {}, () => {});
+  try {
+    view.event({ type: 'modelSelection', args: [{ provider: 'fixture', model: 'old' }] });
+    view.event({ type: 'queue', args: [[{ id: 'old-item', sourceKind: 'user', placement: 'queued', text: '<script>literal old prompt</script>', images: [] }]] });
+    assert.match(doc.getElementById('session-extras')!.textContent!, /fixture\/old/);
+    assert.match(doc.getElementById('queue-preview')!.textContent!, /literal old prompt/);
+    assert.equal(doc.querySelector('script'), null);
+    view.event({ type: 'reset', args: [] });
+    assert.equal(doc.querySelector('[data-item-id="old-item"]'), null);
+    assert.doesNotMatch(doc.getElementById('session-extras')!.textContent!, /fixture\/old/);
+    view.event({ type: 'modelSelection', args: [{ provider: 'fixture', model: 'fresh' }] });
+    view.event({ type: 'queue', args: [[{ id: 'new-item', sourceKind: 'user', placement: 'queued', text: 'Fresh prompt', images: [] }]] });
+    assert.match(doc.getElementById('session-extras')!.textContent!, /fixture\/fresh/);
+    assert.equal(doc.querySelectorAll('[data-item-id]').length, 1);
+    assert.match(doc.getElementById('queue-preview')!.textContent!, /Fresh prompt/);
+  } finally { view.dispose(); fixture.window.close(); }
 });

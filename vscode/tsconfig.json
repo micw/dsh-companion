@@ -10,6 +10,7 @@
     "rootDir": "src",
     "baseUrl": "..",
     "paths": {
+      "@dsh-companion/chat-ui/markdown": ["ui/chat/lib/markdown.d.ts"],
       "@dsh-companion/provider-client/runtime": [
         "packages/provider-client/lib/types/runtime.d.ts"
       ],

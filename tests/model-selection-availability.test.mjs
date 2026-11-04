@@ -26,6 +26,8 @@ function fixture({ initialCatalog = catalog, initialSelection = catalog.default,
     const pendingQueueActions = new Map(), pendingImages = fixture.images, compactionSubmitGate = {locked:false};
     let clientReady = fixture.ready;
     const vscode = {postMessage: message => fixture.posts.push(message)};
+    // This fixture owns model/composer projections only; transcript routing is tested with the real presenter elsewhere.
+    function applySharedTranscriptMessage() {return false;}
     function renderProviderUsage() {} function renderModelPicker() {} function closeModelPicker() {}
     function renderSendAction() {} function renderImageTray() {} function renderImageError() {} function hasWaitingQueue() {return false;}
     ${['isRecord', 'isModelSelection', 'isModelCatalog', 'findCatalogModel', 'effortLabel', 'selectedModelEnabled',

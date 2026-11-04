@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+/** Builds browser-only UI assets for the VS Code shell; never stages them into the DSH runtime. */
+import { build } from '../vscode/node_modules/esbuild/lib/main.js';
+import { readFile, writeFile } from 'node:fs/promises';
+const root = new URL('../', import.meta.url);
+await build({ entryPoints: [new URL('ui/chat/src/index.ts', root).pathname],
+  outfile: new URL('vscode/media/chat-ui.js', root).pathname, bundle: true, format: 'iife',
+  globalName: 'dshCompanionChatUi', platform: 'browser', target: 'es2022', minify: true });
+const css = await Promise.all(['content.css', 'theme-vscode.css'].map(name => readFile(new URL(`ui/chat/src/${name}`, root), 'utf8')));
+await writeFile(new URL('vscode/media/chat-ui.css', root), css.join('\n'));

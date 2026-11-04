@@ -1,27 +1,12 @@
 const {
   activityStatusText,
-  advanceTurnProcessSegment,
-  appendPendingAgentRows,
-  approvalOperation,
   canSteerQueued,
-  clearPendingAgentRows,
   createCompactionSubmitGate,
   createScrollBoundsRefresher,
   fileLinkRequest,
-  mergePrependedTurnState,
-  placeEmptyTurnProcessAfterMessage,
-  placeUserMessageBeforeTurn,
   projectQueueDock,
-  reconcileTranscriptNodes,
-  removeAbandonedAssistant,
-  reattachTranscriptTail,
-  relocateSelectionRange,
   scrollModeAfterScroll,
-  selectReasoningStatusSegment,
-  selectionTouchesNode,
   sendActionForGesture,
-  settleAgentMessageRow,
-  splitTurnProcessAtBoundary,
   submitModeForGesture,
   submittedPromptText,
 } = globalThis.dshCompanionTranscriptState;
@@ -79,7 +64,8 @@ const status = document.getElementById('status');
 const forkDraftBanner = document.getElementById('fork-draft-banner');
 const restored = vscode.getState() ?? {};
 const restoredSessionId = typeof restored.sessionId === 'string' ? restored.sessionId : undefined;
-const restoredDisclosures = isRecord(restored.disclosures) ? { ...restored.disclosures } : {};
+const restoredDisclosures = isRecord(restored.disclosures)
+  ? Object.fromEntries(Object.entries(restored.disclosures).filter(([, open]) => typeof open === 'boolean')) : {};
 if (isRecord(restored.processOpenByTurn)) {
   for (const [turn, open] of Object.entries(restored.processOpenByTurn)) {
     if (typeof open === 'boolean') restoredDisclosures[`turn:${turn}`] = open;
@@ -93,12 +79,6 @@ const state = {
   disclosures: { ...restoredDisclosures },
 };
 forkDraftBanner.hidden = state.forkDraft === undefined;
-let turns = new Map();
-let tools = new Map();
-let approvalRows = new Map();
-let approvalAsked = new Map();
-let approvalPending = new Map();
-let compactions = new Map();
 const pendingSubmissions = new Map();
 const committedRequestIds = new Set();
 const removedQueueIds = new Set();
@@ -112,37 +92,9 @@ const imageWaiters = new Map();
 const imageFailures = new Set();
 let hostQueue = [];
 let queueNotice;
-const pendingAgentRows = new Map();
 const committedAgentIds = new Set();
 let nextSubmitMode = 'queue';
 let controlHeld = false;
-let activeAssistant;
-let activeAssistantMessage;
-let activeAssistantIdentity;
-const pendingAssistantRenders = new Map();
-const assistantMarkdown = new WeakMap();
-const mermaid = globalThis.dshCompanionMermaid;
-const mermaidSvgCache = new Map();
-const mermaidImages = new Map();
-const mermaidPending = new Map();
-let mermaidSequence = 0;
-let mermaidGeneration = 0;
-let mermaidTheme = document.body.classList.contains('vscode-dark') ? 'dark' : 'default';
-if (mermaid !== undefined) {
-  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: mermaidTheme });
-  new MutationObserver(() => {
-    const theme = document.body.classList.contains('vscode-dark') ? 'dark' : 'default';
-    if (theme === mermaidTheme) return;
-    mermaidTheme = theme;
-    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme });
-    clearMermaidImages();
-    for (const block of output.querySelectorAll('.mermaid-block')) {
-      block.querySelector('.mermaid-diagram')?.remove();
-      block.classList.remove('mermaid-rendered');
-    }
-    renderMermaidBlocks(output);
-  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-}
 let activeTurn;
 let running = false;
 let stickyPromptTarget;
@@ -169,7 +121,6 @@ const scrollHostKinds = Object.freeze({
   historyPrependStart: ['host-prepend-before', 'host-prepend-after'],
   historyPrependEnd: ['host-prepend-before', 'host-prepend-after'],
 });
-let renderTarget = output;
 let prependState;
 let historyHasMore = false;
 let historyLoading = false;
@@ -199,6 +150,77 @@ let sending = false;
 let stopping = false;
 let hostStatus = 'Connecting…';
 
+// The shared presenter owns all transcript rendering. This file owns editor chrome,
+// host transport, durable attachments, and scroll/sticky-prompt interaction only.
+const chatUi = globalThis.dshCompanionChatUi;
+const sharedTranscript = new chatUi.TranscriptPresenter(output, {
+  markdown: chatUi.createMarkdownRenderer({
+    decorateLink(token, target) {
+      if (target.kind === 'external') {
+        token.attrSet('href', '#');
+        token.attrSet('class', 'dsh-external-link');
+        token.attrSet('data-external-href', target.href);
+        token.attrs = token.attrs?.filter(([name]) => name !== 'rel') ?? null;
+        token.attrSet('data-vscode-context', JSON.stringify({
+          webviewSection: 'dshCompanionLink', dshCompanionLinkKind: 'external', dshCompanionLinkTarget: target.href,
+        }));
+        if (token.attrGet('title') === null) token.attrSet('title', target.href);
+      } else {
+        token.attrSet('data-vscode-context', JSON.stringify({
+          webviewSection: 'dshCompanionLink', dshCompanionLinkKind: 'file', dshCompanionLinkTarget: target.path,
+          ...(target.line === undefined ? {} : { dshCompanionLinkLine: target.line }),
+          ...(target.endLine === undefined ? {} : { dshCompanionLinkEndLine: target.endLine }),
+        }));
+      }
+    },
+  }),
+  manageScroll: false,
+  host: {
+    openExternal: async href => {
+      if (typeof href === 'string' && /^https?:\/\//i.test(href)) vscode.postMessage({ type: 'openLink', href });
+    },
+    openFile: async (path, line, endLine) => {
+      const request = fileLinkRequest({ filePath: path, fileLine: line === undefined ? undefined : String(line),
+        fileEndLine: endLine === undefined ? undefined : String(endLine) }, 'open');
+      if (request !== undefined) vscode.postMessage(request);
+    },
+    copy: async text => {
+      if (typeof text === 'string') vscode.postMessage({ type: 'copyText', format: 'plain', text });
+    },
+    copyHtml: async (_html, source) => {
+      // The extension safely renders source Markdown for the clipboard; HTML is not trusted.
+      if (typeof source === 'string') vscode.postMessage({ type: 'copyText', format: 'html', text: source });
+    },
+    answerApproval: async (token, outcome) => {
+      if (typeof token !== 'string'
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(token)
+        || !['allowed-once', 'rejected'].includes(outcome)) return false;
+      vscode.postMessage({ type: 'answerApproval', token, outcome });
+    },
+    loadImage: attachDurableImage,
+    forkAt: atSeq => {
+      if (state.forkDraft === undefined && Number.isSafeInteger(atSeq) && atSeq >= 0) {
+        vscode.postMessage({ type: 'forkAt', atSeq });
+      }
+    },
+    canFork: () => state.forkDraft === undefined,
+  },
+  onViewState: disclosures => {
+    state.disclosures = { ...disclosures };
+    saveState();
+    scheduleStickyPrompt();
+  },
+  onMutation: () => { followOutput(); scheduleStickyPrompt(); },
+  isInteracting: () => pointerScrolling,
+  optionalTheme: () => document.body.classList.contains('vscode-dark') ? 'dark' : 'default',
+  loadMermaid: () => globalThis.dshCompanionLoadMermaid(),
+});
+sharedTranscript.viewingState = state.disclosures;
+const transcriptThemeObserver = new MutationObserver(() => {
+  void sharedTranscript.refreshTheme();
+});
+transcriptThemeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
 requestAnimationFrame(autoGrowPrompt);
 
 composer.addEventListener('submit', (event) => {
@@ -219,8 +241,6 @@ composer.addEventListener('submit', (event) => {
   renderQueue();
   updateInputAvailability();
   renderImageTray();
-  activeAssistant = undefined;
-  activeAssistantMessage = undefined;
   vscode.postMessage({
     type: 'submit', requestId, text, mode,
     images: pendingImages.map(({ mediaType, data, name }) => ({ mediaType, data, name })),
@@ -353,6 +373,7 @@ function pendingImageFromUpload(upload) {
 }
 
 function attachDurableImage(image, node) {
+  if (!validImageRefs([image])) { node.alt = 'Image unavailable'; return; }
   const cached = imageUrls.get(image.attachmentId);
   if (cached !== undefined) {
     node.src = cached;
@@ -546,26 +567,7 @@ window.addEventListener('resize', () => {
   positionScrollButton();
 });
 
-output.addEventListener('click', (event) => {
-  const codeButton = event.target.closest?.('.copy-code');
-  if (codeButton !== undefined && codeButton !== null) {
-    const text = codeButton.parentElement?.querySelector('pre code')?.textContent;
-    if (typeof text === 'string') vscode.postMessage({ type: 'copyText', format: 'plain', text });
-    return;
-  }
-  const anchor = event.target.closest?.('a[href]');
-  if (anchor === undefined || anchor === null) return;
-  event.preventDefault();
-  if (anchor.classList.contains('dsh-file-link')) {
-    const message = fileLinkRequest(anchor.dataset, 'open');
-    if (message !== undefined) vscode.postMessage(message);
-    return;
-  }
-  if (!anchor.classList.contains('dsh-external-link')) return;
-  const href = anchor.dataset.externalHref;
-  if (!/^https?:\/\//i.test(href ?? '')) return;
-  vscode.postMessage({ type: 'openLink', href });
-});
+// Transcript links and copy controls are handled once by the common presenter.
 
 document.addEventListener('pointerdown', (event) => {
   if (event.button === 0 && output.contains(event.target)) {
@@ -582,7 +584,7 @@ document.addEventListener('pointerdown', (event) => {
 
 document.addEventListener('pointerup', finishPointerInteraction);
 document.addEventListener('pointercancel', finishPointerInteraction);
-document.addEventListener('selectionchange', flushAssistantRenders);
+document.addEventListener('selectionchange', () => sharedTranscript.flush());
 
 document.addEventListener('keydown', (event) => {
   if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
@@ -644,10 +646,7 @@ function applyHostMessage(message) {
     if (message.trace) reportDiagnosticBatch(message.batchId, processed, false);
     return;
   }
-  if (message.type === 'resetTranscript') {
-    resetTranscript();
-    return;
-  }
+  if (applySharedTranscriptMessage(message)) return;
   if (message.type === 'connected' && Object.keys(message).length === 1) {
     clientReady = true;
     updateInputAvailability();
@@ -723,14 +722,6 @@ function applyHostMessage(message) {
     sessionInfoCopy.disabled = false;
     return;
   }
-  if (message.type === 'message') {
-    if (message.images !== undefined && !validImageRefs(message.images)) return;
-    if (message.role === 'user' && Number.isSafeInteger(message.turn) && message.turn > 0) {
-      activeTurn = message.turn;
-    }
-    appendMessage(message.role, message.text, message.html, message.time, message.step, message.images);
-    return;
-  }
   if (message.type === 'imageLoaded') {
     if (typeof message.attachmentId !== 'string' || !validImageUpload(message.image)) return;
     const waiting = imageWaiters.get(message.attachmentId);
@@ -746,14 +737,6 @@ function applyHostMessage(message) {
     imageFailures.add(message.attachmentId);
     for (const node of imageWaiters.get(message.attachmentId) ?? []) node.alt = 'Image unavailable';
     imageWaiters.delete(message.attachmentId);
-    return;
-  }
-  if (message.type === 'historyPrependStart') {
-    beginHistoryPrepend();
-    return;
-  }
-  if (message.type === 'historyPrependEnd') {
-    endHistoryPrepend();
     return;
   }
   if (message.type === 'historyState') {
@@ -860,12 +843,6 @@ function applyHostMessage(message) {
     setCompacting(message.value === true);
     return;
   }
-  if (message.type === 'compaction') {
-    if (!isCompactionEvent(message.event)) return;
-    if (compactionSubmitGate.observe(message.event)) updateInputAvailability();
-    applyCompactionEvent(message.event);
-    return;
-  }
   if (message.type === 'compactResult') {
     if (!['success', 'error'].includes(message.kind)
       || (message.text !== undefined && typeof message.text !== 'string')) return;
@@ -873,38 +850,6 @@ function applyHostMessage(message) {
     compactResult.hidden = message.text === undefined;
     compactResult.dataset.kind = message.kind;
     compactResult.textContent = message.text ?? '';
-    return;
-  }
-  if (message.type === 'assistantStart') {
-    if (!Number.isSafeInteger(message.turn) || message.turn <= 0
-      || !Number.isSafeInteger(message.step) || message.step <= 0) return;
-    activeAssistant = undefined;
-    activeAssistantMessage = undefined;
-    activeAssistantIdentity = { turn: message.turn, step: message.step };
-    return;
-  }
-  if (message.type === 'assistantRender') {
-    if (typeof message.html !== 'string' || typeof message.text !== 'string') return;
-    renderAssistant(message.html, message.text);
-    return;
-  }
-  if (message.type === 'assistantAbandoned' && Object.keys(message).length === 1) {
-    abandonAssistant();
-    return;
-  }
-  if (message.type === 'assistantTime') {
-    setMessageTime(activeAssistantMessage, message.time);
-    if (activeAssistantMessage !== undefined) delete activeAssistantMessage.dataset.liveAssistant;
-    activeAssistantIdentity = undefined;
-    return;
-  }
-  if (message.type === 'process') {
-    applyProcessEvent(message.event);
-    return;
-  }
-  if (message.type === 'approvalAnswerUnavailable') {
-    const pending = approvalPending.get(message.token);
-    if (pending !== undefined) closeApprovalPending(message.token, pending, 'Decision unavailable');
     return;
   }
   if (message.type === 'queue') {
@@ -933,8 +878,7 @@ function applyHostMessage(message) {
     pendingQueueActions.delete(message.itemId);
     removedQueueIds.add(message.itemId);
     hostQueue = hostQueue.filter((item) => item.id !== message.itemId);
-    pendingAgentRows.get(message.itemId)?.row.root.remove();
-    pendingAgentRows.delete(message.itemId);
+    syncPendingAgentRows();
     if (typeof message.requestId === 'string') pendingSubmissions.delete(message.requestId);
     if (message.action === 'takeBack') {
       if (prompt.value.trim().length === 0 && pendingImages.length === 0) {
@@ -978,18 +922,6 @@ function applyHostMessage(message) {
     renderQueue();
     return;
   }
-  if (message.type === 'userCommitted') {
-    if (message.images !== undefined && !validImageRefs(message.images)) return;
-    if (typeof message.requestId === 'string') {
-      pendingSubmissions.delete(message.requestId);
-      committedRequestIds.add(message.requestId);
-    }
-    hostQueue = hostQueue.filter((item) => item.requestId !== message.requestId);
-    renderQueue();
-    activeTurn = message.turn;
-    appendMessage('user', message.text, undefined, message.time, message.step, message.images);
-    return;
-  }
   if (message.type === 'submissionAccepted') {
     if (typeof message.requestId !== 'string') return;
     if (activeSubmissionId === message.requestId) {
@@ -1028,6 +960,8 @@ function applyHostMessage(message) {
     return;
   }
   if (message.type === 'running') {
+    if (typeof message.value !== 'boolean') return;
+    sharedTranscript.event({ type: 'running', args: [message.value] });
     setRunning(message.value);
     return;
   }
@@ -1048,83 +982,93 @@ function applyHostMessage(message) {
     renderQueue();
     return;
   }
-  if (message.type === 'error') appendMessage('error', message.text);
 }
 
-function resetTranscript() {
-  scrollTrace.record('reset-before');
-  clearPendingAgentRows(pendingAgentRows);
-  clearMermaidImages();
-  output.replaceChildren();
-  refreshScrollBounds.invalidate();
-  pendingAssistantRenders.clear();
-  turns = new Map();
-  tools = new Map();
-  approvalRows = new Map();
-  approvalAsked = new Map();
-  approvalPending = new Map();
-  compactions = new Map();
-  committedAgentIds.clear();
-  activeAssistant = undefined;
-  activeAssistantMessage = undefined;
-  activeAssistantIdentity = undefined;
-  activeTurn = undefined;
-  stickyPromptTarget = undefined;
-  renderTarget = output;
-  prependState = undefined;
-  stickyPrompt.hidden = true;
-  scheduleStickyPrompt();
-  scrollTrace.afterMutation('reset-after');
-}
-
-function appendMessage(role, text, html, time = Date.now(), step, images = []) {
-  const article = document.createElement('article');
-  article.className = `message ${role}`;
-  const label = document.createElement('div');
-  label.className = 'role';
-  label.textContent = role === 'user' ? 'You' : role === 'assistant' ? 'DSH' : 'Error';
-  const body = document.createElement('div');
-  body.className = 'body';
-  if (role === 'assistant' && typeof html === 'string') body.innerHTML = html;
-  else body.textContent = text;
-  article.append(label);
-  if (role === 'user') appendImageGallery(article, images);
-  article.append(body);
-  setMessageTime(article, time);
-  const turn = activeTurn === undefined ? undefined : turns.get(activeTurn);
-  if (role !== 'user' || turn === undefined || !placeUserMessageBeforeTurn(turn, article, step)) {
-    renderTarget.append(article);
-  }
-  if (role === 'user' && step > 1) splitTurnProcessAtBoundary(turn, article);
-  if (role === 'assistant') {
-    renderMermaidBlocks(body);
-    assistantMarkdown.set(article, text);
-    const actions = document.createElement('div');
-    actions.className = 'message-copy-actions';
-    for (const [format, label] of [['plain', 'Copy Markdown'], ['html', 'Copy HTML']]) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = label;
-      button.addEventListener('click', () => {
-        const markdown = assistantMarkdown.get(article);
-        if (markdown) vscode.postMessage({ type: 'copyText', format, text: markdown });
-      });
-      actions.append(button);
-    }
-    article.append(actions);
-    activeAssistant = body;
-    activeAssistantMessage = article;
-    if (turn !== undefined) {
-      if (activeAssistantIdentity?.turn === activeTurn) {
-        article.dataset.assistantStep = String(activeAssistantIdentity.step);
+// Translate the webview's compatibility wire envelope into canonical sink events.
+// Returning true prevents the historical rendering path from running a second time.
+function applySharedTranscriptMessage(message) {
+  let event;
+  switch (message.type) {
+    case 'resetTranscript':
+      committedAgentIds.clear();
+      activeTurn = undefined;
+      prependState = undefined;
+      stickyPromptTarget = undefined;
+      stickyPrompt.hidden = true;
+      refreshScrollBounds.invalidate();
+      event = { type: 'reset', args: [] };
+      break;
+    case 'message':
+      if (message.images !== undefined && !validImageRefs(message.images)) return true;
+      event = { type: 'history', args: [message.role, message.text, message.time, message.turn, message.step, message.images] };
+      break;
+    case 'userCommitted':
+      if (typeof message.text !== 'string' || !Number.isSafeInteger(message.turn) || message.turn <= 0
+        || (message.time !== undefined && !Number.isFinite(message.time))
+        || (message.step !== undefined && (!Number.isSafeInteger(message.step) || message.step < 0))
+        || (message.images !== undefined && !validImageRefs(message.images))) return true;
+      if (typeof message.requestId === 'string') {
+        pendingSubmissions.delete(message.requestId);
+        committedRequestIds.add(message.requestId);
       }
-      turn.firstAssistantMessage ??= article;
-      turn.latestAssistantMessage = article;
-      if (turn.rows.childElementCount > 0) turn.pendingProcessSegment = true;
+      hostQueue = hostQueue.filter(item => item.requestId !== message.requestId);
+      activeTurn = message.turn;
+      renderQueue();
+      event = { type: 'userCommitted', args: [message.requestId, message.text, message.time, message.turn, message.step, message.images] };
+      break;
+    case 'assistantStart': event = { type: 'assistantStart', args: [message.turn, message.step] }; break;
+    case 'assistantRender': event = { type: 'assistantSnapshot', args: [message.text] }; break;
+    case 'assistantAbandoned': event = { type: 'assistantAbandoned', args: [] }; break;
+    case 'assistantTime': event = { type: 'assistantTime', args: [message.time] }; break;
+    case 'approvalAnswerUnavailable': event = { type: 'approvalAnswerUnavailable', args: [message.token] }; break;
+    case 'process':
+      event = { type: 'process', args: [message.event] };
+      try { if (chatUi.decodeTranscriptEvent(event) === undefined) return true; }
+      catch (_error) { return true; }
+      if (isRecord(message.event)) {
+        activeTurn = message.event.turn;
+        if (message.event.type === 'context' && typeof message.event.messageId === 'string') {
+          committedAgentIds.add(message.event.messageId);
+        }
+      }
+      break;
+    case 'compaction':
+      if (!isCompactionEvent(message.event)) return true;
+      if (compactionSubmitGate.observe(message.event)) updateInputAvailability();
+      event = { type: 'compaction', args: [message.event] };
+      break;
+    case 'historyPrependStart':
+      if (prependState !== undefined) return true;
+      cancelScheduledOutputScroll();
+      prependState = { scrollTop: output.scrollTop, scrollHeight: output.scrollHeight,
+        following: scrollMode === 'follow' && !userScrollIntent && !pointerScrolling };
+      event = { type: 'historyPrependStart', args: [] };
+      break;
+    case 'historyPrependEnd': {
+      const previous = prependState;
+      sharedTranscript.event({ type: 'historyPrependEnd', args: [] });
+      prependState = undefined;
+      if (previous !== undefined && !previous.following) {
+        output.scrollTop = previous.scrollTop + output.scrollHeight - previous.scrollHeight;
+        state.scrollTop = output.scrollTop;
+        saveState();
+      } else followOutput();
+      scheduleStickyPrompt();
+      return true;
     }
+    case 'error': event = { type: 'history', args: ['error', message.text] }; break;
+    default: return false;
   }
-  scheduleStickyPrompt();
+  try {
+    sharedTranscript.event(event);
+  } catch (error) {
+    // A malformed host event is ignored at the common contract boundary.
+    if (!(error instanceof Error) || !/^Invalid .*event/.test(error.message)) throw error;
+  }
+  if (message.type === 'process') renderQueue();
   followOutput();
+  scheduleStickyPrompt();
+  return true;
 }
 
 function hasWaitingQueue() {
@@ -1135,7 +1079,8 @@ function hasWaitingQueue() {
 function renderQueue() {
   const previousScrollTop = queue.scrollTop;
   queue.replaceChildren();
-  const dockQueue = hostQueue.filter(item => !pendingAgentRows.has(item.id) && !committedAgentIds.has(item.id));
+  const pendingContextIds = sharedTranscript.pendingContextIds;
+  const dockQueue = hostQueue.filter(item => !pendingContextIds.has(item.id) && !committedAgentIds.has(item.id));
   const { items, lastQueuedId } = projectQueueDock(dockQueue, pendingSubmissions.values(),
     committedRequestIds, removedQueueIds);
   queue.hidden = items.length === 0 && queueNotice === undefined;
@@ -1210,791 +1155,8 @@ function requestQueueAction(itemId, action) {
   vscode.postMessage({ type: 'queueAction', itemId, action });
 }
 
-function applyCompactionEvent(event) {
-  let item = compactions.get(event.id);
-  if (item === undefined) {
-    const root = document.createElement('div');
-    root.className = 'compaction-activity';
-    root.dataset.compactionId = event.id;
-    const indicator = document.createElement('span');
-    indicator.className = 'compaction-indicator';
-    indicator.setAttribute('aria-hidden', 'true');
-    const label = document.createElement('span');
-    label.className = 'compaction-label';
-    root.append(indicator, label);
-    renderTarget.append(root);
-    splitTurnProcessAtBoundary(activeTurn === undefined ? undefined : turns.get(activeTurn), root);
-    item = { root, label };
-    compactions.set(event.id, item);
-  }
-  if (event.type === 'start') {
-    item.root.dataset.state = 'running';
-    item.label.textContent = 'Compacting context…';
-  } else if (event.type === 'summary') {
-    item.itemCount = event.itemCount;
-    item.tokenCount = event.tokenCount;
-    item.label.textContent = `Compacting ${String(event.itemCount)} history ${event.itemCount === 1 ? 'item' : 'items'}…`;
-  } else if (event.type === 'interrupted') {
-    item.root.dataset.state = 'error';
-    item.label.textContent = 'Context compaction interrupted';
-  } else {
-    item.root.dataset.state = event.error === undefined ? 'completed' : 'error';
-    if (event.error !== undefined) {
-      item.label.textContent = `Context compaction failed: ${event.error}`;
-    } else if (item.itemCount !== undefined && item.tokenCount !== undefined) {
-      item.label.textContent = `Context compacted · ${String(item.itemCount)} history ${item.itemCount === 1 ? 'item' : 'items'} · ~${compactTokens(item.tokenCount)} tokens`;
-    } else {
-      item.label.textContent = 'Context compaction completed';
-    }
-  }
-  followOutput();
-}
-
-function clearMermaidImages() {
-  mermaidGeneration += 1;
-  for (const value of mermaidImages.values()) URL.revokeObjectURL(value.url);
-  mermaidImages.clear();
-  mermaidSvgCache.clear();
-}
-
-function renderMermaidBlocks(body) {
-  if (mermaid === undefined) return;
-  for (const [block, value] of mermaidImages) {
-    if (block.isConnected) continue;
-    URL.revokeObjectURL(value.url);
-    mermaidImages.delete(block);
-  }
-  for (const block of body.querySelectorAll('.mermaid-block')) void renderMermaidBlock(block);
-}
-
-async function renderMermaidBlock(block) {
-  const source = block.querySelector('pre code')?.textContent;
-  if (typeof source !== 'string' || source.length > 20_000 || source.trim() === '') return;
-  if (mermaidPending.has(block)) return;
-  const generation = mermaidGeneration;
-  mermaidPending.set(block, source);
-  try {
-    let entry = mermaidImages.get(block);
-    if (entry?.source !== source) {
-      if (entry !== undefined) URL.revokeObjectURL(entry.url);
-      mermaidImages.delete(block);
-      let svg = mermaidSvgCache.get(source);
-      if (svg === undefined) {
-        try {
-          svg = (await mermaid.render(`dsh-mermaid-${String(++mermaidSequence)}`, source)).svg;
-        } catch (_error) {
-          return;
-        }
-        mermaidSvgCache.set(source, svg);
-        if (mermaidSvgCache.size > 32) mermaidSvgCache.delete(mermaidSvgCache.keys().next().value);
-      }
-      if (generation !== mermaidGeneration || !block.isConnected
-        || block.querySelector('pre code')?.textContent !== source) return;
-      entry = { source, url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) };
-      mermaidImages.set(block, entry);
-    }
-    if (block.querySelector('.mermaid-diagram') !== null) return;
-    const image = document.createElement('img');
-    image.className = 'mermaid-diagram';
-    image.alt = 'Mermaid diagram';
-    image.src = entry.url;
-    image.addEventListener('load', () => {
-      if (image.isConnected) { block.classList.add('mermaid-rendered'); followOutput(); }
-    });
-    image.addEventListener('error', () => { block.classList.remove('mermaid-rendered'); });
-    block.append(image);
-  } catch (_error) {
-    // A failed diagram leaves its escaped source code visible.
-  } finally {
-    mermaidPending.delete(block);
-    if (block.isConnected && (generation !== mermaidGeneration
-      || block.querySelector('pre code')?.textContent !== source)) void renderMermaidBlock(block);
-  }
-}
-
-function renderAssistant(html, text) {
-  if (activeAssistant === undefined) {
-    appendMessage('assistant', '', '', undefined);
-    activeAssistantMessage.dataset.liveAssistant = 'true';
-  }
-  assistantMarkdown.set(activeAssistantMessage, text);
-  pendingAssistantRenders.set(activeAssistant, html);
-  flushAssistantRender(activeAssistant);
-}
-
-function abandonAssistant() {
-  const article = activeAssistantMessage;
-  const turn = activeTurn === undefined ? undefined : turns.get(activeTurn);
-  if (!removeAbandonedAssistant(turn, article, activeAssistant, pendingAssistantRenders)) return;
-  activeAssistant = undefined;
-  activeAssistantMessage = undefined;
-  activeAssistantIdentity = undefined;
-  scheduleStickyPrompt();
-  followOutput();
-}
-
-function flushAssistantRenders() {
-  for (const body of pendingAssistantRenders.keys()) flushAssistantRender(body);
-}
-
-function captureAssistantSelection(body, selection) {
-  if (selection === null || selection.isCollapsed || !body.contains(selection.anchorNode)
-    || !body.contains(selection.focusNode)) return undefined;
-  const offsetOf = (node, offset) => {
-    const range = document.createRange();
-    range.selectNodeContents(body);
-    range.setEnd(node, offset);
-    return range.toString().length;
-  };
-  const anchor = offsetOf(selection.anchorNode, selection.anchorOffset);
-  const focus = offsetOf(selection.focusNode, selection.focusOffset);
-  const start = Math.min(anchor, focus);
-  const end = Math.max(anchor, focus);
-  const text = body.textContent ?? '';
-  return { anchor, focus, start, end, selected: text.slice(start, end),
-    before: text.slice(Math.max(0, start - 24), start), after: text.slice(end, end + 24) };
-}
-
-function restoreAssistantSelection(body, selection, snapshot) {
-  const range = relocateSelectionRange(snapshot, body.textContent ?? '');
-  if (range === undefined) return;
-  const pointAt = (offset) => {
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    let remaining = offset;
-    let node = walker.nextNode();
-    let last;
-    while (node !== null) {
-      last = node;
-      const length = node.nodeValue?.length ?? 0;
-      if (remaining <= length) return { node, offset: remaining };
-      remaining -= length;
-      node = walker.nextNode();
-    }
-    return last === undefined ? undefined : { node: last, offset: last.nodeValue?.length ?? 0 };
-  };
-  const backwards = snapshot.anchor > snapshot.focus;
-  const anchor = pointAt(backwards ? range.end : range.start);
-  const focus = pointAt(backwards ? range.start : range.end);
-  if (anchor !== undefined && focus !== undefined) {
-    selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
-  }
-}
-
-function flushAssistantRender(body) {
-  const html = pendingAssistantRenders.get(body);
-  if (html === undefined || pointerScrolling) return;
-  const selection = window.getSelection();
-  const savedSelection = captureAssistantSelection(body, selection);
-  if (savedSelection === undefined && selectionTouchesNode(body, selection)) return;
-  const template = document.createElement('template');
-  template.innerHTML = html;
-  const top = output.scrollTop;
-  scrollTrace.record('render-before');
-  reconcileTranscriptNodes(body, template.content);
-  if (savedSelection !== undefined) restoreAssistantSelection(body, selection, savedSelection);
-  renderMermaidBlocks(body);
-  pendingAssistantRenders.delete(body);
-  if (scrollMode !== 'follow' || userScrollIntent || pointerScrolling) {
-    scrollTrace.record('render-write-before', top);
-    output.scrollTop = top;
-    scrollTrace.record('render-write-after');
-  }
-  scrollTrace.afterMutation('render-after');
-  followOutput();
-}
-
-function applyProcessEvent(event) {
-  if (!isRecord(event) || typeof event.turn !== 'number') return;
-  if (event.type === 'turn-start') {
-    clearPendingAgentRows(pendingAgentRows);
-    activeTurn = event.turn;
-    activeAssistant = undefined;
-    activeAssistantMessage = undefined;
-    activeAssistantIdentity = undefined;
-    ensureTurn(event.turn, event.time);
-    syncPendingAgentRows();
-    renderQueue();
-    return;
-  }
-  if (event.type === 'tool-result') {
-    appendToolResult(event);
-    return;
-  }
-  if (event.type === 'approval-asked') {
-    appendApprovalAsked(event);
-    return;
-  }
-  if (event.type === 'approval-decided') {
-    appendApprovalDecided(event);
-    return;
-  }
-  if (event.type === 'approval-pending') {
-    updateApprovalPending(event);
-    return;
-  }
-  activeTurn = event.turn;
-  const turn = ensureTurn(event.turn);
-  if (event.type === 'turn-end') {
-    clearPendingAgentRows(pendingAgentRows, event.turn);
-    completeTurn(turn, event.time, event.reason);
-    if (Number.isSafeInteger(event.seq) && event.seq >= 0 && state.forkDraft === undefined) {
-      const footer = turn.footer ?? document.createElement('div');
-      if (turn.footer === undefined) {
-        footer.className = 'turn-footer';
-        renderTarget.append(footer);
-        turn.footer = footer;
-      }
-      const fork = document.createElement('button');
-      fork.type = 'button';
-      fork.className = 'turn-fork';
-      fork.textContent = 'Fork';
-      fork.title = 'Fork after this turn';
-      fork.setAttribute('aria-label', `Fork after turn ${String(event.turn)}`);
-      fork.addEventListener('click', () => vscode.postMessage({ type: 'forkAt', atSeq: event.seq }));
-      const clock = footer.querySelector('.turn-footer-clock');
-      if (clock === null) footer.append(fork);
-      else footer.insertBefore(fork, clock);
-    }
-    markUnresolvedApprovals(event.turn);
-    for (const segment of turn.segments) {
-      const key = segment.root.dataset.disclosureId;
-      if (event.replay === true && Object.hasOwn(restoredDisclosures, key)) continue;
-      segment.root.open = false;
-      state.disclosures[key] = false;
-    }
-    saveState();
-    renderQueue();
-    followOutput();
-    return;
-  }
-  if (event.type === 'turn-incomplete') {
-    clearPendingAgentRows(pendingAgentRows, event.turn);
-    markTurnIncomplete(turn);
-    markUnresolvedApprovals(event.turn);
-    renderQueue();
-    followOutput();
-    return;
-  }
-  if (event.type === 'reasoning' && typeof event.text === 'string') {
-    appendReasoning(turn, event);
-    return;
-  }
-  if (event.type === 'retry') {
-    appendRetry(turn, event);
-    return;
-  }
-  if (event.type === 'status') {
-    appendModelStatus(turn, event);
-    return;
-  }
-  if (event.type === 'tool-call') {
-    appendToolCall(turn, event);
-    return;
-  }
-  if (event.type === 'turn-summary') {
-    appendTurnSummary(event.turn, event.summary);
-    return;
-  }
-  if (event.type === 'context') appendContext(turn, event);
-}
-
-function createProcessSegment(number, index) {
-  const root = document.createElement('details');
-  root.className = 'turn-process';
-  root.dataset.turn = String(number);
-  root.dataset.disclosureId = index === 0 ? `turn:${String(number)}` : `turn:${String(number)}:process:${String(index)}`;
-  root.open = disclosureState(root.dataset.disclosureId, true);
-  const summary = document.createElement('summary');
-  const label = document.createElement('span');
-  label.textContent = 'Working…';
-  const chevron = document.createElement('span');
-  chevron.className = 'chevron';
-  summary.append(chevron, label);
-  const rows = document.createElement('div');
-  rows.className = 'process-rows';
-  root.append(summary, rows);
-  root.addEventListener('toggle', () => {
-    state.disclosures[root.dataset.disclosureId] = root.open;
-    saveState();
-    scheduleStickyPrompt();
-  });
-  renderTarget.append(root);
-  return {
-    root, label, rows, disclosureRoot: root, disclosureLabel: label,
-    toolCount: 0, contextCount: 0, reasoning: new Map(), statuses: new Map(),
-    toolCallIds: new Set(), contextIds: new Set(),
-  };
-}
-
-function ensureTurn(number, startedAt) {
-  const existing = turns.get(number);
-  if (existing !== undefined) return existing;
-  const segment = createProcessSegment(number, 0);
-  const turn = {
-    ...segment,
-    segments: [segment],
-    startedAt,
-    firstAssistantMessage: undefined,
-    latestAssistantMessage: undefined,
-    completed: false,
-  };
-  turns.set(number, turn);
-  return turn;
-}
-
-function activeProcessSegment(turn) {
-  if (turn.pendingProcessSegment) {
-    advanceTurnProcessSegment(turn, () => {
-      updateTurnProcessLabel(turn, false);
-      return createProcessSegment(turn.root.dataset.turn, turn.segments.length);
-    });
-  } else {
-    placeEmptyTurnProcessAfterMessage(turn);
-  }
-  return turn;
-}
-
-function completeTurn(turn, completedAt, reason) {
-  if (!Number.isFinite(completedAt)) return;
-  turn.completed = true;
-  settleRetries(turn, reason === 'completed' ? 'completed' : reason === 'error' ? 'failed' : 'cancelled');
-  const measuredRunMs = Number.isFinite(turn.runMs)
-    ? turn.runMs
-    : Number.isFinite(turn.startedAt) ? Math.max(0, completedAt - turn.startedAt) : undefined;
-  if (turn.rows.childElementCount > 0) {
-    updateTurnProcessLabel(turn, false);
-    return;
-  }
-  turn.label.textContent = measuredRunMs === undefined ? 'Thought' : `Thought for ${formatDuration(measuredRunMs)}`;
-  const root = document.createElement('div');
-  root.className = 'turn-process turn-process-static';
-  root.dataset.turn = turn.root.dataset.turn;
-  root.dataset.disclosureId = turn.root.dataset.disclosureId;
-  const label = document.createElement('span');
-  label.className = 'turn-process-static-label';
-  label.textContent = turn.label.textContent;
-  root.append(label);
-  turn.root.replaceWith(root);
-  turn.root = root;
-  turn.label = label;
-  turn.segments.at(-1).root = root;
-  turn.segments.at(-1).label = label;
-}
-
-function markTurnIncomplete(turn) {
-  turn.completed = true;
-  turn.incomplete = true;
-  settleRetries(turn, 'interrupted');
-  turn.root.dataset.state = 'incomplete';
-  updateTurnProcessLabel(turn, false);
-}
-
-function appendReasoning(turn, event) {
-  activeProcessSegment(turn);
-  let row = turn.reasoning.get(event.id);
-  if (row === undefined || event.append !== true) {
-    row = disclosureRow('think', event.id, 'Think', firstLine(event.text), event.text);
-    turn.rows.append(row.root);
-    turn.reasoning.set(event.id, row);
-  } else {
-    row.detail.textContent += event.text;
-    row.summary.textContent = latestLine(row.detail.textContent);
-  }
-  updateTurnProcessLabel(turn, true);
-  followOutput();
-}
-
-function appendRetry(turn, event) {
-  if (typeof event.id !== 'string' || event.id.trim() === ''
-    || !Number.isSafeInteger(event.step) || event.step < 0
-    || !Number.isSafeInteger(event.retry) || event.retry <= 0
-    || !['waiting', 'started'].includes(event.state)
-    || (event.state === 'waiting' && (typeof event.delayMs !== 'number' || !Number.isFinite(event.delayMs)
-      || event.delayMs < 0 || event.delayMs > 2147483647
-      || typeof event.failure !== 'string'))
-    || (event.maxRetries !== undefined && (!Number.isSafeInteger(event.maxRetries)
-      || event.maxRetries < event.retry))) return;
-  turn.retries ??= new Map();
-  let row = turn.retries.get(event.id);
-  if (row === undefined) {
-    activeProcessSegment(turn);
-    row = disclosureRow('retry', event.id, 'Model request retry', '', '');
-    turn.rows.append(row.root);
-    turn.retries.set(event.id, row);
-  }
-  row.root.dataset.state = event.state;
-  if (event.failure !== undefined) row.detail.textContent = event.failure;
-  row.retry = event.retry;
-  row.maxRetries = event.maxRetries ?? row.maxRetries;
-  const count = `Retry ${row.retry}${row.maxRetries === undefined ? '' : ` of ${row.maxRetries}`}`;
-  row.summary.textContent = event.state === 'waiting'
-    ? `${count} · waiting ${formatDuration(event.delayMs)} · ${event.failure}`
-    : `${count} · started`;
-  updateTurnProcessLabel(turn, !turn.completed);
-  followOutput();
-}
-
-function settleRetries(turn, reason) {
-  turn.retrySettlement = reason;
-  for (const row of turn.retries?.values() ?? []) {
-    row.root.dataset.state = reason;
-    row.summary.textContent = `Retry ${row.retry}${row.maxRetries === undefined ? '' : ` of ${row.maxRetries}`} · ${reason}`;
-  }
-}
-
-function appendModelStatus(turn, event) {
-  if (event.kind !== 'reasoning-token-progress' || typeof event.id !== 'string'
-    || !Number.isSafeInteger(event.step) || event.step <= 0
-    || !['reported', 'estimated'].includes(event.basis)
-    || (event.deltaTokens === undefined && event.totalTokens === undefined)) return;
-  const delta = Number.isSafeInteger(event.deltaTokens) && event.deltaTokens >= 0 ? event.deltaTokens : undefined;
-  const total = Number.isSafeInteger(event.totalTokens) && event.totalTokens >= 0 ? event.totalTokens : undefined;
-  if (delta === undefined && total === undefined) return;
-  const segment = selectReasoningStatusSegment(turn, event, () => activeProcessSegment(turn));
-  let row = segment.statuses.get(event.id);
-  if (row === undefined) {
-    const root = document.createElement('div');
-    root.className = 'process-status-row';
-    root.dataset.statusId = event.id;
-    const icon = document.createElement('span');
-    icon.className = 'row-icon';
-    icon.textContent = '◌';
-    const title = document.createElement('span');
-    title.className = 'row-title';
-    title.textContent = 'Thinking';
-    const separator = document.createElement('span');
-    separator.className = 'separator';
-    separator.textContent = '·';
-    const summary = document.createElement('span');
-    summary.className = 'row-summary';
-    root.append(icon, title, separator, summary);
-    segment.rows.append(root);
-    row = { root, summary, tokens: 0, estimated: true };
-    segment.statuses.set(event.id, row);
-  }
-  const nextTokens = total ?? row.tokens + (delta ?? 0);
-  if (!Number.isSafeInteger(nextTokens) || nextTokens < 0) return;
-  row.tokens = nextTokens;
-  row.estimated = event.basis === 'estimated' && total === undefined;
-  row.summary.textContent = `${row.estimated ? '~' : ''}${exactTokens(row.tokens)} reasoning tokens`;
-  updateTurnProcessLabel({ ...segment, incomplete: turn.incomplete },
-    !turn.completed && !turn.pendingProcessSegment && segment === turn.segments.at(-1));
-  followOutput();
-}
-
-function appendToolCall(turn, event) {
-  if (typeof event.callId !== 'string' || typeof event.name !== 'string') return;
-  if (turn.segments.some(segment => segment.toolCallIds.has(event.callId))) return;
-  activeProcessSegment(turn);
-  const detail = typeof event.detail === 'string' ? event.detail : '';
-  const row = approvalRows.get(`call:${event.callId}`) ?? disclosureRow(
-    'tool', `turn:${String(event.turn)}:tool:${event.callId}`,
-    titleCase(event.name), event.summary ?? '', detail,
-  );
-  row.callDetail = detail;
-  if (row.approvalSubject !== undefined) {
-    row.root.querySelector('.row-title').textContent = titleCase(event.name);
-    row.summary.textContent = event.summary ?? '';
-    row.detail.textContent = detail;
-    renderApprovalSubject(row, event.name);
-  }
-  row.root.dataset.callId = event.callId;
-  turn.rows.append(row.root);
-  turn.toolCallIds.add(event.callId);
-  turn.toolCount += 1;
-  turn.segments.at(-1).toolCount = turn.toolCount;
-  updateTurnProcessLabel(turn, true);
-  tools.set(event.callId, row);
-  followOutput();
-}
-
-function appendToolResult(event) {
-  const row = tools.get(event.callId);
-  if (row === undefined) return;
-  row.root.dataset.state = event.isError ? 'error' : 'ok';
-  if (event.detail) {
-    const result = document.createElement('pre');
-    result.className = 'tool-result';
-    result.textContent = event.detail;
-    row.detail.append(result);
-  }
-}
-
-function approvalRow(turn, toolName, callId) {
-  const key = typeof callId === 'string' ? `call:${callId}` : `turn:${turn}:tool:${toolName}`;
-  let row = approvalRows.get(key);
-  if (row !== undefined) return row;
-  row = typeof callId === 'string' ? tools.get(callId) : undefined;
-  if (row === undefined) {
-    const owner = ensureTurn(turn);
-    activeProcessSegment(owner);
-    const id = typeof callId === 'string' ? `turn:${turn}:tool:${callId}` : `turn:${turn}:approval:${key}`;
-    row = disclosureRow('tool', id, titleCase(toolName), '', '');
-    owner.rows.append(row.root);
-  }
-  const badge = document.createElement('span');
-  badge.className = 'approval-badge';
-  badge.textContent = 'Waiting for approval';
-  row.root.querySelector('summary').append(badge);
-  row.root.open = true;
-  row.approvalBadge = badge;
-  row.approvalTurn = turn;
-  const panel = document.createElement('div');
-  panel.className = 'approval-panel';
-  const subject = document.createElement('div');
-  subject.className = 'approval-subject';
-  panel.append(subject);
-  row.root.append(panel);
-  row.approvalPanel = panel;
-  row.approvalSubject = subject;
-  renderApprovalSubject(row, toolName);
-  approvalRows.set(key, row);
-  return row;
-}
-
-function renderApprovalSubject(row, toolName) {
-  const operation = approvalOperation(toolName, row.callDetail);
-  const field = (label, value, code = false) => {
-    const item = document.createElement('div');
-    item.className = 'approval-field';
-    const name = document.createElement('span');
-    name.className = 'approval-field-name';
-    name.textContent = label;
-    const text = document.createElement(code ? 'code' : 'span');
-    text.className = 'approval-field-value';
-    text.textContent = value;
-    item.append(name, text);
-    return item;
-  };
-  row.approvalSubject.replaceChildren(
-    field('Action', operation.action),
-    ...(operation.target === undefined ? [] : [field(operation.targetLabel, operation.target, true)]),
-    ...(operation.access === undefined ? [] : [field('Access', operation.access)]),
-  );
-}
-
-function markUnresolvedApprovals(turn) {
-  for (const row of approvalRows.values()) {
-    if (row.approvalTurn !== turn || row.approvalBadge.dataset.outcome !== undefined
-      || [...approvalPending.values()].some(pending => pending.row === row)) continue;
-    row.approvalBadge.textContent = 'Decision not recorded';
-  }
-}
-
-function appendApprovalAsked(event) {
-  if (!Number.isSafeInteger(event.turn) || event.turn < 1
-    || typeof event.id !== 'string' || event.id.length === 0
-    || typeof event.toolName !== 'string' || event.toolName.length === 0
-    || (event.callId !== undefined && (typeof event.callId !== 'string' || event.callId.length === 0))) return;
-  approvalAsked.set(event.id, approvalRow(event.turn, event.toolName, event.callId));
-}
-
-function appendApprovalDecided(event) {
-  if (typeof event.id !== 'string' || event.id.length === 0
-    || !['allowed-once', 'rejected', 'cancelled', 'unavailable'].includes(event.outcome)) return;
-  const row = approvalAsked.get(event.id);
-  if (row === undefined) return;
-  row.approvalBadge.textContent = {
-    'allowed-once': 'Allowed once', rejected: 'Rejected', cancelled: 'Cancelled', unavailable: 'Approval unavailable',
-  }[event.outcome];
-  row.approvalBadge.dataset.outcome = event.outcome;
-}
-
-function closeApprovalPending(token, pending, label) {
-  pending.card.remove();
-  approvalPending.delete(token);
-  if (label !== undefined && pending.row.approvalBadge.dataset.outcome === undefined) {
-    pending.row.approvalBadge.textContent = label;
-  }
-}
-
-function updateApprovalPending(event) {
-  if (!Number.isSafeInteger(event.turn) || event.turn < 1
-    || typeof event.token !== 'string'
-    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(event.token)
-    || typeof event.toolName !== 'string' || event.toolName.length === 0
-    || !['answerable', 'settling', 'closed'].includes(event.state)
-    || (event.callId !== undefined && (typeof event.callId !== 'string' || event.callId.length === 0))
-    || (event.reason !== undefined && typeof event.reason !== 'string')) return;
-  const existing = approvalPending.get(event.token);
-  if (event.state === 'closed') {
-    if (existing !== undefined) closeApprovalPending(event.token, existing, 'Decision pending…');
-    return;
-  }
-  if (existing !== undefined) {
-    for (const button of existing.card.querySelectorAll('button')) button.disabled = true;
-    if (event.state === 'settling') existing.row.approvalBadge.textContent = 'Decision pending…';
-    return;
-  }
-  if (event.state !== 'answerable') return;
-  const row = approvalRow(event.turn, event.toolName, event.callId);
-  const card = document.createElement('div');
-  card.className = 'approval-card';
-  const explanation = document.createElement('p');
-  explanation.textContent = typeof event.reason === 'string' && event.reason.length > 0
-    ? event.reason : 'This tool needs one-time approval.';
-  const actions = document.createElement('div');
-  actions.className = 'approval-actions';
-  for (const [label, outcome] of [['Allow once', 'allowed-once'], ['Reject', 'rejected']]) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = label;
-    button.addEventListener('click', () => {
-      if (!approvalPending.has(event.token)) return;
-      for (const action of actions.querySelectorAll('button')) action.disabled = true;
-      row.approvalBadge.textContent = 'Decision pending…';
-      vscode.postMessage({ type: 'answerApproval', token: event.token, outcome });
-    });
-    actions.append(button);
-  }
-  card.append(explanation, actions);
-  row.approvalPanel.append(card);
-  approvalPending.set(event.token, { row, card });
-  row.root.open = true;
-  followOutput();
-}
-
 function syncPendingAgentRows() {
-  const turn = activeTurn === undefined ? undefined : turns.get(activeTurn);
-  if (!running) return;
-  const added = appendPendingAgentRows(turn, activeTurn, hostQueue, pendingAgentRows, committedAgentIds,
-    activeProcessSegment, item => disclosureRow('context', `agent-message:${item.id}`,
-      item.contextLabel ?? 'Context update',
-      'Waiting for next Step', item.text));
-  if (added) followOutput();
-}
-
-function appendContext(turn, event) {
-  if (turn.segments.some(segment => segment.contextIds.has(event.id))) return;
-  const messageId = typeof event.messageId === 'string' && event.messageId.length > 0
-    ? event.messageId : undefined;
-  activeProcessSegment(turn);
-  settleAgentMessageRow(pendingAgentRows, committedAgentIds, messageId, turn.rows,
-    event.label, event.detail ?? '', () => disclosureRow('context',
-      messageId === undefined ? event.id : `agent-message:${messageId}`,
-      event.label, event.summary ?? 'Delivered', event.detail ?? ''), event.summary ?? 'Delivered');
-  turn.contextIds.add(event.id);
-  turn.contextCount += 1;
-  turn.segments.at(-1).contextCount = turn.contextCount;
-  updateTurnProcessLabel(turn, true);
-  if (messageId !== undefined) renderQueue();
-  followOutput();
-}
-
-function updateTurnProcessLabel(turn, active) {
-  const labels = [];
-  if (turn.reasoning.size > 0) labels.push('Reasoning');
-  else if (turn.statuses.size > 0) labels.push('Thinking');
-  if (turn.toolCount > 0) labels.push(`${turn.toolCount} tool ${turn.toolCount === 1 ? 'call' : 'calls'}`);
-  if (turn.contextCount > 0) {
-    labels.push(`${turn.contextCount} context ${turn.contextCount === 1 ? 'injection' : 'injections'}`);
-  }
-  const detail = labels.length === 0 ? undefined : labels.join(' · ');
-  turn.label.textContent = turn.incomplete
-    ? `Interrupted${detail === undefined ? '' : ` · ${detail}`}`
-    : detail === undefined ? 'Working…' : `${detail}${active ? '…' : ''}`;
-}
-
-function disclosureRow(kind, disclosureId, title, summaryText, detailText) {
-  const root = document.createElement('details');
-  root.className = `process-row ${kind}`;
-  root.dataset.disclosureId = disclosureId;
-  root.open = disclosureState(disclosureId, false);
-  root.addEventListener('toggle', () => {
-    state.disclosures[disclosureId] = root.open;
-    saveState();
-    scheduleStickyPrompt();
-  });
-  const summary = document.createElement('summary');
-  const icon = document.createElement('span');
-  icon.className = 'row-icon';
-  icon.textContent = kind === 'think' ? '⌘' : kind === 'context' ? '↧' : '○';
-  const titleNode = document.createElement('span');
-  titleNode.className = 'row-title';
-  titleNode.textContent = title;
-  const separator = document.createElement('span');
-  separator.className = 'separator';
-  separator.textContent = '·';
-  const summaryNode = document.createElement('span');
-  summaryNode.className = 'row-summary';
-  summaryNode.textContent = summaryText;
-  summary.append(icon, titleNode, separator, summaryNode);
-  const detail = document.createElement('pre');
-  detail.className = 'row-detail';
-  detail.textContent = detailText;
-  root.append(summary, detail);
-  return { root, summary: summaryNode, detail };
-}
-
-function disclosureState(id, fallback) {
-  const value = state.disclosures[id];
-  return typeof value === 'boolean' ? value : fallback;
-}
-
-function appendTurnSummary(turn, summary) {
-  if (!isRecord(summary)) return;
-  const turnState = turns.get(turn);
-  if (turnState !== undefined && Number.isFinite(summary.runMs)) turnState.runMs = summary.runMs;
-  const footer = document.createElement('div');
-  footer.className = 'turn-footer';
-  if (turnState !== undefined) turnState.footer = footer;
-  if (isRecord(summary.usage)) footer.append(usageControl(turn, summary.usage));
-  if (isCostSummary(summary.cost)) footer.append(costControl(turn, summary.cost));
-  footer.append(timingControl(turn, summary));
-  const previousTime = activeAssistantMessage?.querySelector('.message-time');
-  previousTime?.remove();
-  const clock = document.createElement('time');
-  clock.className = 'turn-footer-clock';
-  setTime(clock, summary.completedAt);
-  footer.append(clock);
-  if (activeAssistantMessage === undefined) renderTarget.append(footer);
-  else activeAssistantMessage.append(footer);
-  followOutput();
-}
-
-function usageControl(turn, usage) {
-  const total = Number(usage.totalTokens);
-  const details = statControl(
-    `turn:${String(turn)}:usage`,
-    'usage',
-    `Usage ${compactTokens(total)} tok`,
-    'Turn usage',
-    `${exactTokens(total)} tok`,
-  );
-  const rows = [];
-  if (Array.isArray(usage.routes) && usage.routes.length > 0) {
-    rows.push(['Provider / model', usage.routes.join(', ')]);
-  }
-  const promptTokens = total - Number(usage.outputTokens);
-  if (Number.isFinite(usage.cacheReadTokens) && promptTokens > 0) {
-    rows.push(['Cache hit', `${(Number(usage.cacheReadTokens) / promptTokens * 100).toFixed(1)}%`]);
-  }
-  rows.push(['Uncached input', `${exactTokens(usage.uncachedInputTokens)} tok`]);
-  if (Number.isFinite(usage.cacheReadTokens)) {
-    rows.push(['Cached input', `${exactTokens(usage.cacheReadTokens)} tok`]);
-  }
-  if (Number.isFinite(usage.cacheWriteTokens)) {
-    rows.push(['Cache write', `${exactTokens(usage.cacheWriteTokens)} tok`]);
-  }
-  rows.push(['Output', `${exactTokens(usage.outputTokens)} tok`]);
-  if (Number(usage.reasoningTokens) > 0) {
-    rows.push(['Reasoning', `${exactTokens(usage.reasoningTokens)} tok`]);
-  }
-  appendStatRows(details.panel, rows);
-  return details.root;
-}
-
-function costControl(turn, cost) {
-  const label = compactCostSummary(cost);
-  const details = statControl(
-    `turn:${String(turn)}:cost`,
-    'cost',
-    label,
-    'Turn cost',
-    label,
-  );
-  appendCostBreakdown(details.panel, cost);
-  return details.root;
+  sharedTranscript.event({ type: 'queue', args: [hostQueue] });
 }
 
 function appendCostBreakdown(panel, cost) {
@@ -2068,25 +1230,6 @@ function formatMoney(amount, smallAmountDigits) {
   } catch {
     return `${value.toFixed(fixedDigits ?? digits)} ${amount.currency}`;
   }
-}
-
-function timingControl(turn, summary) {
-  const details = statControl(
-    `turn:${String(turn)}:timing`,
-    'time',
-    `Ran for ${formatDuration(summary.runMs)}`,
-    'Turn time',
-    formatDuration(summary.runMs),
-  );
-  const rows = [['Duration', formatDuration(summary.runMs)]];
-  if (Number.isFinite(summary.tokensPerSecond)) {
-    rows.push(['Speed', `${summary.tokensPerSecond.toFixed(1)} tok/s`]);
-  }
-  if (Number.isFinite(summary.ttftMs)) {
-    rows.push(['TTFT', formatDuration(summary.ttftMs)]);
-  }
-  appendStatRows(details.panel, rows);
-  return details.root;
 }
 
 function statControl(id, iconKind, labelText, titleText, valueText) {
@@ -2984,7 +2127,7 @@ function finishPointerInteraction() {
   const wasPointerScrolling = pointerScrolling;
   pointerScrolling = false;
   if (!wasPointerScrolling) return;
-  flushAssistantRenders();
+  sharedTranscript.flush();
   const selection = window.getSelection();
   const transcriptSelection = selection !== null && !selection.isCollapsed
     && (output.contains(selection.anchorNode) || output.contains(selection.focusNode));
@@ -3035,86 +2178,6 @@ function requestOlderHistory(initial = false) {
   vscode.postMessage({ type: 'loadOlder' });
 }
 
-function beginHistoryPrepend() {
-  if (prependState !== undefined) return;
-  scrollTrace.record('prepend-start');
-  prependState = {
-    turns,
-    tools,
-    compactions,
-    activeAssistant,
-    activeAssistantMessage,
-    activeAssistantIdentity,
-    activeTurn,
-    nodes: [...output.childNodes],
-    scrollTop: output.scrollTop,
-    scrollHeight: output.scrollHeight,
-    following: scrollMode === 'follow' && !userScrollIntent && !pointerScrolling,
-  };
-  renderTarget = document.createDocumentFragment();
-  turns = new Map();
-  tools = new Map();
-  compactions = new Map();
-  activeAssistant = undefined;
-  activeAssistantMessage = undefined;
-  activeAssistantIdentity = undefined;
-  activeTurn = undefined;
-}
-
-function endHistoryPrepend() {
-  if (prependState === undefined) return;
-  const previous = prependState;
-  const prependedTurns = turns;
-  const prependedTools = tools;
-  const prependedCompactions = compactions;
-  const fragment = renderTarget;
-  renderTarget = output;
-  for (const [number, older] of prependedTurns) {
-    const newer = previous.turns.get(number);
-    if (newer === undefined) continue;
-    for (const [id, row] of older.retries ?? []) {
-      newer.retries ??= new Map();
-      const existing = newer.retries.get(id);
-      if (existing === undefined) newer.retries.set(id, row);
-      else {
-        existing.detail.textContent = row.detail.textContent;
-        existing.maxRetries ??= row.maxRetries;
-        existing.summary.textContent = `Retry ${existing.retry}${existing.maxRetries === undefined ? '' : ` of ${existing.maxRetries}`} · ${existing.root.dataset.state}`;
-        row.root.remove();
-      }
-    }
-    const merged = mergePrependedTurnState(older, newer);
-    if (merged.completed) settleRetries(merged, merged.retrySettlement ?? (merged.incomplete ? 'interrupted' : 'completed'));
-    for (const [index, segment] of merged.segments.entries()) {
-      updateTurnProcessLabel({ ...segment, incomplete: merged.incomplete },
-        !merged.completed && index === merged.segments.length - 1);
-    }
-    prependedTurns.set(number, merged);
-  }
-  reattachTranscriptTail(output, [...fragment.childNodes], previous.nodes);
-  turns = new Map([...prependedTurns, ...previous.turns]);
-  tools = new Map([...prependedTools, ...previous.tools]);
-  compactions = new Map([...prependedCompactions, ...previous.compactions]);
-  activeAssistant = previous.activeAssistant;
-  activeAssistantMessage = previous.activeAssistantMessage;
-  activeAssistantIdentity = previous.activeAssistantIdentity;
-  activeTurn = previous.activeTurn;
-  prependState = undefined;
-  renderMermaidBlocks(output);
-  if (previous.following) {
-    scrollTrace.afterMutation('prepend-end');
-    followOutput();
-    return;
-  }
-  scrollTrace.record('prepend-write-before', previous.scrollTop + output.scrollHeight - previous.scrollHeight);
-  output.scrollTop = previous.scrollTop + output.scrollHeight - previous.scrollHeight;
-  scrollTrace.record('prepend-write-after');
-  state.scrollTop = output.scrollTop;
-  saveState();
-  scheduleStickyPrompt();
-  scrollTrace.afterMutation('prepend-end');
-}
-
 function scheduleStickyPrompt() {
   if (stickyPromptFrame !== undefined) return;
   stickyPromptFrame = requestAnimationFrame(() => {
@@ -3157,51 +2220,6 @@ function autoGrowPrompt() {
   const height = Math.min(prompt.scrollHeight, 200);
   prompt.style.height = `${String(height)}px`;
   prompt.style.overflowY = prompt.scrollHeight > 200 ? 'auto' : 'hidden';
-}
-
-function setMessageTime(message, value) {
-  if (message === undefined || !Number.isFinite(value)) return;
-  let time = message.querySelector('.message-time');
-  if (time === null) {
-    time = document.createElement('time');
-    time.className = 'message-time';
-    message.append(time);
-  }
-  setTime(time, value);
-}
-
-function setTime(element, value) {
-  if (!Number.isFinite(value)) return;
-  const date = new Date(value);
-  element.dateTime = date.toISOString();
-  element.textContent = new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
-  element.title = `${fullTime(value)}\n${date.toISOString()}`;
-}
-
-function fullTime(value) {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'medium',
-  }).format(new Date(value));
-}
-
-function formatDuration(milliseconds) {
-  const seconds = Math.max(0, milliseconds) / 1000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
-  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
-}
-
-function firstLine(text) {
-  return text.split('\n', 1)[0].replaceAll('**', '');
-}
-
-function latestLine(text) {
-  const lines = text.trimEnd().split('\n');
-  return (lines.at(-1) ?? '').replaceAll('**', '');
 }
 
 function titleCase(value) {
@@ -3443,6 +2461,8 @@ function isRecord(value) {
 }
 
 window.addEventListener('beforeunload', () => {
+  transcriptThemeObserver.disconnect();
+  sharedTranscript.dispose();
   for (const image of pendingImages) URL.revokeObjectURL(image.url);
   for (const url of imageUrls.values()) URL.revokeObjectURL(url);
 });

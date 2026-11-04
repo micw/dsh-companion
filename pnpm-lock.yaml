@@ -595,6 +595,37 @@ importers:
         specifier: ^5.9.2
         version: 5.9.3
 
+  ui/chat:
+    dependencies:
+      markdown-it:
+        specifier: ^14.1.0
+        version: 14.3.2
+      mermaid:
+        specifier: ^11.17.2
+        version: 11.17.2
+    devDependencies:
+      '@types/jsdom':
+        specifier: ^21.1.7
+        version: 21.1.7
+      '@types/markdown-it':
+        specifier: ^14.1.2
+        version: 14.2.0
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.2
+      esbuild:
+        specifier: ^0.25.10
+        version: 0.25.12
+      jsdom:
+        specifier: ^26.1.0
+        version: 26.1.0
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.15
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+
   vscode:
     dependencies:
       fast-xml-parser:
@@ -604,6 +635,9 @@ importers:
         specifier: ^14.1.0
         version: 14.3.2
     devDependencies:
+      '@dsh-companion/chat-ui':
+        specifier: workspace:*
+        version: link:../ui/chat
       '@dsh-companion/provider-client':
         specifier: workspace:*
         version: link:../packages/provider-client

@@ -60,6 +60,7 @@ test('runtime staging flattens all optional providers and preserves profile load
     const destination = join(prepared, 'packages', 'dsh-companion');
     const entries = await readdir(destination);
     assert.equal(entries.includes('providers'), false);
+    assert.equal(entries.includes('chat-ui'), false, 'browser-only UI must not enter the managed backend payload');
     assert.equal(entries.includes('web-search'), true);
     assert.equal(entries.includes('web-search-brave'), true);
     for (const provider of PRODUCT_PROVIDERS) {

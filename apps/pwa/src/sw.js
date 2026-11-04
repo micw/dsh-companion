@@ -3,6 +3,7 @@ const PREFIX = `dsh-companion-shell:${self.registration.scope}:`;
 const CACHE = PREFIX + '__SHELL_VERSION__';
 const BASE = self.registration.scope;
 const SHELL = ['index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'].map(name => new URL(name, BASE).href);
+const OPTIONAL = new URL('mermaid.js', BASE).href;
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL))); });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
@@ -14,8 +15,11 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.search || url.origin !== new URL(BASE).origin) return;
   const target = url.href === BASE ? new URL('index.html', BASE).href : url.href;
-  if (!SHELL.includes(target)) return;
-  event.respondWith(fetch(event.request).catch(async () => {
+  if (!SHELL.includes(target) && target !== OPTIONAL) return;
+  event.respondWith(fetch(event.request).then(async response => {
+    if (target === OPTIONAL && response.ok) await (await caches.open(CACHE)).put(target, response.clone());
+    return response;
+  }).catch(async () => {
     const response = await (await caches.open(CACHE)).match(target);
     return response || Response.error();
   }));

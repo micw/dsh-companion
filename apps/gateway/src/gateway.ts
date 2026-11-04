@@ -118,7 +118,7 @@ export function createGateway(config: GatewayConfig) {
       if (!stat.isFile() || stat.size > 16 * 1024 * 1024) return json(res, 404, { error: 'not_found' });
       contents = await readFile(target);
     } catch { return json(res, 404, { error: 'not_found' }); }
-    res.writeHead(200, { 'Content-Type': extensions[ext]!, 'Content-Length': contents.length, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }); res.end(req.method === 'HEAD' ? undefined : contents);
+    res.writeHead(200, { 'Content-Type': extensions[ext]!, 'Content-Length': contents.length, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; connect-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }); res.end(req.method === 'HEAD' ? undefined : contents);
   }
   const server = createServer((req, res) => { void serve(req, res).catch(() => { if (!res.headersSent) json(res, 400, { error: 'invalid_request' }); else res.destroy(); }); });
   server.requestTimeout = 10000; server.headersTimeout = 10000;

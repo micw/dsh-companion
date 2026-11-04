@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import {
   DSH_ORIGIN, DshClient, DshHttpError, DshSessionBrowser, PACKAGED_DSH_ORIGIN, exchangeLaunchUrl,
 } from './dshClient';
-import { renderMarkdown, renderPortableMarkdown } from './markdown';
+import { renderPortableMarkdown } from './markdown';
 import { isOpenFileMessage, resolveLocalFilePath, uriForLocalFile } from './fileLinks';
 import type { OpenFileMessage } from './fileLinks';
 import { isCopyTextMessage } from './clipboardMessages';
@@ -378,6 +378,8 @@ function configureChatEditor(
     vscode.Uri.joinPath(mediaRoot, 'mermaid-bundle.js'),
     vscode.Uri.joinPath(mediaRoot, 'main.js'),
     vscode.Uri.joinPath(mediaRoot, 'style.css'),
+    vscode.Uri.joinPath(mediaRoot, 'chat-ui.js'),
+    vscode.Uri.joinPath(mediaRoot, 'chat-ui.css'),
   );
 
   const messenger = new WebviewMessenger(panel.webview, (error) => {
@@ -671,7 +673,7 @@ async function connect(
   const flushRender = () => {
     if (!renderPending) return;
     cancelRender();
-    post(panel, { type: 'assistantRender', html: renderMarkdown(streamingAssistant), text: streamingAssistant });
+    post(panel, { type: 'assistantRender', text: streamingAssistant });
   };
   panel.onDidDispose(cancelRender);
   const sink = {
@@ -690,7 +692,6 @@ async function connect(
       type: 'message',
       role,
       text,
-      ...(role === 'assistant' ? { html: renderMarkdown(text) } : {}),
       ...(time === undefined ? {} : { time }),
       ...(turn === undefined ? {} : { turn, step }),
       ...(images === undefined ? {} : { images }),
@@ -1120,6 +1121,8 @@ function editorHtml(
   mermaidBundle: vscode.Uri,
   script: vscode.Uri,
   style: vscode.Uri,
+  sharedChat: vscode.Uri,
+  sharedStyle: vscode.Uri,
 ): string {
   const nonce = randomBytes(16).toString('base64');
   const transcriptStateUri = webview.asWebviewUri(transcriptState);
@@ -1127,6 +1130,8 @@ function editorHtml(
   const mermaidUri = webview.asWebviewUri(mermaidBundle);
   const scriptUri = webview.asWebviewUri(script);
   const styleUri = webview.asWebviewUri(style);
+  const sharedUri = webview.asWebviewUri(sharedChat);
+  const sharedStyleUri = webview.asWebviewUri(sharedStyle);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1134,10 +1139,11 @@ function editorHtml(
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="stylesheet" href="${styleUri}">
+  <link rel="stylesheet" href="${sharedStyleUri}">
   <title>DSH Chat</title>
 </head>
 <body>
-  <main id="output" aria-live="polite"></main>
+  <main id="output" class="companion-transcript" aria-live="polite"></main>
   <aside id="sticky-prompt" aria-label="Current prompt" hidden>
     <button id="sticky-prompt-jump" type="button" aria-label="Jump to prompt" title="Jump to prompt">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 10 8 5.5l4.5 4.5"/></svg>
@@ -1237,7 +1243,20 @@ function editorHtml(
   </form>
   <script nonce="${nonce}" src="${transcriptStateUri}"></script>
   <script nonce="${nonce}" src="${scrollDiagnosticsUri}"></script>
-  <script nonce="${nonce}" src="${mermaidUri}"></script>
+  <script nonce="${nonce}" src="${sharedUri}"></script>
+  <script nonce="${nonce}">
+    globalThis.dshCompanionLoadMermaid = (() => {
+      let pending;
+      return () => pending ??= new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.nonce = ${JSON.stringify(nonce)};
+        script.src = ${JSON.stringify(mermaidUri.toString())};
+        script.onload = () => resolve(globalThis.dshCompanionMermaid);
+        script.onerror = () => reject(new Error('Diagram module unavailable'));
+        document.head.append(script);
+      });
+    })();
+  </script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;

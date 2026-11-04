@@ -15,6 +15,8 @@ pnpm test
 
 The opt-in remote gateway and mobile PWA are described in [the remote MVP reference](docs/remote-gateway.md); build and test them with `pnpm run test:remote`. The gateway/PWA container has [separate GHCR CI](docs/remote-gateway-ci.md) and never enables remote access to an existing runtime automatically.
 
+VS Code and the PWA share a browser-only [chat presentation package](ui/chat/README.md) under `ui/chat`, separate from runtime plugins. `pnpm run test:ui` checks its Markdown, streaming, process/history, approval and diagram presentation.
+
 The extension entrypoint is `vscode/`. The parent development workspace ensures that the required independently supervised source Runtime is available at `http://127.0.0.1:3081` across Extension Host restarts. Launch the extension in a VS Code Extension Development Host and run **DSH: New Chat Editor**. **DSH: Open Web UI** opens the connected source or packaged Runtime in the default browser through a fresh authenticated launch URL.
 
 ## Packaging and versioning

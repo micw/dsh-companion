@@ -7,8 +7,14 @@ const dist = new URL('./dist/', root);
 await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive: true });
 await build({ absWorkingDir: root.pathname, entryPoints: ['src/main.ts'], bundle: true, format: 'esm', target: ['es2022'], outfile: 'dist/app.js', minify: true, sourcemap: false });
 await cp(new URL('./public/', root), dist, { recursive: true });
+// Keep the large diagram engine outside the initial chat bundle and load it only for closed Mermaid blocks.
+await build({ absWorkingDir: root.pathname, stdin: { contents: "import mermaid from 'mermaid'; export default mermaid;", resolveDir: new URL('../../ui/chat/', root).pathname }, bundle: true, platform: 'browser', format: 'esm', target: 'es2022', outfile: new URL('mermaid.js', dist).pathname, minify: true });
+const contentCss = await readFile(new URL('../../ui/chat/src/content.css', root), 'utf8');
+const themeCss = await readFile(new URL('../../ui/chat/src/theme-light.css', root), 'utf8');
+const shellCss = await readFile(new URL('app.css', dist), 'utf8');
+await writeFile(new URL('app.css', dist), `${shellCss}\n${contentCss}\n${themeCss}`);
 for (const size of [192,512]) await writeFile(new URL(`icon-${size}.png`, dist), iconPNG(size));
-const names = ['index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const names = ['index.html', 'app.js', 'app.css', 'mermaid.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 const hash = createHash('sha256'); for (const name of names) hash.update(await readFile(new URL(name, dist)));
 const source = await readFile(new URL('./src/sw.js', root), 'utf8');
 await writeFile(new URL('sw.js', dist), source.replace('__SHELL_VERSION__', hash.digest('hex').slice(0, 16)));

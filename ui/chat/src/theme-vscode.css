@@ -1,0 +1,26 @@
+/* Semantic tokens only; VS Code remains the theme authority. */
+.companion-transcript {
+  --companion-foreground: var(--vscode-foreground);
+  --companion-background: var(--vscode-editor-background);
+  --companion-panel-background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  --companion-panel-shadow: 0 4px 12px var(--vscode-widget-shadow, transparent);
+  --companion-muted: var(--vscode-descriptionForeground);
+  --companion-icon: var(--vscode-icon-foreground, var(--vscode-descriptionForeground));
+  --companion-hover-background: var(--vscode-toolbar-hoverBackground, transparent);
+  --companion-error: var(--vscode-errorForeground);
+  --companion-focus: var(--vscode-focusBorder);
+  --companion-border: var(--vscode-widget-border, var(--vscode-panel-border));
+  --companion-quote-border: var(--vscode-textBlockQuote-border, var(--vscode-focusBorder));
+  --companion-quote-background: var(--vscode-textBlockQuote-background, transparent);
+  --companion-code-foreground: var(--vscode-textPreformat-foreground, var(--vscode-foreground));
+  --companion-code-background: var(--vscode-textCodeBlock-background);
+  --companion-link: var(--vscode-textLink-foreground);
+  --companion-link-active: var(--vscode-textLink-activeForeground);
+  --companion-button-foreground: var(--vscode-button-secondaryForeground, var(--vscode-button-foreground));
+  --companion-button-background: var(--vscode-button-secondaryBackground, var(--vscode-button-background));
+  --companion-button-hover-background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-hoverBackground));
+  --companion-font-family: var(--vscode-font-family);
+  --companion-font-size: var(--vscode-font-size, 13px);
+  --companion-code-font-family: var(--vscode-editor-font-family, monospace);
+  --companion-code-font-size: var(--vscode-editor-font-size, 13px);
+}

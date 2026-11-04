@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sharedTranscriptFixture } from './shared-transcript-fixture.mjs';
 
 await import('../vscode/media/transcript-state.js');
 
@@ -1004,4 +1005,70 @@ test('a history prepend reattaches the complete existing transcript tail', () =>
     transcript.childNodes.map(node => node.name),
     ['old-prompt', 'process', 'final-answer', 'later-turn'],
   );
+});
+
+
+test('shared presenter preserves literal user text, durable image placeholders and turn-boundary fork', async () => {
+  const images=[], forks=[];
+  const f=sharedTranscriptFixture({loadImage:(ref,node)=>images.push({ref,node}),forkAt:seq=>forks.push(seq),canFork:()=>true});
+  try {
+    const image={attachmentId:'attachment-1',mediaType:'image/png',bytes:20,width:10,height:10,name:'Snapshot'};
+    f.view.event({type:'history',args:['user','<b>literal</b>',1000,1,1,[image]]});
+    assert.equal(f.root.querySelector('.message.user .body').textContent,'<b>literal</b>');
+    assert.equal(f.root.querySelector('.message.user b'),null);
+    assert.equal(images.length,1);assert.deepEqual(images[0].ref,image);
+    assert.equal(images[0].node.closest('.message-images'),f.root.querySelector('.message-images'));
+    f.process({type:'turn-start',turn:1,time:1000});
+    f.view.event({type:'assistantStart',args:[1,1]});
+    f.view.event({type:'assistantSnapshot',args:['**answer**']});
+    f.view.event({type:'assistantTime',args:[2000]});
+    f.process({type:'turn-end',turn:1,time:2000,reason:'completed',seq:25});
+    const fork=f.root.querySelector('.turn-fork');assert.ok(fork);fork.click();await Promise.resolve();
+    assert.deepEqual(forks,[25]);
+  } finally {f.close();}
+});
+
+test('shared disclosure restore persists only booleans, never approval capability tokens',()=>{
+  const f=sharedTranscriptFixture();
+  try {
+    f.view.viewingState={'turn:1':true,'secret-token':{token:'not-persisted'}};
+    f.process({type:'turn-start',turn:1,time:1000});
+    assert.equal(f.root.querySelector('.turn-process').open,true);
+    assert.deepEqual(f.view.viewingState,{'turn:1':true});
+    assert.doesNotMatch(JSON.stringify(f.view.viewingState),/not-persisted/);
+  } finally {f.close();}
+});
+
+
+test('shared presenter keeps process segments on both sides of assistant progress in live and restore',()=>{
+  for(const replay of [false,true]) {
+    const f=sharedTranscriptFixture();
+    try {
+      f.process({type:'turn-start',turn:1,time:1000,replay});
+      f.process({type:'tool-call',turn:1,callId:'before',name:'read',detail:'before'});
+      f.view.event({type:'history',args:['assistant','Progress',1500,1,1]});
+      f.process({type:'tool-call',turn:1,callId:'after',name:'read',detail:'after'});
+      const nodes=[...f.root.children];
+      const progress=nodes.findIndex(node=>node.matches('.message.assistant'));
+      const before=nodes.findIndex(node=>node.querySelector('[data-call-id="before"]'));
+      const after=nodes.findIndex(node=>node.querySelector('[data-call-id="after"]'));
+      assert.ok(before>=0&&before<progress&&progress<after);
+    } finally {f.close();}
+  }
+});
+
+test('shared context preview reuses its identity when committed and suppresses stale queue echoes',()=>{
+  const f=sharedTranscriptFixture();
+  try {
+    f.process({type:'turn-start',turn:1,time:1000});
+    f.view.event({type:'running',args:[true]});
+    const queued={id:'agent-1',text:'literal context',sourceKind:'agent-message',placement:'context',contextLabel:'Subagent'};
+    f.view.event({type:'queue',args:[[queued]]});
+    const preview=f.root.querySelector('[data-disclosure-id="agent-message:agent-1"]');assert.ok(preview);
+    f.process({type:'context',turn:1,id:'context-1',messageId:'agent-1',label:'Subagent',summary:'Delivered',detail:'literal context'});
+    assert.equal(f.root.querySelector('[data-disclosure-id="agent-message:agent-1"]'),preview);
+    f.view.event({type:'queue',args:[[queued]]});
+    assert.equal(f.root.querySelectorAll('[data-disclosure-id="agent-message:agent-1"]').length,1);
+    assert.equal(f.view.pendingContextIds.has('agent-1'),false);
+  } finally {f.close();}
 });
