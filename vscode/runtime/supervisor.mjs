@@ -2,7 +2,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,9 @@ export class RuntimeSupervisor {
   #server;
   #controlOrigin;
   #runtime;
+  #connector;
+  #connectorStarting;
+  #connectorRestart;
   #runtimeReady = false;
   #runtimeStartedAt;
   #bootstrapUrl;
@@ -112,7 +115,11 @@ export class RuntimeSupervisor {
     const child = spawn(this.#config.command, this.#config.args, {
       cwd: this.#config.cwd,
       detached: process.platform !== 'win32',
-      env: { ...process.env, ...this.#config.environment, ...fileEnvironment },
+      env: { ...process.env, ...this.#config.environment, ...fileEnvironment,
+        // Nonsecret local transport metadata; gateway credentials remain exclusively inside DSH credentials.
+        DSH_COMPANION_RUNTIME_ORIGIN: this.#config.origin,
+        ...(this.#config.clientModule ? { DSH_COMPANION_CLIENT_MODULE: this.#config.clientModule } : {}),
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.#runtime = child;
@@ -136,7 +143,9 @@ export class RuntimeSupervisor {
       this.#runtimeReady = true;
       if (this.#startupTimer !== undefined) clearTimeout(this.#startupTimer);
       this.#startupTimer = undefined;
-      void this.#publishState().catch(() => { void this.stop('Failed to publish runtime state'); });
+      void this.#publishState().then(() => this.#ensureConnector()).catch(() => {
+        void this.stop('Failed to publish runtime state');
+      });
       console.log('DSH Companion runtime ready');
     };
     const relay = (stream) => (chunk) => {
@@ -163,6 +172,58 @@ export class RuntimeSupervisor {
         void this.stop(`DSH exited (${signal ?? String(code)})`);
       }
     });
+  }
+
+  /** Starts only an explicitly configured remote companion, never an implicit gateway connection. */
+  #ensureConnector() {
+    if (this.#config.remoteConnector === undefined || this.#shutdownRequested || !this.#runtimeReady
+      || this.#connector !== undefined || this.#connectorStarting !== undefined) return Promise.resolve();
+    const operation = this.#startConnector();
+    this.#connectorStarting = operation;
+    void operation.finally(() => {
+      if (this.#connectorStarting === operation) this.#connectorStarting = undefined;
+    }).catch(() => {});
+    return operation;
+  }
+
+  async #startConnector() {
+    const config = this.#config.remoteConnector;
+    try {
+      const info = await stat(config.environmentFile);
+      if (!info.isFile() || info.size > 65_536 || (process.platform !== 'win32' && (info.mode & 0o077) !== 0)) {
+        throw new Error('Remote connector environment requires a bounded private file');
+      }
+      const environment = await readEnvironmentFile(config.environmentFile);
+      if (this.#shutdownRequested || !this.#runtimeReady) return;
+      const child = spawn(config.command, config.args, {
+        cwd: config.cwd,
+        detached: process.platform !== 'win32',
+        env: { ...process.env, ...environment, DSH_CONNECTOR_STATE_FILE: this.#config.stateFile },
+        // Connector output is not forwarded: bootstrap and gateway credentials must never reach runtime logs.
+        stdio: 'ignore',
+      });
+      this.#connector = child;
+      child.once('error', () => {
+        if (this.#connector === child) this.#connector = undefined;
+        this.#scheduleConnector();
+      });
+      child.once('exit', () => {
+        if (this.#connector === child) this.#connector = undefined;
+        this.#scheduleConnector();
+      });
+    } catch (error) {
+      // Configuration-file failure is isolated from active DSH sessions; retry without logging secrets.
+      this.#scheduleConnector();
+    }
+  }
+
+  #scheduleConnector() {
+    if (this.#shutdownRequested || !this.#runtimeReady || this.#connectorRestart !== undefined) return;
+    this.#connectorRestart = setTimeout(() => {
+      this.#connectorRestart = undefined;
+      void this.#ensureConnector();
+    }, 5_000);
+    this.#connectorRestart.unref();
   }
 
   async #handleRequest(request, response) {
@@ -263,6 +324,15 @@ export class RuntimeSupervisor {
     this.#leaseSweep = undefined;
     if (this.#startupTimer !== undefined) clearTimeout(this.#startupTimer);
     this.#startupTimer = undefined;
+    if (this.#connectorRestart !== undefined) clearTimeout(this.#connectorRestart);
+    this.#connectorRestart = undefined;
+    await this.#connectorStarting?.catch(() => {});
+    const connector = this.#connector;
+    if (connector?.pid !== undefined) {
+      stopProcessTree(connector.pid);
+      await waitForExit(connector, SHUTDOWN_TIMEOUT_MS);
+    }
+    this.#connector = undefined;
     const runtime = this.#runtime;
     if (runtime?.pid !== undefined) {
       stopProcessTree(runtime.pid);
@@ -317,6 +387,20 @@ export function parseConfig(value) {
     || !/^(?:source|\d+\.\d+\.\d+-linux-x64|runtime-[0-9a-f]{64}-linux-x64)$/u.test(value.runtimeId))) {
     throw new Error('Invalid DSH Companion runtime identity');
   }
+  let remoteConnector;
+  if (value.remoteConnector !== undefined) {
+    const remote = value.remoteConnector;
+    if (!isRecord(remote) || typeof remote.command !== 'string' || remote.command.length === 0
+      || !Array.isArray(remote.args) || remote.args.some(item => typeof item !== 'string')
+      || typeof remote.cwd !== 'string' || remote.cwd.length === 0
+      || typeof remote.environmentFile !== 'string' || remote.environmentFile.length === 0) {
+      throw new Error('Invalid DSH Companion remote connector configuration');
+    }
+    remoteConnector = {
+      command: remote.command, args: [...remote.args], cwd: resolve(remote.cwd),
+      environmentFile: resolve(remote.environmentFile),
+    };
+  }
   const startupTimeoutMs = value.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
   if (!Number.isSafeInteger(startupTimeoutMs) || startupTimeoutMs < 1_000 || startupTimeoutMs > 300_000) {
     throw new Error('Invalid DSH Companion runtime startup timeout');
@@ -333,6 +417,7 @@ export function parseConfig(value) {
     environmentFile: value.environmentFile === undefined ? undefined : resolve(value.environmentFile),
     clientModule: value.clientModule === undefined ? undefined : resolve(value.clientModule),
     runtimeId: value.runtimeId,
+    remoteConnector,
     startupTimeoutMs,
   };
 }

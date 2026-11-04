@@ -44,7 +44,7 @@ test('runtime input hashing tracks staged bytes but ignores fetched and private 
   assert.notEqual(await runtimeTreeFingerprint(root), first);
 });
 
-test('Extension client changes do not change the managed runtime host identity', async () => {
+test('pure Extension presentation changes preserve identity while the connector client closure changes it', async () => {
   const root = await temporaryRoot();
   await mkdir(join(root, 'vscode', 'runtime'), { recursive: true });
   await mkdir(join(root, 'vscode', 'src'));
@@ -56,9 +56,14 @@ test('Extension client changes do not change the managed runtime host identity',
   await mkdir(join(root, 'scripts'));
   await writeFile(join(root, 'scripts', 'product-packages.mjs'), 'export const providers = [];\n');
   await writeFile(join(root, 'vscode', 'src', 'dshClient.ts'), 'export const transcript = 1;\n');
+  for (const name of ['braveCredential.ts', 'restoreDiagnostics.ts', 'forkDraft.ts', 'queueMessages.ts']) {
+    await writeFile(join(root, 'vscode', 'src', name), 'export const version = 1;\n');
+  }
   const first = await runtimeHostFingerprint(root);
-  await writeFile(join(root, 'vscode', 'src', 'dshClient.ts'), 'export const transcript = 2;\n');
+  await writeFile(join(root, 'vscode', 'src', 'extension.ts'), 'export const presentation = 2;\n');
   assert.equal(await runtimeHostFingerprint(root), first);
+  await writeFile(join(root, 'vscode', 'src', 'dshClient.ts'), 'export const transcript = 2;\n');
+  assert.notEqual(await runtimeHostFingerprint(root), first);
   await writeFile(join(root, 'vscode', 'runtime', 'supervisor.mjs'), 'export const version = 2;\n');
   assert.notEqual(await runtimeHostFingerprint(root), first);
 });

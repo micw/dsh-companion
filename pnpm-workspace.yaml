@@ -2,6 +2,7 @@ packages:
   - packages/*
   - packages/providers/*
   - vscode
+  - apps/*
 allowBuilds:
   '@vscode/vsce-sign': true
   esbuild: true

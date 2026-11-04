@@ -7,6 +7,7 @@ import type { DshOutputSink } from './dshClient';
 import type { RuntimeControl } from './runtimeControl';
 import { connectRuntime } from './runtimeInstaller';
 import { parseSettingsRequest } from './settingsProtocol';
+import { parseRemoteSettingsRequest } from './remoteSettingsProtocol';
 import { executeSettingsOperation } from './settingsOperations';
 import { parseVersionRequest } from './versionProtocol';
 import { createVersionController } from './versionHost';
@@ -141,6 +142,25 @@ export class SettingsEditor implements vscode.CustomEditorProvider<SettingsDocum
         }
         return;
       }
+      const remote = parseRemoteSettingsRequest(value);
+      if (remote) {
+        if (!client || phase !== 'connected') {
+          post({ type: 'remoteSettingsFailed', requestId: remote.requestId, generation }); return;
+        }
+        const currentClient = client; const currentGeneration = generation;
+        try {
+          const snapshot = await currentClient.remoteAccess(remote.command);
+          if (client !== currentClient || generation !== currentGeneration || phase !== 'connected') return;
+          post({ type: 'remoteSettingsState', requestId: remote.requestId, generation, snapshot });
+        } catch {
+          if (client !== currentClient || generation !== currentGeneration || phase !== 'connected') return;
+          // Raw transport errors can contain submitted secrets; use fixed text only.
+          post({ type: 'remoteSettingsFailed', requestId: remote.requestId, generation,
+            text: 'Remote settings are unavailable. An upgraded Companion Runtime may be required. Retry after reconnecting.' });
+          savePending?.reject(new Error('Remote settings could not be saved')); savePending = undefined;
+        }
+        return;
+      }
       const request = parseSettingsRequest(value);
       if (!request || !client || phase !== 'connected') return;
       const currentGeneration = generation;
@@ -187,7 +207,7 @@ function settingsHtml(webview: vscode.Webview, root: vscode.Uri): string {
 <meta name="viewport" content="width=device-width, initial-scale=1.0"><link rel="stylesheet" href="${uri('settings-editor.css')}">
 <title>DSH Companion Settings</title></head><body>
 <header><h1>DSH Companion Settings</h1><span id="connection" role="status">Connecting to DSH…</span></header>
-<div id="layout"><nav aria-label="Settings categories"><button data-category="models" aria-current="page">Models</button><button data-category="search">Web Search</button><button data-category="version">Version</button></nav>
+<div id="layout"><nav aria-label="Settings categories"><button data-category="models" aria-current="page">Models</button><button data-category="search">Web Search</button><button data-category="remote">Remote</button><button data-category="version">Version</button></nav>
 <main id="content"><p>Connecting to DSH…</p></main></div>
 <script nonce="${nonce}" src="${uri('settings-state.js')}"></script><script nonce="${nonce}" src="${uri('settings-editor.js')}"></script></body></html>`;
 }

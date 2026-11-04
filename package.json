@@ -8,7 +8,10 @@
   "scripts": {
     "build": "pnpm --filter './packages/**' run build && pnpm --filter dsh-companion-vscode compile",
     "watch": "pnpm --filter dsh-companion-vscode watch",
-    "test": "pnpm run build && node --test tests/*.test.mjs packages/*/tests/*.test.mjs packages/providers/*/tests/*.test.mjs",
+    "build:remote": "pnpm --filter @dsh-companion/gateway build && pnpm --filter @dsh-companion/pwa build && pnpm --filter @dsh-companion/runtime-connector build",
+    "test:remote": "pnpm run build:remote && pnpm --filter @dsh-companion/gateway typecheck && pnpm --filter @dsh-companion/runtime-connector typecheck && pnpm --filter @dsh-companion/pwa check && pnpm --filter @dsh-companion/pwa test && node --test apps/gateway/tests/*.test.mjs packages/runtime-connector/tests/*.test.mjs packages/runtime-connector/lib/adapter.test.mjs tests/remote-supervisor.test.mjs",
+
+    "test": "pnpm run build && pnpm run build:remote && node --test tests/*.test.mjs packages/*/tests/*.test.mjs packages/providers/*/tests/*.test.mjs",
     "test:settings-native": "node scripts/smoke-settings-editor.mjs",
     "test:runtime-inputs": "node scripts/smoke-runtime-inputs.mjs",
     "test:runtime-reproducibility": "node scripts/smoke-runtime-reproducibility.mjs",

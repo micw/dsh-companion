@@ -1,7 +1,7 @@
 /* Standalone settings presentation. Runtime values are read-only snapshots; drafts remain ephemeral. */
 (() => {
   const vscode = acquireVsCodeApi();
-  const { modelsValid, searchValid, versionValid, restoredView, searchSummary } = globalThis.dshCompanionSettingsState;
+  const { modelsValid, searchValid, versionValid, remoteValid, restoredView, searchSummary } = globalThis.dshCompanionSettingsState;
   const content = document.getElementById('content');
   const connection = document.getElementById('connection');
   let view = restoredView(vscode.getState());
@@ -14,6 +14,7 @@
     vscode.postMessage({ type: 'versionRequest', requestId: ++nextRequest, action, channel: versionChannel });
     if (view.category === 'version') render();
   }
+  let remote; let remotePending; let remoteStatus; let remoteTimer; let remoteDraftRevision; let remoteStale = false; let remoteUncertain = false;
   let models; let search; let phase = 'connecting'; let generation = 0; let loaded = false;
   let dirty = false; let nextRequest = 0; let saveDraft; let form; let formBusy = false;
   let notice; let rows = new Map(); let modelRows = new Map();
@@ -52,6 +53,8 @@
     content.scrollTop = scrolls.get(view.category + ':' + (view.id ?? '')) ?? target.scroll ?? 0;
     persist();
     if (view.category === 'version') versionRequest('load');
+    remotePolling(); if (view.category === 'remote') remoteRequest({ kind: 'load' });
+    else if (!loaded && phase === 'connected') load();
   }
   for (const tab of document.querySelectorAll('[data-category]')) tab.addEventListener('click', () => navigate({ category: tab.dataset.category }));
   content.addEventListener('scroll', persist);
@@ -59,7 +62,7 @@
     rows = new Map(); modelRows = new Map(); form = undefined; saveDraft = undefined; filterInput = undefined; filterSelect = undefined;
     content.replaceChildren();
     for (const tab of document.querySelectorAll('[data-category]')) tab.setAttribute('aria-current', tab.dataset.category === view.category ? 'page' : 'false');
-    const head = element('div', undefined, 'section-heading'); head.append(element('h2', view.category === 'models' ? 'Models' : view.category === 'version' ? 'Version' : 'Web Search'));
+    const head = element('div', undefined, 'section-heading'); head.append(element('h2', view.category === 'models' ? 'Models' : view.category === 'version' ? 'Version' : view.category === 'remote' ? 'Remote' : 'Web Search'));
     if (view.category === 'models') head.append(button('Refresh', () => {
       if (phase !== 'connected') { vscode.postMessage({ type: 'settingsReconnect' }); return; }
       if (dirty) { navigate({ ...view }); return; }
@@ -67,9 +70,61 @@
     })); content.append(head);
     notice = element('p', '', 'notice'); notice.setAttribute('role', 'status'); content.append(notice);
     if (view.category === 'version') { renderVersion(); return; }
+    if (view.category === 'remote') { renderRemote(); return; }
     if (!loaded) { notice.textContent = phase === 'connected' ? 'Loading settings…' : 'Connecting to DSH…'; return; }
     if (view.category === 'models') renderModels(); else renderSearch();
     controls();
+  }
+  function remotePolling() {
+    clearInterval(remoteTimer); remoteTimer = undefined;
+    if (view.category !== 'remote' || document.visibilityState === 'hidden') return;
+    remoteTimer = setInterval(() => remoteRequest({ kind: 'load' }), 5000);
+  }
+  function remoteRequest(command) {
+    if (phase !== 'connected' || remotePending || (command.kind !== 'load' && remoteUncertain)) return false;
+    const requestId = ++nextRequest; const kind = command.kind;
+    const timer = setTimeout(() => {
+      if (remotePending?.requestId !== requestId) return;
+      if (kind !== 'load') remoteUncertain = true;
+      remotePending = undefined; remoteControls();
+      if (view.category === 'remote') showError('Remote settings timed out. The operation may still finish. Close and reopen Settings to reload configuration before repeating a save.');
+      if (kind !== 'load') vscode.postMessage({ type: 'settingsSaveRejected' });
+    }, 30000);
+    remotePending = { requestId, generation, kind: command.kind, timer, owner: form };
+    vscode.postMessage({ type: 'remoteSettingsRequest', requestId, command }); remoteControls(); return true;
+  }
+  function remoteControls() {
+    if (view.category !== 'remote' || !form) return;
+    for (const e of form.querySelectorAll('input, button')) e.disabled = phase !== 'connected' || !!remotePending || e.dataset.readonly === 'true' || ((remoteStale || remoteUncertain) && e.dataset.remoteMutation === 'true');
+  }
+  function renderRemote() {
+    remoteStatus = element('p', remote ? `Status: ${remote.state} · ${remote.enabled ? 'Enabled' : 'Disabled'} · Runtime: ${remote.runtimeId}` : 'Loading Remote settings…');
+    content.append(remoteStatus);
+    if (!remote) return;
+    beginForm('Remote gateway');
+    const revision = remote.revision; remoteDraftRevision = revision; remoteStale = false;
+    const enabled = field('Remote access enabled', 'checkbox', remote.enabled);
+    const url = field('Gateway URL', 'url', remote.gatewayUrl, true); url.maxLength = 2048; url.placeholder = 'https://gateway.example.com/dsh';
+    const name = field('Display name', 'text', remote.displayName); name.maxLength = 120;
+    const token = field(remote.tokenConfigured ? 'Gateway token · configured' : 'Gateway token · not configured', 'password', '', false, !remote.tokenWritable);
+    token.minLength = 32; token.maxLength = 512; token.pattern = '\\S{32,512}';
+    form.append(element('p', 'Tokens are write-only and stored in the DSH Credential Store. Leave the token empty to keep the saved token. The default display name comes from the Runtime hostname.'));
+    const submit = connect => {
+      if (phase !== 'connected' || remotePending || remoteStale || remoteUncertain || !form.reportValidity()) { vscode.postMessage({ type: 'settingsSaveRejected' }); return; }
+      let gatewayUrl;
+      try { gatewayUrl = new URL(url.value.trim()).href; } catch { showError('Enter a valid gateway URL.'); vscode.postMessage({ type: 'settingsSaveRejected' }); return; }
+      const command = { kind: 'save', revision, enabled: connect || enabled.checked, gatewayUrl, displayName: name.value.trim(), ...(token.value ? { token: token.value } : {}) };
+      token.value = ''; remoteRequest(command);
+    };
+    const actions = element('div', undefined, 'toolbar');
+    const save = element('button', 'Save'); save.type = 'submit';
+    actions.append(save, button('Save / Connect', () => submit(true)), button('Disconnect', () => {
+      if (dirty || remoteStale || remoteUncertain) { showError('Save or discard unsaved changes before disconnecting.'); return; }
+      remoteRequest({ kind: 'disconnect', revision });
+    }), button('Discard', () => navigate({ category: 'remote' })));
+    for (const e of actions.querySelectorAll('button')) if (e.textContent !== 'Discard') e.dataset.remoteMutation = 'true';
+    form.append(actions); form.addEventListener('submit', e => { e.preventDefault(); submit(false); }); saveDraft = () => submit(false);
+    remoteControls();
   }
   function renderVersion() {
     const tools = element('div', undefined, 'toolbar');
@@ -99,6 +154,7 @@
     }
   }
   function controls() {
+    if (view.category === 'remote') { remoteControls(); return; }
     content.querySelectorAll('[data-mutate]').forEach(e => { e.disabled = !online() || e.dataset.readonly === 'true' || rowBusy.has(e.dataset.row); });
     if (form) for (const e of form.querySelectorAll('input, select, button')) e.disabled = !online() || formBusy || form.dataset.readonly === 'true' || e.dataset.readonly === 'true';
     patchModelRows();
@@ -118,10 +174,10 @@
   }
   function load() {
     if (loadingRequest !== undefined || phase !== 'connected') return;
-    if (!loaded && view.category !== 'version') render();
+    if (!loaded && !['version', 'remote'].includes(view.category)) render();
     loadingRequest = request({ kind: 'load' }, () => {
       loadingRequest = undefined;
-      if (!loaded && models && search) { loaded = true; if (view.category !== 'version') { render(); content.scrollTop = view.scroll ?? 0; } }
+      if (!loaded && models && search) { loaded = true; if (!['version', 'remote'].includes(view.category)) { render(); content.scrollTop = view.scroll ?? 0; } }
       else patch();
     }, () => { loadingRequest = undefined; });
   }
@@ -319,9 +375,33 @@
     if (!search.entries.length) notice.textContent = 'No search access configured. Add a Brave or Exa access.';
     controls();
   }
-  function patch() { if (view.category === 'version' || !loaded) return; if (view.category === 'models') patchModels(); else patchSearch(); controls(); }
+  function patch() { if (['version', 'remote'].includes(view.category) || !loaded) return; if (view.category === 'models') patchModels(); else patchSearch(); controls(); }
   window.addEventListener('message', ({ data: message }) => {
     if (!message || typeof message !== 'object') return;
+    if (['remoteSettingsState', 'remoteSettingsFailed'].includes(message.type)) {
+      const pending = remotePending;
+      if (!pending || pending.requestId !== message.requestId || pending.generation !== generation || message.generation !== generation) return;
+      clearTimeout(pending.timer); remotePending = undefined;
+      if (message.type === 'remoteSettingsFailed' || !remoteValid(message.snapshot)) {
+        if (view.category === 'remote') showError('Remote settings are unavailable. An upgraded Companion Runtime may be required. Reconnect and retry.');
+        remoteControls(); if (pending.kind !== 'load') vscode.postMessage({ type: 'settingsSaveRejected' }); return;
+      }
+      const changedConfig = !remote || ['revision', 'enabled', 'gatewayUrl', 'displayName', 'tokenConfigured', 'tokenWritable', 'runtimeId'].some(key => remote[key] !== message.snapshot[key]);
+      remote = message.snapshot;
+      const ownsForm = view.category === 'remote' && pending.owner === form;
+      if (pending.kind !== 'load' && ownsForm) setDirty(false);
+      if (view.category === 'remote') {
+        // Status-only polls retain form identity. Configuration changes cannot replace dirty drafts.
+        if (!form || (pending.kind !== 'load' && ownsForm) || (!dirty && changedConfig)) render();
+        else {
+          if (dirty && (changedConfig || remoteDraftRevision !== remote.revision)) {
+            remoteStale = true; showError('Remote settings changed in another window. Discard and reload this draft before saving or disconnecting.');
+          }
+          remoteStatus.textContent = `Status: ${remote.state} · ${remote.enabled ? 'Enabled' : 'Disabled'} · Runtime: ${remote.runtimeId}`; remoteControls();
+        }
+      }
+      return;
+    }
     if (message.type === 'versionState') {
       if (!versionValid(message.snapshot) || (versionChannelPending && message.snapshot.channel !== versionChannel)) return;
       version = message.snapshot; versionChannel = version.channel; versionPending = undefined;
@@ -333,9 +413,11 @@
       const changed = generation !== message.generation; phase = message.phase; generation = message.generation;
       connection.textContent = `${message.authority} · ${phase === 'connected' ? 'Connected' : phase === 'connecting' ? 'Connecting…' : 'Disconnected · showing last loaded settings'}`;
       if (phase !== 'connected' || changed) {
+        if (remotePending) { clearTimeout(remotePending.timer); if (remotePending.kind !== 'load') { remoteUncertain = true; vscode.postMessage({ type: 'settingsSaveRejected' }); } remotePending = undefined; }
         for (const r of requests.values()) { clearTimeout(r.timer); r.failure?.(); } requests.clear(); loadingRequest = undefined; statusPending = false;
       }
-      controls(); if (phase === 'connected' && (changed || !loaded)) load(); else if (!loaded && view.category !== 'version') render(); return;
+      remoteControls(); if (phase === 'connected' && view.category === 'remote') remoteRequest({ kind: 'load' });
+      controls(); if (phase === 'connected' && view.category !== 'remote' && (changed || !loaded)) load(); else if (!loaded && !['version', 'remote'].includes(view.category)) render(); return;
     }
     if (message.type === 'settingsDiscardResult') {
       if (typeof message.accepted !== 'boolean' || !discardTarget || message.requestId !== discardTarget.requestId) return;
@@ -357,5 +439,7 @@
     if (!online() || document.visibilityState === 'hidden' || view.category !== 'search' || statusPending) return;
     statusPending = true; request({ kind: 'status' }, () => { statusPending = false; }, () => { statusPending = false; }, true);
   }, 5000);
-  render(); content.scrollTop = view.scroll ?? 0; vscode.postMessage({ type: 'settingsReady' });
+  document.addEventListener('visibilitychange', remotePolling);
+  window.addEventListener('pagehide', () => { clearInterval(remoteTimer); if (remotePending) clearTimeout(remotePending.timer); });
+  remotePolling(); render(); content.scrollTop = view.scroll ?? 0; vscode.postMessage({ type: 'settingsReady' });
 })();

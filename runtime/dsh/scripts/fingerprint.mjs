@@ -29,6 +29,11 @@ export async function runtimeHostFingerprint(root) {
   await addFile(hash, 'package.json', join(root, 'package.json'));
   await addFile(hash, 'pnpm-workspace.yaml', join(root, 'pnpm-workspace.yaml'));
   await addFile(hash, 'scripts/product-packages.mjs', join(root, 'scripts', 'product-packages.mjs'));
+  // The remote connector currently bundles this platform-neutral client facade and its source closure.
+  // Other Extension presentation files and gateway/PWA sources are not runtime inputs.
+  for (const name of ['dshClient.ts', 'braveCredential.ts', 'restoreDiagnostics.ts', 'forkDraft.ts', 'queueMessages.ts']) {
+    await addFile(hash, `vscode/src/${name}`, join(root, 'vscode', 'src', name));
+  }
   return hash.digest('hex');
 }
 

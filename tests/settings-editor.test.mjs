@@ -119,6 +119,21 @@ test('file autosave cannot request or submit a password draft', async () => {
   f.dispose();
 });
 
+test('Remote forwards only bounded commands, hides transport errors and ignores stale reconnect results', async () => {
+  const f = fixture(); await f.ready(); const gate = Promise.withResolvers();
+  f.client.remoteAccess = async () => await gate.promise;
+  const pending = f.receive({ type: 'remoteSettingsRequest', requestId: 20, command: { kind: 'load' } });
+  f.connection('disconnected'); f.connection('connected'); gate.resolve({ state: 'connected' }); await pending;
+  assert.equal(f.posts.some(p => p.type === 'remoteSettingsState'), false);
+  f.client.remoteAccess = async () => { throw Error('private-token-01234567890123456789 unsupported namespace'); };
+  await f.receive({ type: 'remoteSettingsRequest', requestId: 21, command: { kind: 'save', revision: 0, enabled: true, gatewayUrl: 'https://gateway.example', displayName: 'runtime', token: 'private-token-01234567890123456789' } });
+  assert.equal(f.posts.at(-1).type, 'remoteSettingsFailed'); assert.match(f.posts.at(-1).text, /upgraded Companion Runtime/);
+  assert.doesNotMatch(JSON.stringify(f.posts), /private-token-01234567890123456789|unsupported namespace/);
+  const count = f.posts.length;
+  await f.receive({ type: 'remoteSettingsRequest', requestId: 22, command: { kind: 'load', token: 'private-token-01234567890123456789' } });
+  assert.equal(f.posts.length, count); f.dispose();
+});
+
 test('the settings resource is not a file editor or credential export', async () => {
   const f = fixture();
   await assert.rejects(f.editor.openCustomDocument({ toString: () => 'file:/workspace/dsh-companion-settings' }), /does not open files/u);

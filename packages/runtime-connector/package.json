@@ -1,0 +1,16 @@
+{
+  "name": "@dsh-companion/runtime-connector",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./lib/connector.mjs", "./library": { "types": "./lib/library.d.ts", "default": "./lib/library.mjs" } },
+  "files": ["lib/connector.mjs", "lib/library.mjs", "lib/library.d.ts"],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": { "ws": "^8.22.0" },
+  "devDependencies": { "esbuild": "0.25.12", "@types/ws": "8.18.1", "typescript": "^5.9.2" },
+  "engines": { "node": ">=22" }
+}

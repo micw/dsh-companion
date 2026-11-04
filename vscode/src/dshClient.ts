@@ -4,6 +4,7 @@ import { mountCompanionProviderRemotes } from '@dsh-companion/provider-client/ru
 import { BRAVE_SEARCH_CREDENTIAL_REF } from './braveCredential';
 import { decodeSearchCommand, decodeSearchSnapshot } from '@dsh-companion/web-search/protocol';
 import { eventWindowTrace, permissionProjectionTrace, restoreTrace } from './restoreDiagnostics';
+import { decodeRemoteCommand, decodeRemoteSnapshot, type RemoteCommand, type RemoteSnapshot } from '@dsh-companion/remote-access/protocol';
 import { branchTitleRevision, hasCompletedTurnAt, includesForkPreviewEvent, isForkChildId } from './forkDraft';
 import type { UserImageUpload } from './queueMessages';
 
@@ -1514,6 +1515,12 @@ export class DshClient {
     return decodeSearchSnapshot(unwrapCanonicalResult(value, 'companionWebSearch.manage'));
   }
 
+  /** Manages runtime-owned remote access; responses contain status, never credential values. */
+  async remoteAccess(command: RemoteCommand): Promise<RemoteSnapshot> {
+    const result = await callCanonicalRemote(this.requireCanonical().graph, 'companionRemoteAccess', 'manage', decodeRemoteCommand(command));
+    return decodeRemoteSnapshot(unwrapCanonicalResult(result, 'companionRemoteAccess.manage'));
+  }
+
   /** Reads write-only Brave Search credential status from DSH, never its value. */
   async braveSearchCredential(): Promise<{ readonly configured: boolean; readonly writable: boolean; readonly source?: string }> {
     const ref = BRAVE_SEARCH_CREDENTIAL_REF;
@@ -2774,12 +2781,12 @@ export class DshClient {
 }
 
 /** Exchanges a DSH launch URL for the authority-bound browser cookie. */
-export async function exchangeLaunchUrl(launchUrl: string, origin: string = DSH_ORIGIN): Promise<string> {
+export async function exchangeLaunchUrl(launchUrl: string, origin: string = DSH_ORIGIN, signal?: AbortSignal): Promise<string> {
   const url = new URL(launchUrl);
   if (url.origin !== origin || url.pathname !== '/' || !url.searchParams.has('token')) {
     throw new Error(`Expected the launch URL printed by DSH for ${origin}`);
   }
-  const response = await fetch(url, { method: 'GET', redirect: 'manual' });
+  const response = await fetch(url, { method: 'GET', redirect: 'manual', signal });
   if (response.status !== 303) {
     throw new DshHttpError(response.status, `DSH authentication failed with HTTP ${response.status}`);
   }

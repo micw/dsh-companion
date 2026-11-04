@@ -45,6 +45,9 @@
           openrouter:
             defaultModelState: disabled
 
+    - id: dsh-companion-remote-access
+      name: '@dsh-companion/remote-access'
+
     - id: dsh-companion-session-title
       name: '@dsh-companion/session-title'
 

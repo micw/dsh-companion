@@ -1,0 +1,15 @@
+import { build } from 'esbuild';
+import { cp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { iconPNG } from './icons.mjs';
+const root = new URL('./', import.meta.url);
+const dist = new URL('./dist/', root);
+await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive: true });
+await build({ absWorkingDir: root.pathname, entryPoints: ['src/main.ts'], bundle: true, format: 'esm', target: ['es2022'], outfile: 'dist/app.js', minify: true, sourcemap: false });
+await cp(new URL('./public/', root), dist, { recursive: true });
+for (const size of [192,512]) await writeFile(new URL(`icon-${size}.png`, dist), iconPNG(size));
+const names = ['index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const hash = createHash('sha256'); for (const name of names) hash.update(await readFile(new URL(name, dist)));
+const source = await readFile(new URL('./src/sw.js', root), 'utf8');
+await writeFile(new URL('sw.js', dist), source.replace('__SHELL_VERSION__', hash.digest('hex').slice(0, 16)));
+console.log('Built apps/pwa/dist (static shell only).');

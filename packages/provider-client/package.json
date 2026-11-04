@@ -42,6 +42,7 @@
     "@dsh-companion/provider-catalog": "workspace:*",
     "@dsh-companion/session-title": "workspace:*",
     "@dsh-companion/web-search": "workspace:*",
+    "@dsh-companion/remote-access": "workspace:*",
     "tsdown": "^0.22.2",
     "typescript": "^5.9.2"
   },

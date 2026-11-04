@@ -34,6 +34,10 @@ if (!/^[0-9a-f]{64}$/u.test(runtimeId)) {
 const source = resolve(values.source);
 const output = resolve(values.output);
 const manifest = await loadUpstreamManifest();
+// Never package an arbitrary old connector bundle left in the workspace.
+await run('pnpm', ['--filter', '@dsh-companion/runtime-connector', 'build'], {
+  cwd: resolve(import.meta.dirname, '../../..'),
+});
 const buildEpoch = execFileSync('git', ['-C', source, 'show', '-s', '--format=%ct', manifest.upstream.commit], { encoding: 'utf8' }).trim();
 const buildEnvironment = { ...process.env, CI: '1', TZ: 'UTC', SOURCE_DATE_EPOCH: buildEpoch };
 await requireAbsent(output, 'Runtime payload output');
@@ -74,6 +78,11 @@ try {
     await copyArtifact(
       resolve(import.meta.dirname, '../../../vscode/runtime/supervisor.mjs'),
       join(output, 'supervisor.mjs'),
+      false,
+    ),
+    await copyArtifact(
+      resolve(import.meta.dirname, '../../../packages/runtime-connector/lib/connector.mjs'),
+      join(output, 'remote-connector.mjs'),
       false,
     ),
     await copyArtifact(join(prepared, 'LICENSE'), join(output, 'DSH-LICENSE'), false),

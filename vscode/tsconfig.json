@@ -15,6 +15,9 @@
       ],
       "@dsh-companion/web-search/protocol": [
         "packages/web-search/lib/protocol.d.ts"
+      ],
+      "@dsh-companion/remote-access/protocol": [
+        "packages/remote-access/lib/protocol.d.ts"
       ]
     },
     "sourceMap": true,

@@ -180,6 +180,7 @@
   "devDependencies": {
     "@dsh-companion/provider-client": "workspace:*",
     "@dsh-companion/web-search": "workspace:*",
+    "@dsh-companion/remote-access": "workspace:*",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.93.0",

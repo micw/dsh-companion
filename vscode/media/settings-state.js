@@ -48,9 +48,17 @@
         && text(value.available.version) && integer(value.available.size) && text(value.available.publishedAt, 100)
         && text(value.available.releaseUrl, 2048)));
   }
+  function remoteValid(value) {
+    return record(value) && keys(value, ['revision', 'enabled', 'gatewayUrl', 'displayName', 'runtimeId', 'tokenConfigured', 'tokenWritable', 'state'])
+      && integer(value.revision) && typeof value.enabled === 'boolean'
+      && typeof value.gatewayUrl === 'string' && value.gatewayUrl.length <= 2048
+      && text(value.displayName, 120) && typeof value.runtimeId === 'string' && value.runtimeId.length <= 128
+      && typeof value.tokenConfigured === 'boolean' && typeof value.tokenWritable === 'boolean'
+      && ['disabled', 'waiting-runtime', 'connecting', 'connected', 'retrying', 'error'].includes(value.state);
+  }
   function restoredView(value) {
-    if (!record(value) || !['models', 'search', 'version'].includes(value.category)) return { category: 'models' };
-    return { category: value.category, ...(value.category !== 'version' && text(value.id) ? { id: value.id } : {}),
+    if (!record(value) || !['models', 'search', 'remote', 'version'].includes(value.category)) return { category: 'models' };
+    return { category: value.category, ...(['models', 'search'].includes(value.category) && text(value.id) ? { id: value.id } : {}),
       ...(Number.isFinite(value.scroll) && value.scroll >= 0 ? { scroll: Math.min(value.scroll, 1000000) } : {}) };
   }
   function searchSummary(entry, now = Date.now()) {
@@ -61,5 +69,5 @@
     const until = entry.failure.blockedUntil;
     return `${reason} · ${until === null ? 'manual retry required' : until <= now ? 'eligible for retry' : `retry in ${Math.ceil((until - now) / 60000)} min`}`;
   }
-  globalThis.dshCompanionSettingsState = { modelsValid, searchValid, versionValid, restoredView, searchSummary };
+  globalThis.dshCompanionSettingsState = { modelsValid, searchValid, versionValid, remoteValid, restoredView, searchSummary };
 })();

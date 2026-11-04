@@ -5,6 +5,7 @@ import accountRemote from '@dsh-companion/provider-account/remote'
 import catalogRemote from '@dsh-companion/provider-catalog/remote'
 import sessionTitleRemote from '@dsh-companion/session-title/remote'
 import searchRemote from '@dsh-companion/web-search/remote'
+import remoteAccessRemote from '@dsh-companion/remote-access/remote'
 
 /** Mount provider, search, and session-title namespaces with atomic rollback on failure. */
 export async function mountCompanionProviderRemotes(
@@ -12,7 +13,7 @@ export async function mountCompanionProviderRemotes(
 ): Promise<() => Promise<void>> {
   const disposers: Array<() => Promise<void>> = []
   try {
-    for (const contribution of [catalogRemote, accountRemote, sessionTitleRemote, searchRemote]) {
+    for (const contribution of [catalogRemote, accountRemote, sessionTitleRemote, searchRemote, remoteAccessRemote]) {
       disposers.push(await remote.$mount(contribution))
     }
   } catch (error: unknown) {

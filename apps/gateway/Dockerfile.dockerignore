@@ -1,0 +1,8 @@
+**
+!apps/
+!apps/gateway/
+!apps/gateway/dist/
+!apps/gateway/dist/server.mjs
+!apps/pwa/
+!apps/pwa/dist/
+!apps/pwa/dist/**

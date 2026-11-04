@@ -21,9 +21,11 @@ test('mounts all generated Remote contributions and disposes them in reverse ord
     '@dsh-companion/provider-account',
     '@dsh-companion/session-title',
     '@dsh-companion/web-search',
+    '@dsh-companion/remote-access',
   ])
   await dispose()
   assert.deepEqual(disposed, [
+    '@dsh-companion/remote-access',
     '@dsh-companion/web-search',
     '@dsh-companion/session-title',
     '@dsh-companion/provider-account',
