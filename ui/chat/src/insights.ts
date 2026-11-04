@@ -29,13 +29,12 @@ export class SessionInsights {
     this.details = doc.createElement('details');
     this.details.className = 'session-insights';
     const summary = doc.createElement('summary'); summary.textContent = 'Session info';
-    const caption = doc.createElement('p'); caption.textContent = 'Read-only. Session changes and account actions are not supported here.';
     const dl = doc.createElement('dl'); dl.setAttribute('aria-label', 'Session information');
     for (const label of ['Model', 'Permissions', 'Context', 'Session cost', 'Provider accounts']) {
       const dt = doc.createElement('dt'); dt.textContent = label;
       const dd = doc.createElement('dd'); dd.style.whiteSpace = 'pre-wrap'; this.rows.set(label, dd); dl.append(dt, dd);
     }
-    this.details.append(summary, caption, dl); root.append(this.details); this.reset();
+    this.details.append(summary, dl); root.append(this.details); this.reset();
   }
   private set(label: string, value: string | undefined): void { this.rows.get(label)!.textContent = value || UNAVAILABLE; }
   event(event: unknown): void {
@@ -107,8 +106,7 @@ export class ReadonlyQueue {
     const doc = root.ownerDocument;
     this.section = doc.createElement('section'); this.section.className = 'readonly-queue'; this.section.setAttribute('aria-label', 'Pending messages');
     const title = doc.createElement('h2'); title.textContent = 'Pending messages';
-    const caption = doc.createElement('p'); caption.textContent = 'Read-only. Queue changes are not supported here.';
-    this.list = doc.createElement('ol'); this.section.append(title, caption, this.list); this.section.hidden = true; root.append(this.section);
+    this.list = doc.createElement('ol'); this.section.append(title, this.list); this.section.hidden = true; root.append(this.section);
   }
   update(items: unknown[], suppressedIds: ReadonlySet<string> = new Set()): void {
     if (this.disposed || !Array.isArray(items)) return;

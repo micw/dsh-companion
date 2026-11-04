@@ -88,7 +88,7 @@ test('expired browser sessions are rejected before heartbeat on inbound and outb
   const f = await fixture(t, { heartbeatMs: 60000 }); const runtime = await f.runtime(); const { cookie } = await f.login();
   const inbound = await f.browser(cookie), outbound = await f.browser(cookie); await inbound.next(); await outbound.next();
   outbound.send({ type: 'request', id: 'pending', runtimeId: 'runtime-a', operation: 'opaque' }); const routed = await runtime.next(f => f.type === 'request');
-  const originalNow = Date.now; const future = originalNow() + 86400001;
+  const originalNow = Date.now; const future = originalNow() + 30 * 86400000 + 1;
   const inboundClosed = once(inbound.ws, 'close'), outboundClosed = once(outbound.ws, 'close');
   Date.now = () => future;
   try {

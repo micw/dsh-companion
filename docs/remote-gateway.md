@@ -6,7 +6,7 @@ DSH Companion's remote surface consists of a same-origin mobile PWA, a transport
 
 The examples use `https://gateway.example.com/dsh`; choose your own HTTPS endpoint and manage cluster configuration in your deployment repository. Gateway/PWA deployment is separate from explicitly enrolling any Companion runtime; no runtime connection is enabled automatically. `/dsh` redirects to `/dsh/`; assets, login, cookies, service-worker scope and WebSocket endpoints remain under that prefix. Do not strip the prefix at ingress.
 
-The PWA supports existing-session selection, canonical transcript replay, live assistant output, text prompts, older history, Stop, and one-shot approvals. It retains unsent drafts in browser session storage and reports uncertain outcomes without automatic mutation replay. No native client, attachments, session creation, model switching, offline runtime support, RAG, or multi-user management is included. Physical mobile installation remains a qualification step. Desktop navigation uses a runtime/session sidebar with a local title/directory filter; mobile navigation uses a dismissible hamburger overlay with focus management.
+The PWA supports existing-session selection, canonical transcript replay, live assistant output, text prompts, older history, Stop, and one-shot approvals. It retains unsent drafts in browser session storage and reports uncertain outcomes without automatic mutation replay. Model/effort selection and queue/steering actions are capability-gated on the connected runtime. No native client, attachments, session creation, offline runtime support, RAG, or multi-user management is included. Physical mobile installation remains a qualification step. Desktop navigation uses a runtime/session sidebar with a local title/directory filter; mobile navigation uses a dismissible hamburger overlay with focus management.
 
 ## Gateway deployment
 
@@ -19,6 +19,8 @@ Runtime configuration:
 | `DSH_GATEWAY_PUBLIC_URL` | Canonical external HTTPS origin plus prefix, `https://gateway.example.com/dsh` |
 | `DSH_GATEWAY_TOKEN_FILE` | Read-only mounted file containing a random shared token, at least 32 bytes |
 | `DSH_GATEWAY_TOKEN` | Alternative direct environment token; prefer the file |
+| `DSH_GATEWAY_AUTH_STATE_FILE` | Optional absolute persistent file path, e.g. `/var/lib/dsh/auth/sessions.json`; use a dedicated writable directory on a persistent volume |
+| `DSH_GATEWAY_BROWSER_SESSION_DAYS` | Browser login lifetime, integer 1–90 days; default 30, renewed by authenticated browser activity |
 | `DSH_GATEWAY_HOST` | Internal listener, default `0.0.0.0` |
 | `PORT` | Internal port, default `8080` |
 | `DSH_GATEWAY_STATIC_DIR` | PWA assets, container default `/app/public` |
@@ -33,6 +35,12 @@ Production requires HTTPS as the configured public URL even when ingress termina
 Connector WSS uses the shared token in the Authorization header. Browser login submits the token via HTTPS POST, clears the input, and receives a bounded-lifetime HttpOnly Secure SameSite cookie scoped to the deployment prefix. Do not put the token in links or browser storage. Exact Origin checks protect browser WebSockets and login; logout additionally validates a CSRF value. Login attempts, connections, frame sizes, pending requests and buffers are bounded.
 
 The `/dsh` prefix is routing and cookie scope, not isolation from other applications on the same browser origin. Applications served from `https://gateway.example.com` must be trusted; use a separate origin if they are not.
+
+The token MVP can persist hashed opaque browser-session identifiers, CSRF values and bounded expiry metadata in an atomic `0600` state file under a dedicated `0700` directory. The raw token and cookie ID are not persisted. Restart uses the same token-generation fingerprint; rotation invalidates old logins. `/api/me` renews cookies only after its renewal threshold. Without the configured file, login remains process-local. This store supports one gateway process/replica, not concurrent writers. Mount persistent storage outside the immutable container root.
+
+The PWA automatically recovers transport after a visible/online pause or socket loss, revalidates the cookie and restores only list/attach state. A confirmed 401/403 requests login; transient network/503 failures do not. Uncertain mutations remain unreplayed and drafts are retained, including an in-memory fallback when browser storage is denied.
+
+A future user/Passkey/independent-runtime-credential proposal is recorded as an [idea, not current behavior](remote-identity-idea.md).
 
 This intentionally simple model is not per-runtime credential isolation: anyone holding the shared token can authenticate as a client or claim an allowed runtime identity. Duplicate registrations are rejected, but a shared-token holder is a trusted operator. Rotate the token by changing deployment configuration and restarting the gateway; all browser sessions and connector connections are thereby invalidated. DSH work continues. Independent credentials, device revocation and pairing UI are deferred.
 
@@ -67,7 +75,7 @@ New runtime builds package the connector as `remote-connector.mjs`. Its source/d
 
 Gateway registration binds a connected socket to a runtime ID. Client requests have unique IDs; gateway-created correlation IDs prevent a connector from directing a response to another browser. Session channels are owned by the connector adapter. The gateway does not parse turns, tool activity or queue state; it carries bounded data and enforces connection authorization. The connector restricts operations to the supported mobile surface and never exposes a generic local HTTP or RPC tunnel.
 
-A disconnected runtime fails pending requests and is removed from the online list. Lost responses after mutation may mean DSH accepted the request. Neither gateway nor client silently resends. Reconnect restores read-only state from DSH. Stop cancels the active turn but does not clear DSH's waiting queue in this MVP.
+A disconnected runtime fails pending requests and is removed from the online list. Lost responses after mutation may mean DSH accepted the request. Neither gateway nor client silently resends. Reconnect restores read-only state from DSH. On updated connectors, Stop reuses DshClient's tested Stop-and-clear behavior: cancel active work and remove the pending occurrences observed at Stop time, retiring their request aliases. New concurrent admissions may still arrive; partial failure is reported. Remove, text-only last-item Take back, queued-item Steer and direct Queue/Steer prompts are narrowly exposed, not generic RPC. Shared VS-Code/PWA queue helpers prevent stale echoes and committed requests from reappearing.
 
 ## ntfy
 

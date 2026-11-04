@@ -1,5 +1,18 @@
-/** Registers the scoped offline worker for the installed PWA shell. */
-export async function configureDeployment(): Promise<void> {
-  if (!('serviceWorker' in navigator)) return;
-  await navigator.serviceWorker.register('./sw.js', { scope: './' });
+import { UpdateController, type UpdateOptions } from './updates';
+
+export type { UpdateOptions } from './updates';
+
+/** Registers the scoped offline worker and starts explicit, draft-safe update checks. */
+export async function configureDeployment(options: UpdateOptions = {}): Promise<void> {
+  if (!('serviceWorker' in navigator) && !options.version) return;
+  const updates = new UpdateController(options);
+  let registration: ServiceWorkerRegistration | undefined;
+  try {
+    if ('serviceWorker' in navigator) {
+      registration = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
+    }
+  } catch {
+    try { options.status?.('Unable to configure offline updates. Online update checks remain available.'); } catch { /* Optional UI callback. */ }
+  }
+  await updates.start(registration);
 }

@@ -8,7 +8,7 @@ export { configFromEnv } from './config.js';
 import { createAttentionPublisher, validAttention } from './attention.js';
 export { createAttentionPublisher, validAttention } from './attention.js';
 type Json = Record<string, unknown>;
-type Session = { csrf: string; expires: number };
+import { SessionStore } from './auth-sessions.js';
 type Client = { id: string; ws: WebSocket; session: string; count: number; window: number };
 type Runtime = { id: string; name: string; ws: WebSocket; clients: Set<string> };
 type Pending = { client: Client; runtime: Runtime; id: string; timer: NodeJS.Timeout };
@@ -25,7 +25,7 @@ export function createGateway(config: GatewayConfig) {
   const base = url.pathname === '/' ? '' : url.pathname;
   const attention = createAttentionPublisher(config.ntfy ?? {}, url.href);
   const secretHash = hash(config.token);
-  const sessions = new Map<string, Session>();
+  const sessions = new SessionStore(config);
   const clients = new Map<string, Client>();
   const clientSessions = new WeakMap<WebSocket, string>();
   const runtimes = new Map<string, Runtime>();
@@ -37,7 +37,7 @@ export function createGateway(config: GatewayConfig) {
   const matches = (token: string) => timingSafeEqual(secretHash, hash(token));
   const send = (ws: WebSocket, message: unknown) => {
     const browserSession = clientSessions.get(ws);
-    if (browserSession && (sessions.get(browserSession)?.expires ?? 0) <= Date.now()) { sessions.delete(browserSession); ws.terminate(); return false; }
+    if (browserSession && (sessions.get(browserSession)?.expires ?? 0) <= Date.now()) { ws.terminate(); return false; }
     const data = JSON.stringify(message);
     if (ws.readyState !== WebSocket.OPEN) return false;
     if (ws.bufferedAmount + Buffer.byteLength(data) > limit) { ws.terminate(); return false; }
@@ -53,7 +53,7 @@ export function createGateway(config: GatewayConfig) {
   const session = (req: IncomingMessage) => {
     const id = sessionId(req), value = sessions.get(id);
     if (value && value.expires > Date.now()) return value;
-    sessions.delete(id); return undefined;
+    return undefined;
   };
   const origin = (req: IncomingMessage) => req.headers.origin === url.origin;
   const cookie = (id: string, age: number) => `dsh_gateway=${id}; Path=${base || '/'}; HttpOnly; SameSite=Strict; Max-Age=${age}${url.protocol === 'https:' ? '; Secure' : ''}`;
@@ -81,17 +81,22 @@ export function createGateway(config: GatewayConfig) {
       if (++entry.count > (config.loginLimit ?? 10)) return json(res, 429, { error: 'rate_limited' });
       const value = await body(req);
       if (typeof value.token !== 'string' || !matches(value.token)) return json(res, 401, { error: 'unauthorized' });
-      if (sessions.size >= (config.maxSessions ?? 1024)) return json(res, 503, { error: 'capacity' });
-      const id = nonce(), csrf = nonce(); sessions.set(id, { csrf, expires: Date.now() + 86400000 });
-      res.setHeader('Set-Cookie', cookie(id, 86400)); return json(res, 200, { csrfToken: csrf });
+      let issued; try { issued = sessions.issue(); } catch { return json(res, 500, { error: 'auth_state_unavailable' }); }
+      if (!issued) return json(res, 503, { error: 'capacity' });
+      res.setHeader('Set-Cookie', cookie(issued.id, Math.floor(sessions.ttlMs / 1000))); return json(res, 200, { csrfToken: issued.session.csrf });
     }
     if (route.startsWith('/api/')) {
       const auth = session(req); if (!auth) return json(res, 401, { error: 'unauthorized' });
-      if (route === '/api/me' && req.method === 'GET') return json(res, 200, { csrfToken: auth.csrf });
+      if (route === '/api/me' && req.method === 'GET') {
+        try { if (sessions.renew(sessionId(req))) res.setHeader('Set-Cookie', cookie(sessionId(req), Math.floor(sessions.ttlMs / 1000))); }
+        catch { return json(res, 500, { error: 'auth_state_unavailable' }); }
+        return json(res, 200, { csrfToken: auth.csrf });
+      }
       if (route === '/api/runtimes' && req.method === 'GET') return json(res, 200, { runtimes: list() });
       if (route === '/api/logout' && req.method === 'POST') {
         if (!origin(req) || req.headers['x-csrf-token'] !== auth.csrf) return json(res, 403, { error: 'forbidden' });
-        const id = sessionId(req); sessions.delete(id);
+        const id = sessionId(req);
+        try { sessions.delete(id); } catch { return json(res, 500, { error: 'auth_state_unavailable' }); }
         for (const c of clients.values()) if (c.session === id) c.ws.terminate();
         res.setHeader('Set-Cookie', cookie('', 0)); return json(res, 200, { ok: true });
       }
@@ -142,7 +147,7 @@ export function createGateway(config: GatewayConfig) {
         let frame: unknown; try { frame = JSON.parse(data.toString()); } catch { return ws.close(1008, 'Invalid frame'); }
         if (!object(frame)) return ws.close(1008, 'Invalid frame');
         if (client) {
-          if ((sessions.get(client.session)?.expires ?? 0) <= Date.now()) { sessions.delete(client.session); return ws.terminate(); }
+          if ((sessions.get(client.session)?.expires ?? 0) <= Date.now()) { return ws.terminate(); }
           if (Date.now() - client.window > 60000) { client.count = 0; client.window = Date.now(); }
           if (++client.count > 600) return ws.close(1008, 'Rate limit');
           if (frame.type !== 'request' || !validId(frame.id) || !validId(frame.runtimeId) || typeof frame.operation !== 'string' || frame.operation.length < 1 || frame.operation.length > 128) return ws.close(1008, 'Invalid request');
@@ -179,7 +184,8 @@ export function createGateway(config: GatewayConfig) {
     });
   });
   const heartbeat = setInterval(() => {
-    for (const [id, s] of sessions) if (s.expires <= Date.now()) { sessions.delete(id); for (const c of clients.values()) if (c.session === id) c.ws.terminate(); }
+    for (const c of clients.values()) if (!sessions.get(c.session)) c.ws.terminate();
+    try { sessions.prune(); } catch { /* Expired sessions remain unauthorized even when storage is unavailable. */ }
     for (const [ip, entry] of attempts) if (entry.until < Date.now()) attempts.delete(ip);
     for (const ws of peers) { if (!alive.has(ws)) ws.terminate(); else { alive.delete(ws); ws.ping(); } }
   }, config.heartbeatMs ?? 30000); heartbeat.unref();

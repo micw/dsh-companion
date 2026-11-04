@@ -113,20 +113,7 @@
 
   /** Describes the send action selected by the draft prefix or held modifier. */
   function sendActionForGesture(running, controlHeld, draft = '', compacting = false) {
-    if (compacting && !running) return { mode: 'queue', label: 'Queue',
-      title: draft.startsWith('!')
-        ? 'Queue after compaction; leading ! is not sent'
-        : 'Queue after compaction (Enter or click)' };
-    if (draft.startsWith('!')) {
-      return { mode: 'steer', label: 'Steer', title: running
-        ? 'Steer into the current Turn; leading ! is not sent'
-        : 'Send immediately in a new Turn; leading ! is not sent' };
-    }
-    if (!running) return { mode: 'send', label: 'Send', title: 'Send message (Enter or click)' };
-    if (controlHeld) {
-      return { mode: 'steer', label: 'Steer', title: 'Steer into the current Turn (Ctrl+Enter or Ctrl+click)' };
-    }
-    return { mode: 'queue', label: 'Queue', title: 'Queue for the next Turn (Enter or click)' };
+    return globalThis.dshCompanionChatUi.sendActionForGesture(running, controlHeld, draft, compacting);
   }
 
   /** Derives the visible activity line without letting connection readiness hide active work. */
@@ -281,20 +268,7 @@
 
   /** Projects DSH inbox rows and local submissions without resurrecting committed or removed messages. */
   function projectQueueDock(hostQueue, pendingSubmissions, committedIds, removedIds) {
-    const visibleHostQueue = hostQueue.filter((item) => !removedIds.has(item.id)
-      && (typeof item.requestId !== 'string' || !committedIds.has(item.requestId)));
-    const represented = new Set(visibleHostQueue.map((item) => item.requestId).filter(Boolean));
-    return {
-      lastQueuedId: visibleHostQueue.filter((item) => item.placement === 'queued' && item.sourceKind === 'user').at(-1)?.id,
-      items: [
-        ...visibleHostQueue.map((item) => ({ ...item, state: item.sourceKind !== 'user'
-          ? `${item.contextLabel ?? 'Context update'} · ${item.placement === 'queued' ? 'Queued' : 'Next step'}`
-          : item.placement === 'steering' ? 'Steering' : item.placement === 'context' ? 'Next step' : 'Queued' })),
-        ...[...pendingSubmissions].filter((item) => !represented.has(item.requestId)
-          && !committedIds.has(item.requestId))
-          .map((item) => ({ ...item, state: item.mode === 'steer' ? 'Submitting steering' : 'Submitting' })),
-      ],
-    };
+    return globalThis.dshCompanionChatUi.projectQueueDock(hostQueue, pendingSubmissions, committedIds, removedIds);
   }
 
   /** Retire one provisional subagent row by DSH message id without replacing its DOM identity. */
@@ -348,13 +322,12 @@
 
   /** A next-Turn occurrence can move into the current running Turn. */
   function canSteerQueued(item, running) {
-    return running && item?.placement === 'queued';
+    return globalThis.dshCompanionChatUi.canSteerQueued(item, running);
   }
 
   /** The draft prefix steers even at idle; Ctrl steers only during a running Turn. */
   function submitModeForGesture(running, ctrlKey, draft = '', compacting = false) {
-    if (compacting && !running) return 'queue';
-    return draft.startsWith('!') || running && ctrlKey ? 'steer' : 'queue';
+    return globalThis.dshCompanionChatUi.submitModeForGesture(running, ctrlKey, draft, compacting);
   }
 
   /** Holds a local compact request until a live DSH start marker or settlement. */
@@ -378,7 +351,7 @@
 
   /** Remove only the leading steering marker before DSH receives the prompt. */
   function submittedPromptText(draft) {
-    return (draft.startsWith('!') ? draft.slice(1) : draft).trim();
+    return globalThis.dshCompanionChatUi.submittedPromptText(draft);
   }
 
   /** Projects only actionable fields from a Tool call; never echoes file content or infers shell effects. */

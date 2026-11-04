@@ -15,6 +15,7 @@ function fixture() {
       sink.history('assistant', 'Restored');
       return { prompt: async (text, requestId) => { calls.push({ text, requestId }); },
         cancel: async () => { calls.push('cancel'); }, loadOlder: async () => { calls.push('older'); },
+        selectModel: async selection => { calls.push(selection); },
         answerApproval: token => token === 'live', dispose: () => { disposed++; } };
     },
   };
@@ -70,14 +71,125 @@ test('closing a client during attach suppresses replay and releases late referen
     },
   });
   const attaching = adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's1' });
+  const selecting = adapter.execute('a', 'session.model.select', { channelId: 'c', provider: 'p', model: 'm' });
   await Promise.resolve();
   adapter.closeClient('a');
-  resolve({ prompt: async () => {}, cancel: async () => {}, loadOlder: async () => {},
+  resolve({ prompt: async () => {}, cancel: async () => {}, loadOlder: async () => {}, selectModel: async () => {},
     answerApproval: () => false, dispose: () => { disposed++; } });
   await assert.rejects(attaching, /closed/);
+  await assert.rejects(selecting, /closed/);
   assert.deepEqual(events, []);
   assert.equal(disposed, 1);
   await adapter.dispose();
+});
+
+test('model selection validates the narrow operation and forwards only selection fields', async () => {
+  const f = fixture();
+  await f.adapter.execute('a', 'session.attach', { sessionId: 's1', channelId: 'c' });
+  const base = { channelId: 'c', provider: 'provider', model: 'model' };
+  const select = (payload: unknown) => f.adapter.execute('a', 'session.model.select', payload);
+  assert.deepEqual(await select(base), { accepted: true });
+  assert.deepEqual(await select({ ...base, reasoningEffort: 'high' }), { accepted: true });
+  assert.deepEqual(f.calls.slice(-2), [{ provider: 'provider', model: 'model' },
+    { provider: 'provider', model: 'model', reasoningEffort: 'high' }]);
+  for (const key of ['provider', 'model', 'reasoningEffort']) {
+    for (const value of ['', ' ', 'x'.repeat(257), 'x\n', 'x\u0000', 'x\u200b', 1, null, undefined]) {
+      await assert.rejects(select({ ...base, [key]: value }), /Invalid/);
+    }
+  }
+  for (const extra of ['cookie', 'credentials', 'method', 'params', 'sessionId']) {
+    await assert.rejects(select({ ...base, [extra]: 'private' }), /Unexpected/);
+  }
+  for (const reasoningEffort of ['none', 'low', 'medium', 'high', 'xhigh']) {
+    assert.deepEqual(await select({ ...base, reasoningEffort }), { accepted: true });
+    assert.deepEqual(f.calls.at(-1), { provider: 'provider', model: 'model', reasoningEffort });
+  }
+  await assert.rejects(f.adapter.execute('a', 'session.model.rpc', base), /Unsupported/);
+  await assert.rejects(f.adapter.execute('b', 'session.model.select', base), /not attached/);
+  assert.equal(JSON.stringify(f.events).includes('private'), false);
+  await f.adapter.execute('a', 'session.detach', { channelId: 'c' });
+  await assert.rejects(select(base), /not attached/);
+  await f.adapter.dispose();
+  await assert.rejects(select(base), /disposed/);
+});
+
+function modelFixture(supported = true) {
+  let sink!: Parameters<AdapterClients['chat']>[2];
+  let complete!: () => void;
+  let failure: Error | undefined;
+  let invoked = 0;
+  const events: { type: string; args: unknown[] }[] = [];
+  const adapter = createAdapter({ origin: 'unused', cookie: 'secret', clientModule: 'unused',
+    emit: (_client, _channel, event) => events.push(event) }, {
+    browser: async () => { throw new Error('unused'); },
+    chat: async (_options, _session, output) => {
+      sink = output;
+      sink.reset();
+      sink.modelCatalog({ default: { provider: 'p', model: 'm' }, routableProviders: ['p'], groups: [], failures: [] });
+      const chat = { prompt: async () => {}, cancel: async () => {}, loadOlder: async () => {},
+        answerApproval: () => false, dispose: () => {},
+        ...(supported ? { selectModel: async () => {
+          invoked++;
+          if (failure) throw failure;
+          await new Promise<void>(resolve => { complete = resolve; });
+        } } : {}) };
+      return chat as Awaited<ReturnType<AdapterClients['chat']>>;
+    },
+  });
+  return { adapter, events, sink: () => sink, complete: () => complete(), invoked: () => invoked,
+    fail: (error: Error) => { failure = error; } };
+}
+
+test('capability follows replay before attach acknowledgement; selection waits without optimistic projection', async () => {
+  const f = modelFixture();
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's1' });
+  assert.deepEqual(f.events.map(event => event.type), ['reset', 'modelCatalog', 'remoteCapabilities']);
+  assert.deepEqual(f.events[2].args, [{ modelSelection: true, queue: false, steering: false, stopClearsQueue: false }]);
+  let settled = false;
+  const selecting = f.adapter.execute('a', 'session.model.select', { channelId: 'c', provider: 'p', model: 'm' })
+    .then(result => { settled = true; return result; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(f.invoked(), 1);
+  assert.equal(settled, false);
+  assert.equal(f.events.length, 3);
+  f.complete();
+  assert.deepEqual(await selecting, { accepted: true });
+  assert.equal(f.events.length, 3);
+  await f.adapter.dispose();
+});
+
+test('running and compaction block selection; disabled model backend errors propagate without replay', async () => {
+  const f = modelFixture();
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's1' });
+  const select = () => f.adapter.execute('a', 'session.model.select', { channelId: 'c', provider: 'p', model: 'disabled' });
+  f.sink().running(true);
+  await assert.rejects(select(), /running or compacting/);
+  f.sink().running(false);
+  f.sink().compacting(true);
+  await assert.rejects(select(), /running or compacting/);
+  assert.equal(f.invoked(), 0);
+  f.sink().compacting(false);
+  const before = f.events.length;
+  const failure = new Error('Selected model is not routable');
+  f.fail(failure);
+  await assert.rejects(select(), error => error === failure);
+  assert.equal(f.invoked(), 1);
+  assert.equal(f.events.length, before);
+  f.adapter.closeClient('a');
+  await assert.rejects(select(), /closed/);
+  assert.equal(f.invoked(), 1);
+  await f.adapter.dispose();
+});
+
+test('older chats advertise disabled capabilities and reject selection without invocation', async () => {
+  const f = modelFixture(false);
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's1' });
+  assert.deepEqual(f.events.map(event => event.type), ['reset', 'modelCatalog', 'remoteCapabilities']);
+  await assert.rejects(f.adapter.execute('a', 'session.model.select', {
+    channelId: 'c', provider: 'p', model: 'm' }), /unsupported by this runtime/);
+  assert.equal(f.invoked(), 0);
+  await f.adapter.dispose();
 });
 
 test('failed browser construction retries and cleanup tolerates rejection', async () => {
@@ -110,12 +222,143 @@ test('disposal settles without awaiting a pending connection and releases late c
   });
   const attachment = adapter.execute('a', 'session.attach', { sessionId: 's1', channelId: 'c' });
   const sending = adapter.execute('a', 'session.send', { channelId: 'c', text: 'must not send' });
+  const selecting = adapter.execute('a', 'session.model.select', { channelId: 'c', provider: 'p', model: 'm' });
   await Promise.resolve();
   await adapter.dispose();
   resolve({ prompt: async () => { prompts++; }, cancel: async () => {}, loadOlder: async () => {},
+    selectModel: async () => { prompts++; },
     answerApproval: () => false, dispose: () => { releases++; } });
   await assert.rejects(attachment, /closed/);
   await assert.rejects(sending, /disposed/);
+  await assert.rejects(selecting, /disposed/);
   assert.equal(releases, 1);
   assert.equal(prompts, 0);
+});
+
+function queueFixture(partial = false) {
+  let sink!: Parameters<AdapterClients['chat']>[2];
+  const calls: unknown[] = [];
+  const events: { type: string; args: unknown[] }[] = [];
+  const item = { id: 'q', requestId: 'r', sourceKind: 'user' as const, text: 'draft', textOnly: true,
+    images: [], takeBackAvailable: true, placement: 'queued' as const };
+  let stopResult = { removed: [item], failed: 0, cancelFailed: false };
+  let failure: Error | undefined;
+  let finish!: () => void;
+  const adapter = createAdapter({ origin: 'unused', cookie: 'private', clientModule: 'unused',
+    emit: (_client, _channel, event) => events.push(event) }, {
+    browser: async () => { throw new Error('unused'); },
+    chat: async (_options, _session, output) => {
+      sink = output;
+      sink.queue([item]);
+      return { prompt: async (text, requestId, mode) => { calls.push({ text, requestId, mode }); },
+        cancel: async () => { calls.push('cancel'); }, loadOlder: async () => {},
+        selectModel: async () => {}, answerApproval: () => false, dispose: () => {},
+        removeQueued: async (id, takeBack) => {
+          calls.push({ id, takeBack });
+          if (failure) throw failure;
+          return { ...item, restoredImages: [{ data: 'SECRET_BASE64' }], secret: 'PRIVATE' };
+        },
+        steerQueued: async id => {
+          calls.push({ steer: id });
+          if (failure) throw failure;
+          await new Promise<void>(resolve => { finish = resolve; });
+        },
+        ...(partial ? {} : { stopAndClearQueue: async () => { calls.push('stopAndClearQueue'); return stopResult; } }),
+      };
+    },
+  });
+  return { adapter, item, calls, events, sink: () => sink, finish: () => finish(),
+    fail: (error: Error) => { failure = error; }, result: (value: typeof stopResult) => { stopResult = value; } };
+}
+
+test('queue capabilities require every method; send validates modes and forwards idle steer unchanged', async () => {
+  const f = queueFixture();
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's' });
+  assert.deepEqual(f.events.at(-1)?.args, [{ modelSelection: true, queue: true, steering: true, stopClearsQueue: true }]);
+  const send = (mode?: unknown) => f.adapter.execute('a', 'session.send', { channelId: 'c', text: 'hello', mode });
+  await f.adapter.execute('a', 'session.send', { channelId: 'c', text: 'hello' });
+  assert.equal((f.calls.at(-1) as { mode: string }).mode, 'queue');
+  for (const mode of [undefined, null, '', 'other', true]) await assert.rejects(send(mode), /Invalid prompt mode/);
+  const idleReceipt = await send('steer') as { requestId: string };
+  assert.deepEqual(f.calls.at(-1), { text: 'hello', requestId: idleReceipt.requestId, mode: 'steer' });
+  f.sink().running(true);
+  await send('steer');
+  assert.equal((f.calls.at(-1) as { mode: string }).mode, 'steer');
+  await assert.rejects(f.adapter.execute('b', 'session.queue.remove', { channelId: 'c', itemId: 'q' }), /not attached/);
+  for (const operation of ['session.queue.remove', 'session.queue.steer']) {
+    await assert.rejects(f.adapter.execute('a', operation, { channelId: 'c', itemId: 'q', method: 'rpc' }), /Unexpected/);
+    await assert.rejects(f.adapter.execute('a', operation, { channelId: 'c', itemId: '' }), /Invalid itemId/);
+  }
+  await f.adapter.dispose();
+  const old = queueFixture(true);
+  await old.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's' });
+  assert.deepEqual(old.events.at(-1)?.args, [{ modelSelection: true, queue: false, steering: false, stopClearsQueue: false }]);
+  assert.deepEqual(await old.adapter.execute('a', 'session.stop', { channelId: 'c' }), {});
+  assert.deepEqual(old.calls, ['cancel']);
+  await old.adapter.dispose();
+});
+
+test('take-back rejects unknown and image snapshots before removal; deletion returns safe bounded metadata', async () => {
+  const f = queueFixture();
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's' });
+  const remove = (itemId = 'q', takeBack: unknown = true) =>
+    f.adapter.execute('a', 'session.queue.remove', { channelId: 'c', itemId, takeBack });
+  await assert.rejects(remove('unknown'), /known queued/);
+  await assert.rejects(remove('q', 'true'), /Invalid takeBack/);
+  f.sink().queue([{ ...f.item, text: '', textOnly: false, images: [{ attachmentId: 'img',
+    mediaType: 'image/png', bytes: 1, width: 1, height: 1, name: 'label' }] }]);
+  await assert.rejects(remove(), /without images/);
+  assert.deepEqual(f.calls, []);
+  await remove('q', false);
+  assert.deepEqual(f.calls, [{ id: 'q', takeBack: false }]);
+  f.sink().queue([f.item]);
+  const result = await remove();
+  assert.deepEqual(result, f.item);
+  assert.equal(JSON.stringify(result).includes('SECRET'), false);
+  f.sink().reset();
+  await assert.rejects(remove(), /known queued/);
+  f.sink().queue([f.item]);
+  const failure = new Error('Only last user item is eligible');
+  f.fail(failure);
+  await assert.rejects(remove(), error => error === failure);
+  await f.adapter.dispose();
+});
+
+test('queue steer awaits backend and propagates eligibility failures without optimistic updates', async () => {
+  const f = queueFixture();
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's' });
+  const steer = () => f.adapter.execute('a', 'session.queue.steer', { channelId: 'c', itemId: 'q' });
+  await assert.rejects(steer(), /running session/);
+  f.sink().running(true);
+  let settled = false;
+  const pending = steer().then(value => { settled = true; return value; });
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(settled, false);
+  const before = f.events.length;
+  f.finish();
+  assert.deepEqual(await pending, { accepted: true });
+  assert.equal(f.events.length, before);
+  const failure = new Error('Queued item is no longer pending');
+  f.fail(failure);
+  await assert.rejects(steer(), error => error === failure);
+  await f.adapter.execute('a', 'session.detach', { channelId: 'c' });
+  await assert.rejects(steer(), /not attached/);
+  await f.adapter.dispose();
+});
+
+test('stop delegates one snapshot clear, preserves partial cancellation failure and never retries or clears on send', async () => {
+  const f = queueFixture();
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's' });
+  f.result({ removed: [f.item], failed: 2, cancelFailed: true });
+  // A newer sink projection is not a replacement clear list: DshClient owns the Stop-time snapshot.
+  f.sink().queue([{ ...f.item, id: 'new-arrival' }]);
+  const before = f.events.length;
+  assert.deepEqual(await f.adapter.execute('a', 'session.stop', { channelId: 'c' }),
+    { removed: [f.item], failed: 2, cancelFailed: true });
+  assert.deepEqual(f.calls, ['stopAndClearQueue']);
+  assert.equal(f.events.length, before);
+  await f.adapter.execute('a', 'session.send', { channelId: 'c', text: 'next' });
+  assert.equal(f.calls.length, 2);
+  assert.equal((f.calls[1] as unknown as { mode: string }).mode, 'queue');
+  await f.adapter.dispose();
 });

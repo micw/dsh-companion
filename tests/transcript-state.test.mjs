@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sharedTranscriptFixture } from './shared-transcript-fixture.mjs';
 
+// Lazy webview wrappers use the actual common module, preserving all regressions below.
+globalThis.dshCompanionChatUi = await import('../ui/chat/lib/index.js');
 await import('../vscode/media/transcript-state.js');
 
 const {

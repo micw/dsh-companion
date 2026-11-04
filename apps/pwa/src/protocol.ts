@@ -16,9 +16,11 @@ export function sessions(value: unknown): Session[] {
 }
 export class IndeterminateError extends Error { constructor() { super('Outcome indeterminate. Check session history before retrying; nothing was replayed.'); } }
 export class Transport {
+  private closed = false;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   constructor(private socket: WebSocket, private notify: (frame: Record<string, unknown>) => void, private status: (text: string) => void) {
     socket.addEventListener('message', e => {
+      if (this.closed) return;
       try {
         const f: unknown = JSON.parse(String(e.data));
         if (!record(f) || typeof f.type !== 'string') throw new Error('Invalid server frame');
@@ -34,10 +36,10 @@ export class Transport {
         else throw new Error('Unknown server frame');
       } catch (e) { status(e instanceof Error ? e.message : 'Invalid server frame'); }
     });
-    socket.addEventListener('close', () => { this.fail(); status('Disconnected. Reconnect explicitly; pending outcomes are indeterminate.'); });
+    socket.addEventListener('close', () => { if (this.closed) return; this.closed = true; this.fail(); status('Disconnected. Recovering connection; pending outcomes are indeterminate. Check history before retrying.'); });
   }
   request(runtimeId: string, operation: string, payload: unknown): Promise<unknown> {
-    if (this.socket.readyState !== 1) return Promise.reject(new Error('Not connected'));
+    if (this.closed || this.socket.readyState !== 1) return Promise.reject(new Error('Not connected'));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new IndeterminateError()); }, 30000);
@@ -47,7 +49,7 @@ export class Transport {
     });
   }
   private fail() { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new IndeterminateError()); } this.pending.clear(); }
-  close() { this.fail(); this.socket.close(); }
+  close() { this.closed = true; this.fail(); this.socket.close(); }
 }
 export function websocketURL(base: string): string { const url = new URL('./client', base); url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'; return url.href; }
 export function draftKey(runtime: string, session: string): string { return `dsh-companion:draft:${JSON.stringify([runtime, session])}`; }

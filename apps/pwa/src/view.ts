@@ -12,7 +12,7 @@ export class ChatView extends TranscriptPresenter {
   private queueView?: ReadonlyQueue;
   private queueItems: unknown[] = [];
   constructor(root: HTMLElement, approve: (token: string, outcome: ApprovalOutcome) => Promise<boolean | { accepted: boolean }>,
-    running: (value: boolean) => void, status: (text: string) => void, history?: (hasMore: boolean) => void) {
+    running: (value: boolean) => void, status: (text: string) => void, history?: (hasMore: boolean) => void, onMutation?: () => void, interactiveQueue = false) {
     const copy = async (text: string) => {
       try {
         if (!navigator.clipboard?.writeText) throw new Error('Unavailable');
@@ -33,14 +33,18 @@ export class ChatView extends TranscriptPresenter {
         },
         openExternal: async url => { window.open(url, '_blank', 'noopener,noreferrer'); },
       },
-      onRunning: running, onStatus: status, onHistoryState: history,
+      onRunning: running, onStatus: status, onHistoryState: history, onMutation,
       optionalTheme: () => 'default',
       loadMermaid: async () => (await import(new URL('./mermaid.js', document.baseURI).href)).default,
     });
     const extras = root.ownerDocument.getElementById('session-extras');
     const queueRoot = root.ownerDocument.getElementById('queue-preview');
-    if (extras) this.insights = new SessionInsights(extras);
-    if (queueRoot) this.queueView = new ReadonlyQueue(queueRoot);
+    if (extras) {
+      this.insights = new SessionInsights(extras);
+      const details = extras.querySelector('details');
+      if (details) details.open = true;
+    }
+    if (queueRoot && !interactiveQueue) this.queueView = new ReadonlyQueue(queueRoot);
   }
   override event(value: unknown): void {
     super.event(value);

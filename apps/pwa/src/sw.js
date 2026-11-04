@@ -5,6 +5,13 @@ const BASE = self.registration.scope;
 const SHELL = ['index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'].map(name => new URL(name, BASE).href);
 const OPTIONAL = new URL('mermaid.js', BASE).href;
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL))); });
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'ACTIVATE_UPDATE') return;
+  // Only a same-origin window in this deployment may explicitly activate a waiting worker.
+  const source = event.source;
+  if (!source?.url || !source.url.startsWith(BASE)) return;
+  event.waitUntil(self.skipWaiting());
+});
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
     .then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k))))

@@ -5,7 +5,7 @@ import { iconPNG } from './icons.mjs';
 const root = new URL('./', import.meta.url);
 const dist = new URL('./dist/', root);
 await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive: true });
-await build({ absWorkingDir: root.pathname, entryPoints: ['src/main.ts'], bundle: true, format: 'esm', target: ['es2022'], outfile: 'dist/app.js', minify: true, sourcemap: false });
+await build({ absWorkingDir: root.pathname, entryPoints: ['src/main.ts'], bundle: true, format: 'esm', target: ['es2022'], outfile: 'dist/app.js', minify: true, sourcemap: false, define: { __SHELL_VERSION__: JSON.stringify('dsh-shell-version-placeholder') } });
 await cp(new URL('./public/', root), dist, { recursive: true });
 // Keep the large diagram engine outside the initial chat bundle and load it only for closed Mermaid blocks.
 await build({ absWorkingDir: root.pathname, stdin: { contents: "import mermaid from 'mermaid'; export default mermaid;", resolveDir: new URL('../../ui/chat/', root).pathname }, bundle: true, platform: 'browser', format: 'esm', target: 'es2022', outfile: new URL('mermaid.js', dist).pathname, minify: true });
@@ -17,5 +17,10 @@ for (const size of [192,512]) await writeFile(new URL(`icon-${size}.png`, dist),
 const names = ['index.html', 'app.js', 'app.css', 'mermaid.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 const hash = createHash('sha256'); for (const name of names) hash.update(await readFile(new URL(name, dist)));
 const source = await readFile(new URL('./src/sw.js', root), 'utf8');
-await writeFile(new URL('sw.js', dist), source.replace('__SHELL_VERSION__', hash.digest('hex').slice(0, 16)));
+hash.update(source);
+const version = hash.digest('hex').slice(0, 16);
+const app = await readFile(new URL('app.js', dist), 'utf8');
+await writeFile(new URL('app.js', dist), app.replaceAll('dsh-shell-version-placeholder', version));
+await writeFile(new URL('version.json', dist), JSON.stringify({ version }) + '\n');
+await writeFile(new URL('sw.js', dist), source.replace('__SHELL_VERSION__', version));
 console.log('Built apps/pwa/dist (static shell only).');
