@@ -129,6 +129,16 @@ let modelSelection;
 let modelSelecting = false;
 let openEffortRoute;
 let providerSettingsSnapshot;
+const fullAccessRequests = new Map();
+const fullAccessStatuses = new Set(['accepted', 'cancelled', 'unavailable', 'permission-failed', 'permission-changed-approval-unavailable', 'permission-state-unknown']);
+const approvalUuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(value);
+function clearFullAccessRequests() {
+  for (const pending of fullAccessRequests.values()) {
+    clearTimeout(pending.timer);
+    pending.resolve({ status: 'permission-state-unknown' });
+  }
+  fullAccessRequests.clear();
+}
 let permissionSelection;
 let permissionSelecting = false;
 let contextPressure;
@@ -190,6 +200,23 @@ const sharedTranscript = new chatUi.TranscriptPresenter(output, {
     copyHtml: async (_html, source) => {
       // The extension safely renders source Markdown for the clipboard; HTML is not trusted.
       if (typeof source === 'string') vscode.postMessage({ type: 'copyText', format: 'html', text: source });
+    },
+    canApproveWithFullAccess: () => state.forkDraft === undefined
+      && permissionSelection?.options.some(option => option.value === 'danger-full-access') === true,
+    approveWithFullAccess: token => {
+      if (!approvalUuid(token) || state.forkDraft !== undefined
+        || !permissionSelection?.options.some(option => option.value === 'danger-full-access')) {
+        return Promise.resolve({ status: 'unavailable' });
+      }
+      const requestId = crypto.randomUUID();
+      return new Promise(resolve => {
+        const timer = setTimeout(() => {
+          fullAccessRequests.delete(requestId);
+          resolve({ status: 'permission-state-unknown' });
+        }, 120000);
+        fullAccessRequests.set(requestId, { token, resolve, timer });
+        vscode.postMessage({ type: 'approveWithFullAccess', requestId, token });
+      });
     },
     answerApproval: async (token, outcome) => {
       if (typeof token !== 'string'
@@ -656,6 +683,7 @@ function applyHostMessage(message) {
     && typeof message.draft.sourceSessionId === 'string'
     && Number.isSafeInteger(message.draft.atSeq)) {
     state.forkDraft = message.draft;
+    sharedTranscript.refreshHostCapabilities?.();
     state.sessionId = undefined;
     forkDraftBanner.hidden = false;
     providerSettingsTrigger.disabled = true;
@@ -669,6 +697,7 @@ function applyHostMessage(message) {
   if (message.type === 'session') {
     state.sessionId = message.sessionId;
     state.forkDraft = undefined;
+    sharedTranscript.refreshHostCapabilities?.();
     forkDraftBanner.hidden = true;
     providerSettingsTrigger.disabled = false;
     renderModelTrigger();
@@ -785,9 +814,19 @@ function applyHostMessage(message) {
     if (!modelPicker.hidden) renderModelPicker();
     return;
   }
+  if (message.type === 'fullAccessApprovalResult') {
+    if (!approvalUuid(message.requestId) || !approvalUuid(message.token) || !fullAccessStatuses.has(message.status)) return;
+    const pending = fullAccessRequests.get(message.requestId);
+    if (!pending || pending.token !== message.token) return;
+    fullAccessRequests.delete(message.requestId);
+    clearTimeout(pending.timer);
+    pending.resolve({ status: message.status });
+    return;
+  }
   if (message.type === 'permissionSelection') {
     if (message.selection !== undefined && !isPermissionSelection(message.selection)) return;
     permissionSelection = message.selection;
+    sharedTranscript.refreshHostCapabilities?.();
     renderPermissionSelect();
     return;
   }
@@ -797,7 +836,7 @@ function applyHostMessage(message) {
     return;
   }
   if (message.type === 'permissionSelectionFailed') {
-    status.textContent = typeof message.text === 'string' ? message.text : 'Could not select permission';
+    status.textContent = 'Could not select permission';
     return;
   }
   if (message.type === 'contextPressure') {
@@ -990,6 +1029,7 @@ function applySharedTranscriptMessage(message) {
   let event;
   switch (message.type) {
     case 'resetTranscript':
+      clearFullAccessRequests();
       committedAgentIds.clear();
       activeTurn = undefined;
       prependState = undefined;
@@ -2461,6 +2501,7 @@ function isRecord(value) {
 }
 
 window.addEventListener('beforeunload', () => {
+  clearFullAccessRequests();
   transcriptThemeObserver.disconnect();
   sharedTranscript.dispose();
   for (const image of pendingImages) URL.revokeObjectURL(image.url);

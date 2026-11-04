@@ -1724,14 +1724,19 @@ export class DshClient {
     return this.providerSettings();
   }
 
+  /** Checks the current DSH-owned permission catalog without exposing its records. */
+  canSelectPermission(preset: string): boolean {
+    return preset !== 'custom' && /^[a-z0-9][a-z0-9-]*$/u.test(preset)
+      && (this.permissionSelectionValue?.options.some(option => option.value === preset) ?? false);
+  }
+
   /** Selects one DSH-owned permission preset for this Session. */
   async selectPermission(preset: string): Promise<void> {
     const selection = this.permissionSelectionValue;
     if (selection === undefined) {
       throw new Error('Permission presets are not available for this Session');
     }
-    if (preset === 'custom' || !/^[a-z0-9][a-z0-9-]*$/u.test(preset)
-      || !selection.options.some(option => option.value === preset)) {
+    if (!this.canSelectPermission(preset)) {
       throw new Error('The selected permission preset is not available');
     }
     if (this.sessionIdValue === undefined) {
@@ -1788,11 +1793,17 @@ export class DshClient {
     return this.requireBinding().session.loadOlder();
   }
 
+  /** Checks whether a process-local approval still accepts a decision. */
+  canAnswerApproval(token: string): boolean {
+    const pending = this.pendingApprovals.get(token);
+    return pending !== undefined && pending.state === 'answerable' && !pending.signal.aborted
+      && this.canonical !== undefined;
+  }
+
   /** Accept one still-live, session-scoped approval decision. */
   answerApproval(token: string, outcome: 'allowed-once' | 'rejected'): boolean {
-    const pending = this.pendingApprovals.get(token);
-    if (pending === undefined || pending.state !== 'answerable' || pending.signal.aborted
-      || this.canonical === undefined) return false;
+    if (!this.canAnswerApproval(token)) return false;
+    const pending = this.pendingApprovals.get(token)!;
     pending.state = 'settling';
     this.publishPendingApproval(token, pending);
     pending.resolve(outcome);

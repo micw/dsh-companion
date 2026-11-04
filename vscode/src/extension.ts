@@ -9,7 +9,8 @@ import type { OpenFileMessage } from './fileLinks';
 import { isCopyTextMessage } from './clipboardMessages';
 import { isLoadImageMessage, isQueueActionMessage, isStopMessage, isSubmitMessage } from './queueMessages';
 import type { LoadImageMessage, QueueActionMessage, SubmitMessage } from './queueMessages';
-import { isAnswerApprovalMessage } from './approvalMessages';
+import { isAnswerApprovalMessage, isApproveWithFullAccessMessage } from './approvalMessages';
+import { createFullAccessApprovalHandler } from './fullAccessApproval';
 import type { AnswerApprovalMessage } from './approvalMessages';
 import { isChatEditorState, isForkAtMessage, isForkChildId, isProvisionalForkTitle } from './forkDraft';
 import type { ForkDraft } from './forkDraft';
@@ -498,6 +499,15 @@ function configureChatEditor(
       text: error instanceof Error ? error.message : String(error),
     });
   });
+  const approveWithFullAccess = createFullAccessApprovalHandler({
+    client: ready,
+    isCurrent: bound => !disposed && client === bound,
+    confirm: async () => await vscode.window.showWarningMessage(
+      'Full access disables filesystem sandboxing and approval prompts for this Session. Commands can read or modify files outside the workspace. Enable Full Access and approve the current request once?',
+      { modal: true },
+      'Enable Full Access and Allow Once',
+    ) === 'Enable Full Access and Allow Once',
+  });
   const receive = panel.webview.onDidReceiveMessage((message: unknown) => {
     if (typeof message === 'object' && message !== null && !Array.isArray(message)
       && Object.keys(message).length === 1 && Reflect.get(message, 'type') === 'openSettings') {
@@ -546,6 +556,9 @@ function configureChatEditor(
     if (isSelectModelMessage(message)) void selectModel(panel, ready, message);
     if (isSelectPermissionMessage(message)) void selectPermission(panel, ready, message.preset);
     if (isAnswerApprovalMessage(message)) void answerApproval(panel, ready, message);
+    if (isApproveWithFullAccessMessage(message)) {
+      void approveWithFullAccess(message).then(result => { if (!disposed) post(panel, result); });
+    }
     if (isCompactMessage(message)) void compact(panel, ready);
     if (isRefreshProviderUsageMessage(message)) void refreshProviderUsage(panel, ready, message.provider);
     if (isOpenLinkMessage(message)) void vscode.env.openExternal(vscode.Uri.parse(message.href));

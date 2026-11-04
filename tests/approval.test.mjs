@@ -57,7 +57,10 @@ test('a pending approval accepts exactly one local answer and retires its token'
   assert.equal(pending.state, 'answerable');
   assert.equal(pending.callId, 'call-1');
   assert.equal(pending.reason, 'Needs network');
+  assert.equal(client.canAnswerApproval(pending.token), true);
+  assert.equal(client.canAnswerApproval('unknown-token'), false);
   assert.equal(client.answerApproval(pending.token, 'allowed-once'), true);
+  assert.equal(client.canAnswerApproval(pending.token), false);
   assert.equal(client.answerApproval(pending.token, 'rejected'), false);
   assert.equal(await answer, 'allowed-once');
   assert.equal(events.at(-1).state, 'closed');

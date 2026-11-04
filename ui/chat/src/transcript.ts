@@ -63,6 +63,7 @@ export class TranscriptPresenter {
         row: Row;
         buttons: HTMLButtonElement[];
         state: string;
+        fullAccessButton?: HTMLButtonElement;
     }>();
     private disclosures = new Map<string, HTMLDetailsElement>();
     private saved: Record<string, boolean> = {};
@@ -495,6 +496,7 @@ export class TranscriptPresenter {
         row.badge = this.node('span', 'approval-badge');
         row.header.append(row.badge);
         row.panel = this.node('div', 'approval-panel');
+        row.panel.hidden = true;
         row.root.append(row.panel);
     } const subject = approvalOperation(e.toolName, row.detail); row.body.textContent = [subject.action, subject.target, subject.access].filter(Boolean).join('\n'); return row; }
     private process(e: ProcessOperation) {
@@ -659,6 +661,7 @@ export class TranscriptPresenter {
                 const row = this.asked.get(e.id);
                 if (row) {
                     row.panel?.replaceChildren();
+                    if (row.panel) row.panel.hidden = true;
                     row.badge!.textContent = ({ 'allowed-once': 'Allowed once', rejected: 'Rejected', cancelled: 'Cancelled', unavailable: 'Approval unavailable' } as Record<string,string>)[e.outcome];
                     for (const [token, p] of this.pending)
                         if (p.row === row) {
@@ -672,13 +675,14 @@ export class TranscriptPresenter {
             case 'approval-pending': {
                 let p = this.pending.get(e.token);
                 if (p) {
-                    if (e.state === 'answerable' && p.state === 'answerable')
+                    if (e.state === 'answerable')
                         break;
                     p.state = e.state;
                     p.buttons.forEach(b => b.disabled = true);
                     p.row.badge!.textContent = e.state === 'closed' ? 'Decision pending…' : 'Decision pending…';
                     if (e.state === 'closed') {
                         p.row.panel?.replaceChildren();
+                        if (p.row.panel) p.row.panel.hidden = true;
                         this.pending.delete(e.token);
                     }
                     break;
@@ -693,6 +697,7 @@ export class TranscriptPresenter {
                 const explanation = this.node('p');
                 explanation.textContent = e.reason ?? 'This tool needs one-time approval.';
                 row.panel!.replaceChildren(explanation);
+                row.panel!.hidden = false;
                 for (const [label, outcome] of [['Allow once', 'allowed-once'], ['Reject', 'rejected']] as const) {
                     const button = this.node('button');
                     button.textContent = label;
@@ -716,6 +721,7 @@ export class TranscriptPresenter {
                     } };
                     row.panel!.append(button);
                 }
+                this.refreshHostCapabilities();
                 if (row.root.tagName === 'DETAILS') (row.root as HTMLDetailsElement).open = true;
                 // An answerable request must not be hidden inside a collapsed process segment.
                 const processRoot = row.root.parentElement?.closest('details.turn-process');
@@ -725,6 +731,49 @@ export class TranscriptPresenter {
         }
         this.updateProcessLabels();
         this.layout();
+    }
+    /** Refresh capabilities without replaying transcript events or replacing click holders. */
+    refreshHostCapabilities() {
+        for (const [token, pending] of this.pending) {
+            const capable = !!this.options.host?.approveWithFullAccess && this.options.host.canApproveWithFullAccess?.() === true;
+            if (!pending.fullAccessButton && capable && pending.state === 'answerable') {
+                const button = this.node('button');
+                button.textContent = 'Full Access for this Session…';
+                pending.fullAccessButton = button;
+                pending.buttons.push(button);
+                pending.row.panel!.append(button);
+                button.onclick = async () => {
+                    if (this.pending.get(token) !== pending || pending.state !== 'answerable' || !this.options.host?.approveWithFullAccess || this.options.host.canApproveWithFullAccess?.() !== true) return;
+                    pending.state = 'settling';
+                    pending.buttons.forEach(b => b.disabled = true);
+                    pending.row.badge!.textContent = 'Decision pending…';
+                    const epoch = this.epoch;
+                    try {
+                        const result = await this.options.host.approveWithFullAccess(token);
+                        if (epoch !== this.epoch || this.disposed || this.pending.get(token) !== pending || pending.state !== 'settling') return;
+                        if (result?.status === 'cancelled') {
+                            pending.state = 'answerable';
+                            pending.buttons.forEach(b => b.disabled = !this.options.host?.answerApproval);
+                            pending.row.badge!.textContent = 'Waiting for approval';
+                            this.refreshHostCapabilities();
+                        } else if (result?.status !== 'accepted') {
+                            pending.row.badge!.textContent = result?.status === 'permission-changed-approval-unavailable'
+                                ? 'Full Access enabled; request no longer available. Refresh to reconcile.'
+                                : result?.status === 'permission-state-unknown'
+                                    ? 'Permission state unknown; refresh to reconcile'
+                                    : 'Approval unavailable; refresh to reconcile';
+                        }
+                    } catch {
+                        if (epoch === this.epoch && !this.disposed && this.pending.get(token) === pending && pending.state === 'settling')
+                            pending.row.badge!.textContent = 'Permission state unknown; refresh to reconcile';
+                    }
+                };
+            }
+            if (pending.fullAccessButton) {
+                pending.fullAccessButton.hidden = !capable;
+                pending.fullAccessButton.disabled = pending.state !== 'answerable' || !capable;
+            }
+        }
     }
     get pendingContextIds() { return new Set(this.pendingContext.keys()); }
     get activeTurn() { return this.activeTurnNumber; }

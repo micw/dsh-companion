@@ -16,12 +16,14 @@ body { min-width: 0; }
 .session { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 6px 10px; border: 0; border-left: 2px solid transparent; color: var(--vscode-sideBar-foreground); background: transparent; text-align: left; font: inherit; cursor: pointer; }
 .session:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
 .session:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.session.active { border-left-color: var(--vscode-focusBorder); background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.session.active { border-left-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground, transparent)); color: var(--vscode-list-inactiveSelectionForeground, var(--vscode-sideBar-foreground, var(--vscode-foreground))); }
+.session.active:focus { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
 .session-head { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
 .session-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
 .session-meta { margin-left: auto; flex: none; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
 .session-location { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
 .session-snippet { display: -webkit-box; overflow: hidden; color: var(--vscode-descriptionForeground); line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.session.active :is(.session-meta,.session-location,.session-snippet) { color: inherit; }
 .empty { padding: 8px 10px; color: var(--vscode-descriptionForeground); }
 .empty p { margin: 0 0 10px; }
 .empty button { width: 100%; }

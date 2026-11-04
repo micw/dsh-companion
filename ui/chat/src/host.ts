@@ -1,5 +1,8 @@
 export type ApprovalOutcome = 'allowed-once' | 'rejected';
+export type FullAccessApprovalStatus = 'accepted' | 'cancelled' | 'unavailable' | 'permission-failed' | 'permission-changed-approval-unavailable' | 'permission-state-unknown';
 export interface TranscriptHost {
+    canApproveWithFullAccess?(): boolean;
+    approveWithFullAccess?(token: string): Promise<{ status: FullAccessApprovalStatus }>;
     loadImage?(image: unknown, element: HTMLImageElement): void;
     forkAt?(seq: number): void;
     canFork?(): boolean;

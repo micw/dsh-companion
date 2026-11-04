@@ -69,6 +69,7 @@
 .companion-transcript .approval-badge { flex: 0 0 auto; margin-left: auto; padding: 0 0 0 12px; border: 0; border-radius: 0; color: var(--companion-muted); font-size: .9em; white-space: nowrap; }
 .companion-transcript .approval-badge:is([data-outcome='rejected'],[data-outcome='unavailable']) { color: var(--companion-error); }
 .companion-transcript .approval-panel { min-width: 0; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--companion-border); border-radius: 6px; color: var(--companion-foreground); background: var(--companion-background); overflow-wrap: anywhere; }
+.companion-transcript .approval-panel[hidden], .companion-transcript .approval-panel:empty { display: none; }
 .companion-transcript .approval-panel p { margin: 0 0 10px; white-space: pre-wrap; }
 .companion-transcript .approval-field { display: grid; grid-template-columns: minmax(80px, 110px) minmax(0, 1fr); gap: 8px; padding: 3px 0; }
 .companion-transcript .approval-field-name { color: var(--companion-muted); }
