@@ -354,13 +354,10 @@ export class TranscriptPresenter {
                     this.live = undefined;
                     break;
                 case 'running':
-                    if (!op.value) {
-                        this.announced = undefined;
+                    // Running state is not an assistant commit: a state projection can
+                    // precede the final cumulative snapshot and durable timestamp.
+                    if (!op.value)
                         this.flush();
-                        if (this.live)
-                            delete this.live.article.dataset.liveAssistant;
-                        this.live = undefined;
-                    }
                     this.options.onRunning?.(op.value);
                     break;
                 case 'status':
@@ -512,12 +509,22 @@ export class TranscriptPresenter {
             this.activeTurnNumber = e.turn;
         switch (e.type) {
             case 'turn-start':
+                if (this.activeTurnNumber !== undefined && this.activeTurnNumber !== e.turn) {
+                    if (this.live) delete this.live.article.dataset.liveAssistant;
+                    this.live = undefined;
+                    this.announced = undefined;
+                }
                 if(this.activeTurnNumber!==undefined&&this.activeTurnNumber!==e.turn){for(const [id,row]of this.pendingContext){row.root.remove();this.rows.delete(`pending:${id}`);}this.pendingContext.clear();}
                 this.activeTurnNumber = e.turn;
                 turn.label.textContent = 'Working…';
                 break;
             case 'turn-end':
             case 'turn-incomplete':
+                if (this.live?.turn === e.turn) {
+                    delete this.live.article.dataset.liveAssistant;
+                    this.live = undefined;
+                }
+                if (this.announced?.turn === e.turn) this.announced = undefined;
                 turn.completed = true;
                 for (const segment of turn.segments) {
                     segment.root.dataset.state = e.type === 'turn-incomplete' ? 'incomplete' : 'completed';
