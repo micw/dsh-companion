@@ -440,7 +440,8 @@ test('the packaged runtime owns a separate loopback origin', async () => {
   assert.match(smoke, /Managed DSH Web UI omitted its dynamic client bootstrap/);
   assert.match(smoke, /permissionSelection: \(\) => \{ projected\.permissionSelections \+= 1/);
   assert.match(smoke, /sessionId: randomUUID\(\), cwd: storage, agentPreset: 'dsh-companion'/);
-  assert.match(smoke, /providerSettings\.families\.some\(family => family\.id === 'openrouter'\)/);
+  assert.match(smoke, /'openai', 'openrouter', 'tensorx', 'openai-compatible', 'claude-wrapper-advanced', 'codex-wrapper-advanced'/);
+  assert.match(smoke, /family\.id === id && family\.maxInstances === null/);
   assert.match(smoke, /for \(let index = 0; index < 2; index \+= 1\)/);
   assert.match(smoke, /restored\[0\]\.dispose\(\);\s*await restored\[1\]\.loadOlder\(\)/);
 });

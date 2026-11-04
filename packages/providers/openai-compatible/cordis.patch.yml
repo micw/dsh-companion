@@ -1,0 +1,15 @@
+# One optional package, four independently configured native provider profiles.
+# Loader entry IDs retain ownership of each family's root settings namespace.
+- insert:
+    - id: dsh-companion-provider-openai
+      name: '@dsh-companion/provider-openai-compatible/profiles/openai'
+      config: {}
+    - id: dsh-companion-provider-openrouter
+      name: '@dsh-companion/provider-openai-compatible/profiles/openrouter'
+      config: {}
+    - id: dsh-companion-provider-tensorx
+      name: '@dsh-companion/provider-openai-compatible/profiles/tensorx'
+      config: {}
+    - id: dsh-companion-provider-openai-compatible
+      name: '@dsh-companion/provider-openai-compatible'
+      config: {}

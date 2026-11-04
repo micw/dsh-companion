@@ -111,7 +111,7 @@ test('keeps a successful refresh half while reporting the other Host refusal', a
         async refresh() { return { ok: true, value: catalog } },
       },
       companionProviderAccounts: {
-        async list() { return { ok: true, value: [] } },
+        async list() { return { ok: true, value: [accountSnapshot('codex-wrapper-advanced')] } },
         async refresh() { return { ok: false, error: { message: 'quota unavailable' } } },
       },
     },
@@ -124,6 +124,9 @@ test('keeps a successful refresh half while reporting the other Host refusal', a
     catalog,
     error: 'quota unavailable',
   })
+  ctx.remote.companionProviderAccounts.list = async () => ({ ok: true, value: [] })
+  ctx.remote.companionProviderAccounts.refresh = async () => { throw Error('Unregistered accounts must not refresh') }
+  assert.deepEqual(await operations.refresh('openai-compatible.custom'), { catalog })
 })
 
 test('emits a materializable DSH lazy client bundle with only platform externals', async () => {
@@ -274,4 +277,88 @@ test('checkbox policy inherits family defaults while exact route policy takes pr
   }))
   assert.match(html, /aria-label="GPT-5\.6-Sol: Disabled"/u)
   assert.doesNotMatch(html, /checked=""/u)
+})
+
+
+test('compatible model editor accepts bounded metadata and rejects unknown or duplicate fields', async () => {
+  const { parseCompatibleConfig } = await import('../lib/types/client/compatibleConfig.js')
+  const model = { id: 'manual', contextWindow: 10000, maxTokens: 1000, input: ['text', 'image'] }
+  assert.deepEqual(parseCompatibleConfig('openai-responses', [model]), { protocol: 'openai-responses', models: [model] })
+  assert.deepEqual(parseCompatibleConfig('openai-completions', []).models, [])
+  for (const models of [[model, model], [{ ...model, apiKey: 'forbidden' }], [{ ...model, input: ['image', 'image'] }],
+    [{ ...model, maxTokens: 10001 }], [{ id: 'missing-context' }], Array(101).fill(model)]) {
+    assert.throws(() => parseCompatibleConfig('openai-responses', models))
+  }
+  assert.throws(() => parseCompatibleConfig('unknown', [model]))
+})
+
+test('endpoint profile defaults are finite and TensorX rejects Responses', async () => {
+  const { endpointProfile, parseProfileConfig } = await import('../lib/types/client/compatibleConfig.js')
+  for (const [family, baseURL, protocol] of [
+    ['openai-compatible', '', 'openai-completions'],
+    ['openai', 'https://api.openai.com/v1', 'openai-responses'],
+    ['tensorx', 'https://api.tensorx.ai/v1', 'openai-completions'],
+  ]) {
+    assert.equal(endpointProfile(family).baseURL, baseURL)
+    assert.equal(parseProfileConfig(family, undefined, undefined).protocol, protocol)
+    if (family === 'openai-compatible') assert.deepEqual(parseProfileConfig(family, protocol, []).models, [])
+    else {
+      assert.deepEqual(parseProfileConfig(family, protocol, undefined), { protocol })
+      assert.throws(() => parseProfileConfig(family, protocol, []), /discovery only/u)
+    }
+  }
+  assert.equal(endpointProfile('openrouter'), undefined)
+  assert.equal(endpointProfile('unknown'), undefined)
+  assert.throws(() => parseProfileConfig('tensorx', 'openai-responses', []))
+  assert.throws(() => parseProfileConfig('unknown', 'openai-completions', []))
+})
+
+
+test('discovery profiles ignore stored manual metadata on load and omit it from saves', async () => {
+  for (const familyId of ['openai', 'tensorx']) {
+    let registered
+    const stored = { baseURL: 'https://existing.example', models: [{ legacy: 'unvalidated' }], unknown: true }
+    const llm = nativeService()
+    llm.listProviderFamilies = async () => ({ ok: true, value: [{ id: familyId, settingsNs: 'profile' }] })
+    llm.listProviderInstances = async () => ({ ok: true, value: [{ id: 'first', familyId, provider: 'route', displayName: 'First', enabled: true, settingsNs: 'profile', settingsPath: [] }] })
+    apply({ effect: factory => factory(), locale: { register() {} }, slots: {
+      inject: (_name, register) => register(), register(options) { registered = options; return () => {} },
+    }, remote: { llm, settings: { async describe() { return { ok: true, value: { writable: true, namespaces: [{ ns: 'profile', revision: 1, value: stored }] } } } } } })
+    await Promise.resolve()
+    const operations = registered.inject()
+    const configuration = await operations.loadConfiguration('route')
+    assert.equal(Object.hasOwn(configuration.provider, 'models'), false)
+    await operations.saveProvider('route', true, stored.baseURL, '', 1, { protocol: configuration.provider.protocol })
+    assert.equal(Object.hasOwn(llm.saved[0].options.config, 'models'), false)
+    assert.equal(Object.hasOwn(llm.saved[0].options.config, 'modelOverrides'), false)
+    assert.deepEqual(stored.models, [{ legacy: 'unvalidated' }])
+    for (const models of [[], [{ id: 'manual', contextWindow: 1000, maxTokens: 100 }]]) {
+      await assert.rejects(operations.saveProvider('route', true, '', '', 1, { protocol: configuration.provider.protocol, models }), /discovery only/u)
+    }
+    await assert.rejects(operations.saveProvider('route', true, '', '', 1, { protocol: configuration.provider.protocol, extra: true }), /Unknown/u)
+    assert.equal(llm.saved.length, 1, 'rejected manual metadata must not call native save RPC')
+  }
+})
+
+
+test('native profile editing SSR hides manual fields outside Custom', async () => {
+  const bundle = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
+  for (const familyId of ['openai', 'tensorx', 'openai-compatible']) {
+    let module
+    let component
+    let stateIndex = 0
+    const react = { ...require('react'), useEffect() {}, useCallback: fn => fn,
+      useState(initial) { return [stateIndex++ === 1 ? { status: 'ready', writable: true, familyId, provider: { enabled: true } } : initial, () => {}] },
+    }
+    vm.runInContext(bundle, vm.createContext({ window: { __ModuleLoader__: { load(value) { module = value } } } }))
+    const exports = module.factory(specifier => specifier === 'react' ? react : require(specifier))
+    exports.apply({ effect: fn => fn(), locale: { register() {} }, slots: {
+      inject: (_name, fn) => fn(), register(_options, value) { component = value; return () => {} },
+    }, remote: { llm: { async listProviderFamilies() { return { ok: true, value: [{ settingsNs: 'profile' }] } } } } })
+    await Promise.resolve()
+    const html = renderToStaticMarkup(component({ provider: { provider: 'route' }, t: key => en[key] }))
+    assert.equal(html.includes('<textarea'), familyId === 'openai-compatible')
+    assert.equal(html.includes('Model overrides'), familyId === 'openai-compatible')
+    assert.equal(html.includes('Each model requires'), familyId === 'openai-compatible')
+  }
 })

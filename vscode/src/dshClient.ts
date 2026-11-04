@@ -1,3 +1,4 @@
+import { compatibleProtocolSchema, modelOverridesSchema, type CompatibleProtocol, type CompatibleModelOverride } from './settingsProtocol';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { mountCompanionProviderRemotes } from '@dsh-companion/provider-client/runtime';
@@ -245,6 +246,8 @@ export interface DshProviderSettingsEntry {
   readonly active: boolean;
   readonly enabled: boolean;
   readonly baseURL?: string;
+  readonly protocol?: CompatibleProtocol;
+  readonly modelOverrides?: readonly CompatibleModelOverride[];
   readonly credential: {
     readonly ref: string;
     readonly configured: boolean;
@@ -274,6 +277,8 @@ export interface DshProviderSettingsUpdate {
   readonly displayName?: string;
   readonly enabled: boolean;
   readonly baseURL?: string;
+  readonly protocol?: CompatibleProtocol;
+  readonly modelOverrides?: readonly CompatibleModelOverride[];
   readonly apiKey?: string;
   readonly revision: number;
 }
@@ -707,7 +712,8 @@ export function providerFamilyRows(
         kind: 'dynamic',
         active: instance.active,
         enabled: instance.enabled,
-        ...(typeof profile?.baseURL === 'string' ? { baseURL: profile.baseURL } : {}),
+        ...(typeof profile?.baseURL === 'string' ? { baseURL: profile.baseURL } : endpointProfile(family.id) ? { baseURL: endpointProfile(family.id)!.baseURL } : {}),
+        ...(endpointProfile(family.id) ? compatibleSnapshot(family.id, profile) : {}),
         credential: {
           ref: '',
           configured: instance.credential === 'configured',
@@ -727,6 +733,34 @@ export function providerFamilyRows(
     }
   }
   return rows;
+}
+
+function compatibleSnapshot(family: string, profile: Record<string, unknown> | undefined): { protocol: CompatibleProtocol; modelOverrides?: CompatibleModelOverride[] } {
+  return { protocol: compatibleProtocolSchema.parse(profile?.protocol ?? endpointProfile(family)!.protocol),
+    ...(family !== 'openai-compatible' || profile?.models === undefined ? {} : { modelOverrides: modelOverridesSchema.parse(profile.models) }) };
+}
+
+function endpointProfile(family: string): { baseURL: string; protocol: CompatibleProtocol } | undefined {
+  if (family === 'openai-compatible') return { baseURL: '', protocol: 'openai-completions' };
+  if (family === 'openai') return { baseURL: 'https://api.openai.com/v1', protocol: 'openai-responses' };
+  if (family === 'tensorx') return { baseURL: 'https://api.tensorx.ai/v1', protocol: 'openai-completions' };
+  return undefined;
+}
+
+function endpointConfig(family: string, value: { baseURL?: string; protocol?: CompatibleProtocol; modelOverrides?: readonly CompatibleModelOverride[] }): object {
+  const defaults = endpointProfile(family);
+  if (!defaults) {
+    if (value.protocol !== undefined || value.modelOverrides !== undefined) throw new Error('Endpoint configuration requires the OpenAI-compatible family');
+    return value.baseURL?.trim() ? { baseURL: value.baseURL.trim() } : {};
+  }
+  if (family !== 'openai-compatible' && value.modelOverrides !== undefined) throw new Error('Manual model metadata is supported only for Custom endpoints');
+  const baseURL = value.baseURL?.trim() || defaults.baseURL;
+  if (family === 'tensorx' && value.protocol === 'openai-responses') throw new Error('TensorX supports Chat Completions only');
+  if (!baseURL || baseURL.length > 4096) throw new Error('An explicit API root URL is required');
+  const url = new URL(baseURL);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Enter an HTTP API root without credentials, query, or fragment');
+  return { baseURL, protocol: compatibleProtocolSchema.parse(value.protocol ?? defaults.protocol),
+    ...(value.modelOverrides === undefined ? {} : { models: modelOverridesSchema.parse(value.modelOverrides) }) };
 }
 
 function recordAtPath(root: Record<string, unknown>, path: readonly string[]): Record<string, unknown> | undefined {
@@ -1440,9 +1474,8 @@ export class DshClient {
           ...(current.instanceId === undefined ? {} : { instanceId: current.instanceId }),
           displayName,
           enabled: update.enabled,
-          config: (update.baseURL ?? current.baseURL)?.trim()
-            ? { baseURL: (update.baseURL ?? current.baseURL)!.trim() }
-            : {},
+          config: endpointConfig(current.familyId, { baseURL: update.baseURL ?? current.baseURL,
+            protocol: update.protocol ?? current.protocol, modelOverrides: update.modelOverrides ?? current.modelOverrides }),
           ...(apiKey === undefined || apiKey.length === 0
             ? {}
             : { credential: { kind: 'replace', value: apiKey } }),
@@ -1458,7 +1491,7 @@ export class DshClient {
   /** Creates and tests one new instance through its DSH-owned family controller. */
   async createProviderInstance(
     familyId: string,
-    draft: { readonly displayName: string; readonly enabled: boolean; readonly baseURL?: string; readonly apiKey?: string },
+    draft: { readonly displayName: string; readonly enabled: boolean; readonly baseURL?: string; readonly apiKey?: string; readonly protocol?: CompatibleProtocol; readonly modelOverrides?: readonly CompatibleModelOverride[] },
   ): Promise<DshProviderSettingsSnapshot> {
     const before = await this.providerSettings();
     const family = before.families.find(candidate => candidate.id === familyId);
@@ -1476,9 +1509,7 @@ export class DshClient {
       {
         displayName,
         enabled: draft.enabled,
-        config: draft.baseURL === undefined || draft.baseURL.trim() === ''
-          ? {}
-          : { baseURL: draft.baseURL.trim() },
+        config: endpointConfig(familyId, draft),
         ...(apiKey === undefined || apiKey.length === 0
           ? {}
           : { credential: { kind: 'replace', value: apiKey } }),
@@ -1520,9 +1551,16 @@ export class DshClient {
     ), 'companionProviderCatalog.refresh');
     const catalog = parseProviderCatalogList([catalogValue]).get(provider);
     if (catalog === undefined) throw new Error('DSH omitted the tested provider catalog');
-    parseProviderAccountSnapshot(unwrapCanonicalResult(await callCanonicalRemote(
-      graph, 'companionProviderAccounts', 'refresh', provider,
-    ), 'companionProviderAccounts.refresh'));
+    const accountsResult = await callCanonicalRemote(graph, 'companionProviderAccounts', 'list');
+    if (!providerAccountRemoteUnavailable(accountsResult)) {
+      const accounts = unwrapCanonicalResult(accountsResult, 'companionProviderAccounts.list');
+      if (!Array.isArray(accounts)) throw new Error('DSH returned an invalid provider-account list');
+      if (accounts.map(parseProviderAccountSnapshot).some(account => account.provider === provider)) {
+        parseProviderAccountSnapshot(unwrapCanonicalResult(await callCanonicalRemote(
+          graph, 'companionProviderAccounts', 'refresh', provider,
+        ), 'companionProviderAccounts.refresh'));
+      }
+    }
     await this.refreshModelCatalog();
     await this.publishProviderAccounts();
     return { snapshot: await this.providerSettings(), modelCount: catalog.models.filter(model => !model.hidden).length };

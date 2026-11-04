@@ -1,6 +1,6 @@
 # @dsh-companion/provider-openrouter
 
-Dedicated multi-instance OpenRouter provider family for DSH Companion. The package registers one installed `openrouter` family and manages zero to many configured DSH routes. Each instance owns its stable route, write-only credential reference, dynamic catalog generation, account state, retry policy, and adapter lifecycle.
+Internal multi-instance OpenRouter engine for DSH Companion's unified OpenAI-protocol provider bundle. The product loads this implementation through `@dsh-companion/provider-openai-compatible/profiles/openrouter`, not as a separate product bundle. The package registers one installed `openrouter` family and manages zero to many configured DSH routes. Each instance owns its stable route, write-only credential reference, dynamic catalog generation, account state, retry policy, and adapter lifecycle.
 
 A fresh configuration contains no instances and publishes no route. DSH mints opaque instance identities, serializes family mutations, and invokes this package's Save & Test transaction. Editable display names never participate in instance or route identity.
 

@@ -124,7 +124,8 @@ try {
     throw new Error('Managed DSH Client created or opened a Session before the first prompt');
   }
   const providerSettings = await sessionClient.providerSettings();
-  if (!providerSettings.families.some(family => family.id === 'openrouter')
+  if (!['openai', 'openrouter', 'tensorx', 'openai-compatible', 'claude-wrapper-advanced', 'codex-wrapper-advanced']
+    .every(id => providerSettings.families.some(family => family.id === id && family.maxInstances === null))
     || providerSettings.providers.length !== 0) {
     throw new Error('Managed DSH Client did not project the empty provider-instance baseline');
   }

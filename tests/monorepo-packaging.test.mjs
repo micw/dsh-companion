@@ -35,6 +35,7 @@ test('provider packages are optional workspace plugins at the same product revis
   assert.match(workspace, /packages\/providers\/\*/);
   const roots = productProviderRoots(root);
   assert.equal(roots.length, 3);
+  assert.equal(PRODUCT_PROVIDERS.some(provider => provider.name === '@dsh-companion/provider-openrouter'), false);
   for (const [index, providerRoot] of roots.entries()) {
     const manifest = JSON.parse(await readFile(join(providerRoot, 'package.json'), 'utf8'));
     assert.equal(manifest.name, PRODUCT_PROVIDERS[index].name);
@@ -78,8 +79,12 @@ test('runtime staging flattens all optional providers and preserves profile load
       await assert.rejects(access(join(dir, 'tests')), { code: 'ENOENT' });
       await assert.rejects(access(join(dir, 'node_modules')), { code: 'ENOENT' });
     }
+    const internalRouter = JSON.parse(await readFile(join(destination, 'provider-openrouter', 'package.json'), 'utf8'));
+    assert.equal(internalRouter.name, '@dsh-companion/provider-openrouter');
+    assert.equal(internalRouter.devDependencies, undefined);
     const cli = JSON.parse(await readFile(join(prepared, 'apps', 'cli', 'package.json'), 'utf8'));
     for (const name of profile) assert.equal(cli.dependencies[name], 'workspace:*');
+    assert.equal(cli.dependencies['@dsh-companion/provider-openrouter'], undefined, 'OpenRouter engine is a dependency, not a second loaded bundle');
   } finally {
     await rm(prepared, { recursive: true, force: true });
   }

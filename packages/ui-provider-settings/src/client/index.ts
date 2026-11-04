@@ -10,6 +10,7 @@ import type {
   CompanionProviderAccountRemoteSnapshot,
   CompanionProviderCatalogRemoteSnapshot,
 } from '@dsh-companion/provider-client/client'
+import { endpointProfile, parseProfileConfig } from './compatibleConfig.js'
 import { ProviderDetails } from './ProviderDetails.js'
 import type {
   ProviderConfigurationState,
@@ -55,23 +56,28 @@ export function apply(ctx: Context): void {
           load: provider => loadProvider(ctx, provider),
           loadConfiguration: provider => loadConfiguration(ctx, provider),
           refresh: async provider => {
-            const [catalog, account] = await Promise.all([
-              ctx.remote.companionProviderCatalog.refresh(provider),
-              ctx.remote.companionProviderAccounts.refresh(provider),
-            ])
-            return joinResults(catalog, account)
+            const accounts = await ctx.remote.companionProviderAccounts.list()
+            if (!accounts.ok) return { error: accounts.error.message }
+            const catalog = await ctx.remote.companionProviderCatalog.refresh(provider)
+            if (!accounts.value.some(account => account.provider === provider)) {
+              return catalog.ok ? { catalog: catalog.value } : { error: catalog.error.message }
+            }
+            return joinResults(catalog, await ctx.remote.companionProviderAccounts.refresh(provider))
           },
-          saveProvider: async (provider, enabled, baseURL, apiKey) => {
+          saveProvider: async (provider, enabled, baseURL, apiKey, _revision, compatible) => {
             const instances = await ctx.remote.llm.listProviderInstances()
             if (!instances.ok) throw instances.error
             const instance = instances.value.find(item => item.provider === provider)
             if (instance === undefined) throw new Error('The requested provider instance is unavailable')
+            if (compatible !== undefined && !endpointProfile(instance.familyId)) throw new Error('Endpoint configuration requires the OpenAI-compatible family')
+            if (compatible !== undefined && Object.keys(compatible).some(key => !['protocol', 'models'].includes(key))) throw new Error('Unknown endpoint configuration field')
+            const config = compatible === undefined ? {} : parseProfileConfig(instance.familyId, compatible.protocol, compatible.models)
             const key = apiKey.trim()
             const saved = await ctx.remote.llm.saveProviderInstance(instance.familyId, {
               instanceId: instance.id,
               displayName: instance.displayName,
               enabled,
-              config: baseURL.trim() === '' ? {} : { baseURL: baseURL.trim() },
+              config: { ...config, ...(baseURL.trim() === '' ? {} : { baseURL: baseURL.trim() }) },
               ...(key === '' ? {} : { credential: { kind: 'replace' as const, value: key } }),
             })
             if (!saved.ok) throw saved.error
@@ -110,7 +116,10 @@ async function loadConfiguration(ctx: Context, provider: string): Promise<Provid
     familyId: instance.familyId,
     providerRevision: namespace.revision,
     ...(policy === undefined ? {} : { policyRevision: policy.revision }),
-    provider: { ...record(profile), enabled: instance.enabled },
+    provider: { enabled: instance.enabled,
+      ...(typeof record(profile)?.baseURL === 'string' ? { baseURL: record(profile)!.baseURL as string } : endpointProfile(instance.familyId) ? { baseURL: endpointProfile(instance.familyId)!.baseURL } : {}),
+      ...(endpointProfile(instance.familyId) ? parseProfileConfig(instance.familyId, record(profile)?.protocol, instance.familyId === 'openai-compatible' ? record(profile)?.models : undefined) : {}),
+    },
     policy: record(policy?.value) ?? {},
   }
 }

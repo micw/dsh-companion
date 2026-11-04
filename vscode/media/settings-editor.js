@@ -1,7 +1,7 @@
 /* Standalone settings presentation. Runtime values are read-only snapshots; drafts remain ephemeral. */
 (() => {
   const vscode = acquireVsCodeApi();
-  const { modelsValid, searchValid, versionValid, remoteValid, restoredView, searchSummary } = globalThis.dshCompanionSettingsState;
+  const { modelOverridesValid, modelsValid, searchValid, versionValid, remoteValid, restoredView, searchSummary } = globalThis.dshCompanionSettingsState;
   const content = document.getElementById('content');
   const connection = document.getElementById('connection');
   let view = restoredView(vscode.getState());
@@ -156,7 +156,7 @@
   function controls() {
     if (view.category === 'remote') { remoteControls(); return; }
     content.querySelectorAll('[data-mutate]').forEach(e => { e.disabled = !online() || e.dataset.readonly === 'true' || rowBusy.has(e.dataset.row); });
-    if (form) for (const e of form.querySelectorAll('input, select, button')) e.disabled = !online() || formBusy || form.dataset.readonly === 'true' || e.dataset.readonly === 'true';
+    if (form) for (const e of form.querySelectorAll('input, select, textarea, button')) e.disabled = !online() || formBusy || form.dataset.readonly === 'true' || e.dataset.readonly === 'true';
     patchModelRows();
   }
   function mutateButton(label, operation, row) {
@@ -259,10 +259,33 @@
     form.dataset.readonly = String(readonly);
     const enabled = field('Provider enabled', 'checkbox', provider?.enabled ?? true, false, readonly);
     const name = !provider || provider.instanceId ? field('Display name', 'text', provider?.name ?? family.name, true, readonly) : undefined;
-    const url = !provider || ['dynamic', 'wrapper'].includes(provider.kind) ? field(provider?.kind === 'wrapper' ? 'Service URL' : 'API URL · optional', 'url', provider?.baseURL ?? '', provider?.kind === 'wrapper' && provider.enabled, readonly) : undefined;
-    const key = field(provider?.credential.configured ? 'API key · configured' : 'API key · not configured', 'password', '', !provider, readonly || provider?.credential.writable === false);
+    const familyId = provider?.familyId ?? family?.id;
+    const compatible = ['openai-compatible', 'openai', 'tensorx'].includes(familyId);
+    const defaultURL = familyId === 'openai' ? 'https://api.openai.com/v1' : familyId === 'tensorx' ? 'https://api.tensorx.ai/v1' : '';
+    const url = !provider || ['dynamic', 'wrapper'].includes(provider.kind) ? field(provider?.kind === 'wrapper' ? 'Service URL' : compatible ? 'API root URL · required' : 'API URL · optional', 'url', provider?.baseURL ?? defaultURL, compatible || (provider?.kind === 'wrapper' && provider.enabled), readonly) : undefined;
+    const key = field(provider?.credential.configured ? 'API key · configured' : 'API key · not configured', 'password', '', !provider && familyId !== 'openai-compatible', readonly || provider?.credential.writable === false);
+    let protocol; let overrides;
+    if (compatible) {
+      const label = element('label', undefined, 'field'); label.append(element('span', 'Protocol'));
+      protocol = element('select'); protocol.setAttribute('aria-label', 'Protocol');
+      for (const value of (familyId === 'tensorx' ? ['openai-completions'] : ['openai-completions', 'openai-responses'])) { const option = element('option', value); option.value = value; protocol.append(option); }
+      protocol.value = provider?.protocol ?? (familyId === 'openai' ? 'openai-responses' : 'openai-completions'); label.append(protocol); form.append(label);
+      if (familyId === 'openai-compatible') {
+        const modelsLabel = element('label', undefined, 'field'); modelsLabel.append(element('span', 'Model overrides · optional JSON array'));
+        overrides = element('textarea'); overrides.maxLength = 100000; overrides.rows = 8;
+        overrides.value = provider?.modelOverrides === undefined ? '' : JSON.stringify(provider.modelOverrides, null, 2);
+        overrides.placeholder = '[{"id":"model-id","contextWindow":128000,"maxTokens":8192,"input":["text"]}]';
+        modelsLabel.append(overrides); form.append(modelsLabel);
+        form.append(element('p', 'Use the explicit API root, including any required /v1 path. Each override requires id, contextWindow and maxTokens. Optional fields: name, reasoning and input (text/image). Leave blank for model discovery. API keys are write-only and optional for Custom profiles.'));
+      } else form.append(element('p', 'Use the explicit API root, including any required /v1 path. Models are discovered automatically. API keys are write-only; required for new OpenAI and TensorX profiles.'));
+    }
     formActions(() => {
-      const values = { enabled: enabled.checked, ...(name ? { displayName: name.value.trim() } : {}),
+      let modelOverrides;
+      if (overrides) {
+        try { modelOverrides = overrides.value.trim() ? JSON.parse(overrides.value) : []; } catch { showError('Enter a valid model overrides JSON array.'); return; }
+        if (!modelOverridesValid(modelOverrides)) { showError('Invalid model overrides. Use at most 100 unique model IDs and positive token limits, with maxTokens no larger than contextWindow.'); return; }
+      }
+      const values = { enabled: enabled.checked, ...(compatible ? { protocol: protocol.value, ...(overrides ? { modelOverrides } : {}) } : {}), ...(name ? { displayName: name.value.trim() } : {}),
         ...(url && (provider || url.value.trim()) ? { baseURL: url.value.trim() } : {}), ...(key.value.trim() ? { apiKey: key.value } : {}) };
       return provider ? { kind: 'saveProvider', provider: provider.id, revision: provider.revision, ...values,
         ...(['dynamic', 'wrapper'].includes(provider.kind) && enabled.checked ? { test: true } : {}) }

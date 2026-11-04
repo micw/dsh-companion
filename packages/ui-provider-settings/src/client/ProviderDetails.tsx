@@ -1,5 +1,6 @@
 /** Provider connection, catalog, policy, and allowance details inside one Models-page card. */
 
+import { endpointProfile, parseProfileConfig, type CompatibleConfig, type CompatibleProtocol, type ModelOverride } from './compatibleConfig.js'
 import { useCallback, useEffect, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelPolicyValue as ModelPolicySettings } from '@dsh-companion/model-policy'
@@ -19,6 +20,8 @@ export interface ProviderDetailsState {
 /** Provider connection settings owned by the Host plugin. */
 export interface ProviderConnectionSettings {
   readonly enabled?: boolean
+  readonly protocol?: CompatibleProtocol
+  readonly models?: readonly ModelOverride[]
   readonly baseURL?: string
 }
 
@@ -38,7 +41,7 @@ export interface ProviderDetailsInjected {
   load(provider: string): Promise<ProviderDetailsState>
   loadConfiguration(provider: string): Promise<ProviderConfigurationState>
   refresh(provider: string): Promise<ProviderDetailsState>
-  saveProvider(provider: string, enabled: boolean, baseURL: string, apiKey: string, revision?: number): Promise<void>
+  saveProvider(provider: string, enabled: boolean, baseURL: string, apiKey: string, revision?: number, compatible?: CompatibleConfig): Promise<void>
   setModelEnabled(provider: string, model: string, enabled: boolean, revision?: number): Promise<void>
 }
 
@@ -73,6 +76,8 @@ export function ProviderDetails(props: ProviderDetailsProps) {
   const [draftDirty, setDraftDirty] = useState(false)
   const [draftEnabled, setDraftEnabled] = useState(true)
   const [draftBaseURL, setDraftBaseURL] = useState('')
+  const [draftProtocol, setDraftProtocol] = useState<CompatibleProtocol>('openai-completions')
+  const [draftModels, setDraftModels] = useState('')
   const [draftApiKey, setDraftApiKey] = useState('')
   const [saveError, setSaveError] = useState<string>()
   const providerId = provider.provider
@@ -80,8 +85,10 @@ export function ProviderDetails(props: ProviderDetailsProps) {
   useEffect(() => {
     if (draftDirty || configuration.provider === undefined) return
     setDraftEnabled(configuration.provider.enabled ?? true)
-    setDraftBaseURL(configuration.provider.baseURL ?? '')
-  }, [configuration.provider, draftDirty])
+    setDraftBaseURL(configuration.provider.baseURL ?? endpointProfile(configuration.familyId)?.baseURL ?? '')
+    setDraftProtocol(configuration.provider.protocol ?? endpointProfile(configuration.familyId)?.protocol ?? 'openai-completions')
+    setDraftModels(configuration.provider.models === undefined ? '' : JSON.stringify(configuration.provider.models, null, 2))
+  }, [configuration.provider, configuration.familyId, draftDirty])
 
   useEffect(() => {
     let active = true
@@ -100,9 +107,14 @@ export function ProviderDetails(props: ProviderDetailsProps) {
   }, [providerId, refresh])
 
   const runSave = useCallback(() => {
+    let compatible: CompatibleConfig | undefined
+    if (endpointProfile(configuration.familyId) !== undefined) {
+      try { compatible = parseProfileConfig(configuration.familyId!, draftProtocol, configuration.familyId === 'openai-compatible' ? (draftModels.trim() ? JSON.parse(draftModels) : []) : undefined) }
+      catch { setSaveError(t('invalidModels')); return }
+    }
     setSaving(true)
     setSaveError(undefined)
-    void saveProvider(providerId, draftEnabled, draftBaseURL, draftApiKey, configuration.providerRevision)
+    void saveProvider(providerId, draftEnabled, draftBaseURL, draftApiKey, configuration.providerRevision, compatible)
       .then(async () => {
         setConfiguration(await loadConfiguration(providerId))
         setDraftApiKey('')
@@ -110,7 +122,7 @@ export function ProviderDetails(props: ProviderDetailsProps) {
       })
       .catch((error: unknown) => { setSaveError(error instanceof Error ? error.message : String(error)) })
       .finally(() => { setSaving(false) })
-  }, [configuration.providerRevision, draftApiKey, draftBaseURL, draftEnabled, loadConfiguration, providerId, saveProvider])
+  }, [configuration.familyId, draftModels, draftProtocol, t, configuration.providerRevision, draftApiKey, draftBaseURL, draftEnabled, loadConfiguration, providerId, saveProvider])
 
   const enabled = useCallback(
     (model: string) => modelEnabled(configuration.policy, providerId, model, configuration.familyId),
@@ -139,12 +151,25 @@ export function ProviderDetails(props: ProviderDetailsProps) {
             <label>
               {t('endpoint')}
               <input
+                required={endpointProfile(configuration.familyId) !== undefined}
+                maxLength={4096}
                 type="url"
                 value={draftBaseURL}
                 disabled={!configuration.writable || saving}
                 onChange={(event) => { setDraftBaseURL(event.currentTarget.value); setDraftDirty(true) }}
               />
             </label>
+            {endpointProfile(configuration.familyId) !== undefined && <>
+              <p>{t('profile')}: {endpointProfile(configuration.familyId)?.label}. {t('profileHelp')}</p>
+              <label>{t('protocol')}<select value={draftProtocol} disabled={!configuration.writable || saving || endpointProfile(configuration.familyId)?.protocols.length === 1}
+                onChange={event => { setDraftProtocol(event.currentTarget.value as CompatibleProtocol); setDraftDirty(true) }}>
+                <option value="openai-completions">{t('completions')}</option>
+                {endpointProfile(configuration.familyId)?.protocols.includes('openai-responses') && <option value="openai-responses">{t('responses')}</option>}
+              </select></label>
+              {configuration.familyId === 'openai-compatible' && <><label>{t('modelOverrides')}<textarea value={draftModels} rows={8} maxLength={100000} disabled={!configuration.writable || saving}
+                onChange={event => { setDraftModels(event.currentTarget.value); setDraftDirty(true) }} /></label>
+              <p>{t('modelOverridesHelp')}</p></>}
+            </>}
             <label>
               {t('apiKey')}
               <input

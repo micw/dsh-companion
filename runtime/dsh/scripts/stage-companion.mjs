@@ -13,12 +13,30 @@ export async function stageCompanionPackages(prepared, companionRoot) {
     await stagePackage(join(sourcePackages, entry.name), join(destinationRoot, entry.name));
   }
   const profileBundles = ['@dsh-companion/bundle'];
+  const providerDirectories = new Map();
+  for (const entry of await readdir(join(sourcePackages, 'providers'), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const directory = join(sourcePackages, 'providers', entry.name);
+    const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
+    providerDirectories.set(manifest.name, directory);
+  }
+  const stagedProviders = new Set();
+  const stageProvider = async (directory) => {
+    const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
+    if (stagedProviders.has(manifest.name)) return;
+    stagedProviders.add(manifest.name);
+    for (const name of Object.keys(manifest.dependencies ?? {})) {
+      const dependency = providerDirectories.get(name);
+      if (dependency) await stageProvider(dependency);
+    }
+    await stagePackage(directory, join(destinationRoot, manifest.name.split('/')[1]));
+  };
   for (const [index, providerRoot] of productProviderRoots(companionRoot).entries()) {
     const sourceManifest = JSON.parse(await readFile(join(providerRoot, 'package.json'), 'utf8'));
     if (sourceManifest.name !== PRODUCT_PROVIDERS[index].name) {
       throw new Error(`Invalid Companion provider bundle at ${providerRoot}`);
     }
-    await stagePackage(providerRoot, join(destinationRoot, sourceManifest.name.split('/')[1]));
+    await stageProvider(providerRoot);
     profileBundles.push(sourceManifest.name);
   }
   const cliManifestPath = join(prepared, 'apps', 'cli', 'package.json');
