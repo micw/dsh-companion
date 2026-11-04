@@ -802,6 +802,11 @@ function applyHostMessage(message) {
     renderModelTrigger();
     return;
   }
+  if (message.type === 'modelCatalogRefreshFailed') {
+    hostStatus = 'Model catalog refresh failed; close and reopen the model picker to retry.';
+    renderActivityStatus();
+    return;
+  }
   if (message.type === 'modelSelectionFailed') {
     status.textContent = typeof message.text === 'string' ? message.text : 'Could not select model';
     return;
@@ -1463,6 +1468,7 @@ function openModelPicker() {
   modelTrigger.setAttribute('aria-expanded', 'true');
   renderModelPicker();
   modelSearch.focus();
+  vscode.postMessage({ type: 'refreshModelCatalog' });
 }
 
 function closeModelPicker(restoreFocus = false) {

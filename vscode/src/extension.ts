@@ -472,12 +472,19 @@ function configureChatEditor(
     });
     return connected.client;
   });
+  let settingsRefreshPending = false;
   const refreshSettings = () => {
+    if (settingsRefreshPending || disposed) return;
+    settingsRefreshPending = true;
     void ready.then(async bound => {
+      if (disposed) return;
       await bound.refreshModelCatalog();
+      if (disposed) return;
       const snapshot = await bound.providerSettings();
       if (!disposed) post(panel, { type: 'providerSettings', snapshot });
-    }).catch(() => {});
+    }).catch(() => {
+      if (!disposed) post(panel, { type: 'modelCatalogRefreshFailed' });
+    }).finally(() => { settingsRefreshPending = false; });
   };
   settingsRefreshers.add(refreshSettings);
   panel.onDidDispose(() => settingsRefreshers.delete(refreshSettings));
@@ -512,6 +519,11 @@ function configureChatEditor(
     if (typeof message === 'object' && message !== null && !Array.isArray(message)
       && Object.keys(message).length === 1 && Reflect.get(message, 'type') === 'openSettings') {
       void vscode.commands.executeCommand('dshCompanion.openProviderSettings');
+    }
+    if (typeof message === 'object' && message !== null && !Array.isArray(message)
+      && Object.keys(message).length === 1 && Reflect.get(message, 'type') === 'refreshModelCatalog') {
+      refreshSettings();
+      return;
     }
     if (isReadyMessage(message)) {
       restoreTrace(traceSessionId, 'webview-ready', { panelTraceId });
