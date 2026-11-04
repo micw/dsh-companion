@@ -57,6 +57,9 @@ importers:
 
   packages/bundle:
     dependencies:
+      '@deepseek-ai/dsh-tool-session-query':
+        specifier: link:../../../deepseek-harness/packages/session-query/tool-session-query
+        version: link:../../../deepseek-harness/packages/session-query/tool-session-query
       '@dsh-companion/model-policy':
         specifier: workspace:*
         version: link:../model-policy

@@ -13,7 +13,7 @@ function rowIds(value) {
   return [...value.matchAll(/^-?\s*- id: ([^\n]+)$/gmu)].map(match => match[1]);
 }
 
-test('the Companion preset tracks pinned DSH standard except fork delegation and its title tool', async () => {
+test('the Companion preset tracks pinned DSH standard except fork delegation and its additional Session tools', async () => {
   const manifest = await loadUpstreamManifest();
   const source = process.env.DSH_COMPANION_DSH_SOURCE
     ?? new URL('../../deepseek-harness', import.meta.url).pathname;
@@ -25,7 +25,7 @@ test('the Companion preset tracks pinned DSH standard except fork delegation and
   const standardIds = rowIds(standard)
     .filter(id => id !== 'tool-subagent-fork' && id !== 'tool-ask-user')
     .map(id => id === 'preset-standard' ? 'preset-dsh-companion' : id);
-  assert.deepEqual(rowIds(companion).filter(id => id !== 'tool-session-title'), standardIds);
+  assert.deepEqual(rowIds(companion).filter(id => id !== 'tool-session-title' && id !== 'tool-session-query'), standardIds);
   assert.doesNotMatch(companion, /- id: tool-ask-user/u);
   assert.match(companion, /- id: tool-session-title\n\s+name: '@dsh-companion\/tool-session-title'/u);
   assert.match(companion, /id: dsh-companion/u);
@@ -41,6 +41,14 @@ test('the Companion preset keeps current delegation, workflow, Goals, and explic
   assert.match(preset, /- id: tool-goal\n\s+name: '@deepseek-ai\/dsh-tool-goal'/u);
   assert.match(preset, /- id: workflow-ptc\n\s+name: '@deepseek-ai\/dsh-workflow-ptc'/u);
   assert.match(preset, /- id: tool-ralph\n\s+name: '@deepseek-ai\/dsh-tool-ralph'\n\s+config:/u);
+});
+
+test('the Companion preset enables upstream Session research tools with a resolvable package', async () => {
+  const preset = await readFile(presetUrl, 'utf8');
+  const manifest = JSON.parse(await readFile(new URL('../packages/bundle/package.json', import.meta.url), 'utf8'));
+  assert.match(preset, /- id: tool-session-query\n\s+name: '@deepseek-ai\/dsh-tool-session-query'/u);
+  assert.equal(manifest.dependencies['@deepseek-ai/dsh-tool-session-query'],
+    'link:../../../deepseek-harness/packages/session-query/tool-session-query');
 });
 
 test('the Companion bundle selects its declarative preset and dedicated providers', async () => {
