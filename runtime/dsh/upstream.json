@@ -110,6 +110,26 @@
         "scripts/build-exe-for-python-sdk.ts",
         "packages/client/tsdown.client.ts"
       ]
+    },
+    {
+      "id": "reuse-unchanged-live-search-observations",
+      "file": "patches/0010-reuse-unchanged-live-search-observations.patch",
+      "sha256": "34d0d5914ebbf326cf98071e733823ac018b82ac155ad70a07c753518de631a8",
+      "assessment": "patches/reuse-unchanged-live-search-observations.md",
+      "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/9743",
+      "affectedModules": [
+        "@deepseek-ai/dsh-session-query-sqlite"
+      ]
+    },
+    {
+      "id": "search-api-lookahead",
+      "file": "patches/0011-search-api-lookahead.patch",
+      "sha256": "617f9fdfd410735d483c7afb67465829cfed74a280f37700bac60615c5a478b5",
+      "assessment": "patches/search-api-lookahead.md",
+      "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/9743",
+      "affectedModules": [
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
     }
   ]
 }

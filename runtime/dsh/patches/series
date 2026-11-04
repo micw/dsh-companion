@@ -7,3 +7,5 @@
 0007-label-configured-user-global-instructions.patch
 0008-fix-empty-sea-assets.patch
 0009-reproducible-sea-bootstrap.patch
+0010-reuse-unchanged-live-search-observations.patch
+0011-search-api-lookahead.patch

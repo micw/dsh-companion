@@ -280,7 +280,7 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.doesNotMatch(sessionsStyle, /session-spin/);
   assert.match(dshClient, /graph\.sessions\.search\(normalized, signal\)/);
   assert.match(sessionTree, /withProgress\(\{ location: \{ viewId: 'dshCompanion\.sessions' \} \}/);
-  assert.match(sessionTree, /session\.title\.toLocaleLowerCase\(\)\.includes\(normalized\)/);
+  assert.doesNotMatch(sessionTree, /mergeTitleMatches|Session title match|session\.title\.toLocaleLowerCase/);
   assert.doesNotMatch(sessionTree, /if \(this\.query\.length > 0\) await this\.search/);
   assert.match(sessionsScript, /function updateActiveRows\(\)/);
   assert.match(sessionsScript, /searchResults\?\.query === search\.value\.trim\(\)/);

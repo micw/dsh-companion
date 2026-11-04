@@ -6,6 +6,7 @@ const sessions = document.getElementById('sessions');
 
 let snapshot;
 let searchResults;
+let searchError;
 let searchTimer;
 
 window.addEventListener('message', ({ data }) => {
@@ -25,22 +26,28 @@ window.addEventListener('message', ({ data }) => {
   }
   if (data.type === 'searching') {
     if (typeof data.query !== 'string' || data.query !== search.value.trim()) return;
+    searchResults = undefined;
+    searchError = undefined;
     renderStatus('searching', 'Searching questions and answers…');
     return;
   }
   if (data.type === 'searchResults') {
     if (!isSearchResultsMessage(data) || data.query !== search.value.trim()) return;
     searchResults = data;
+    searchError = undefined;
     render();
     return;
   }
   if (data.type === 'searchFailed') {
     if (typeof data.query !== 'string' || data.query !== search.value.trim() || typeof data.text !== 'string') return;
-    renderStatus('error', data.text);
+    searchResults = undefined;
+    searchError = { query: data.query, text: data.text };
+    render();
     return;
   }
   if (data.type === 'workspaceChanged') {
     searchResults = undefined;
+    searchError = undefined;
     if (search.value.trim() !== '') vscode.postMessage({ type: 'search', query: search.value.trim() });
     render();
   }
@@ -52,6 +59,8 @@ allWorkspaces.addEventListener('change', render);
 search.addEventListener('input', () => {
   if (searchTimer !== undefined) clearTimeout(searchTimer);
   const query = search.value.trim();
+  searchResults = undefined;
+  searchError = undefined;
   if (query === '') {
     searchResults = undefined;
     vscode.postMessage({ type: 'search', query: '' });
@@ -68,6 +77,10 @@ function render() {
   status.hidden = true;
   const query = search.value.trim();
   if (query !== '') {
+    if (searchError?.query === query) {
+      renderStatus('error', searchError.text);
+      return;
+    }
     if (searchResults === undefined || searchResults.query !== query) {
       renderStatus('searching', 'Searching questions and answers…');
       return;

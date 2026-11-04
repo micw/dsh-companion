@@ -25,5 +25,5 @@ test('sidebar filters list and content search under the same checkbox', async ()
   assert.match(sidebar, /visibleSessions\(searchResults\.items\)/);
   assert.match(sidebar, /visibleSessions\(snapshot\.sessions\)/);
   assert.match(sidebar, /items\.filter\(item => item\.workspaceKind === 'local'\)/);
-  assert.match(provider, /items: merged\.items\.map\(item => this\.withWorkspace\(item\)\)/);
+  assert.match(provider, /items: result\.items\.map\(item => this\.withWorkspace\(item\)\)/);
 });

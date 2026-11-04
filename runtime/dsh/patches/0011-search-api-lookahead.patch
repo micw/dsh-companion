@@ -1,0 +1,281 @@
+diff --git a/packages/api/session-controller/src/list.ts b/packages/api/session-controller/src/list.ts
+index 54ebe1b334..682720a75f 100644
+--- a/packages/api/session-controller/src/list.ts
++++ b/packages/api/session-controller/src/list.ts
+@@ -187,7 +187,7 @@ export class ApiSessionList {
+       const seenCursors = new Set<SessionSearchCursor>()
+       let cursor: SessionSearchCursor | undefined
+       let providerCalls = 0
+-      let pageLimit = SESSION_SEARCH_RESULT_LIMIT
++      let pageLimit = SESSION_SEARCH_RESULT_LIMIT + 1
+       while (authorized.length <= SESSION_SEARCH_RESULT_LIMIT) {
+         signal.throwIfAborted()
+         if (providerCalls >= SEARCH_PROVIDER_CALL_LIMIT) {
+@@ -214,7 +214,9 @@ export class ApiSessionList {
+             && error instanceof SessionQueryError
+             && error.code === 'SESSION_QUERY_INVALID_LIMIT'
+             && requestedLimit > 1) {
+-            pageLimit = Math.max(1, Math.floor(requestedLimit / 2))
++            pageLimit = requestedLimit === SESSION_SEARCH_RESULT_LIMIT + 1
++              ? SESSION_SEARCH_RESULT_LIMIT
++              : Math.max(1, Math.floor(requestedLimit / 2))
+             continue
+           }
+           if (requestedCursor !== undefined
+diff --git a/packages/api/session-controller/tests/session-search.host.spec.ts b/packages/api/session-controller/tests/session-search.host.spec.ts
+index 1e38cd9788..9fefe2b88a 100644
+--- a/packages/api/session-controller/tests/session-search.host.spec.ts
++++ b/packages/api/session-controller/tests/session-search.host.spec.ts
+@@ -177,7 +177,7 @@ describe('session.search', () => {
+         },
+         { kind: 'surface', values: ['current'] },
+       ],
+-      limit: 20,
++      limit: 21,
+     })
+     expect(exec.signal).toBe(signal)
+   })
+@@ -249,6 +249,80 @@ describe('session.search', () => {
+     })
+   })
+ 
++  it('returns 20 results and authorized lookahead with one provider call', async () => {
++    const ctx = await baseContext()
++    const items = Array.from({ length: 21 }, (_, index) => hit(`visible-${index}`, index))
++    for (const item of items) {
++      ctx.sessions.create(item.header.id, { meta: item.header })
++    }
++    const searchSessions = vi.fn((_request: SessionSearchRequest) => Promise.resolve({
++      items,
++      nextCursor: 'unused',
++    }))
++    installSearchQuery(ctx, searchSessions)
++
++    const response = await createSessionTestRemote(ctx, defaults).search(
++      request('match'),
++      new AbortController().signal,
++    )
++
++    expect(response).toEqual({
++      ok: true,
++      value: {
++        items: items.slice(0, 20).map(item => ({
++          sessionId: item.header.id,
++          snippet: item.bestMatch.snippet,
++        })),
++        hasMore: true,
++      },
++    })
++    expect(searchSessions).toHaveBeenCalledOnce()
++    expect(searchSessions.mock.calls[0]?.[0]).toMatchObject({ limit: 21 })
++    await ctx.fiber.dispose()
++  })
++
++  it.each([
++    { extra: 'unauthorized', continuation: false },
++    { extra: 'duplicate', continuation: false },
++    { extra: 'unauthorized', continuation: true },
++    { extra: 'duplicate', continuation: true },
++  ])('ignores $extra lookahead with continuation=$continuation', async ({ extra, continuation }) => {
++    const ctx = await baseContext()
++    const items = Array.from({ length: 21 }, (_, index) => hit(`visible-${index}`, index))
++    for (const item of items) {
++      ctx.sessions.create(item.header.id, { meta: item.header })
++    }
++    const searchSessions = vi.fn()
++      .mockResolvedValueOnce({
++        items: [...items.slice(0, 20), extra === 'duplicate' ? items[0] : hit('hidden')],
++        ...(continuation ? { nextCursor: 'page-2' } : {}),
++      })
++      .mockResolvedValueOnce({ items: items.slice(20) })
++    installSearchQuery(ctx, searchSessions)
++
++    const response = await createSessionTestRemote(ctx, defaults).search(
++      request('match'),
++      new AbortController().signal,
++    )
++
++    expect(response).toEqual({
++      ok: true,
++      value: {
++        items: items.slice(0, 20).map(item => ({
++          sessionId: item.header.id,
++          snippet: item.bestMatch.snippet,
++        })),
++        hasMore: continuation,
++      },
++    })
++    expect(searchSessions).toHaveBeenCalledTimes(continuation ? 2 : 1)
++    expect(searchSessions.mock.calls[0]?.[0]).toMatchObject({ limit: 21 })
++    if (continuation) {
++      expect(searchSessions.mock.calls[1]?.[0]).toMatchObject({ limit: 21, cursor: 'page-2' })
++    }
++    await ctx.fiber.dispose()
++  })
++
+   it('pages the globally ranked stream until the 20-item Host boundary is known', async () => {
+     const ctx = await baseContext()
+     const items = Array.from({ length: 22 }, (_, index) => hit(`visible-${index}`, index))
+@@ -278,20 +352,20 @@ describe('session.search', () => {
+     expect(searchSessions.mock.calls[1]?.[0]).toMatchObject({ cursor: 'page-2' })
+   })
+ 
+-  it('learns a provider maxLimit of 10 and collects the 20-item result plus lookahead', async () => {
++  it.each([10, 20])('adapts to provider maxLimit %i and collects the 20-item result plus lookahead', async (maxLimit) => {
+     const ctx = await baseContext()
+     const items = Array.from({ length: 21 }, (_, index) => hit(`visible-${index}`, index))
+     for (const item of items) {
+       ctx.sessions.create(item.header.id, { meta: item.header })
+     }
+     const invalidLimit = new SessionQueryError(
+-      'provider accepts at most 10 items',
++      `provider accepts at most ${maxLimit} items`,
+       'SESSION_QUERY_INVALID_LIMIT',
+     )
+     const searchSessions = vi.fn((providerRequest: SessionSearchRequest) => {
+       const limit = providerRequest.limit
+       if (limit === undefined) throw new Error('Host search must request an explicit provider limit')
+-      if (limit > 10) return Promise.reject(invalidLimit)
++      if (limit > maxLimit) return Promise.reject(invalidLimit)
+       const offset = providerRequest.cursor === undefined
+         ? 0
+         : Number.parseInt(providerRequest.cursor.slice('offset-'.length), 10)
+@@ -318,7 +392,12 @@ describe('session.search', () => {
+     expect(searchSessions.mock.calls.map(([providerRequest]) => ({
+       limit: providerRequest.limit,
+       cursor: providerRequest.cursor,
+-    }))).toEqual([
++    }))).toEqual(maxLimit === 20 ? [
++      { limit: 21, cursor: undefined },
++      { limit: 20, cursor: undefined },
++      { limit: 20, cursor: 'offset-20' },
++    ] : [
++      { limit: 21, cursor: undefined },
+       { limit: 20, cursor: undefined },
+       { limit: 10, cursor: undefined },
+       { limit: 10, cursor: 'offset-10' },
+@@ -330,15 +409,15 @@ describe('session.search', () => {
+     const ctx = await baseContext()
+     ctx.sessions.create(sid('visible'), { meta: header('visible') })
+     const invalidLimit = new SessionQueryError(
+-      'provider accepts at most 10 items',
++      'provider accepts at most 20 items',
+       'SESSION_QUERY_INVALID_LIMIT',
+     )
+     const searchSessions = vi.fn((providerRequest: SessionSearchRequest) => {
+       if (searchSessions.mock.calls.length === 1) {
+-        expect(providerRequest).toMatchObject({ limit: 20 })
++        expect(providerRequest).toMatchObject({ limit: 21 })
+         return Promise.reject(invalidLimit)
+       }
+-      expect(providerRequest.limit).toBe(10)
++      expect(providerRequest.limit).toBe(20)
+       return Promise.resolve({
+         items: [],
+         nextCursor: `page-${searchSessions.mock.calls.length}`,
+@@ -373,36 +452,36 @@ describe('session.search', () => {
+       'SESSION_QUERY_STALE_CURSOR',
+     )
+     const invalidLimit = new SessionQueryError(
+-      'provider accepts at most 10 items',
++      'provider accepts at most 20 items',
+       'SESSION_QUERY_INVALID_LIMIT',
+     )
+     const searchSessions = vi.fn((providerRequest: SessionSearchRequest) => {
+       switch (searchSessions.mock.calls.length) {
+         case 1:
+-          expect(providerRequest).toMatchObject({ limit: 20 })
++          expect(providerRequest).toMatchObject({ limit: 21 })
+           expect(providerRequest).not.toHaveProperty('cursor')
+           return Promise.reject(invalidLimit)
+         case 2:
+-          expect(providerRequest).toMatchObject({ limit: 10 })
++          expect(providerRequest).toMatchObject({ limit: 20 })
+           expect(providerRequest).not.toHaveProperty('cursor')
+           return Promise.resolve({
+             items: [oldOnly, shared],
+             nextCursor: 'old-cursor',
+           })
+         case 3:
+-          expect(providerRequest).toMatchObject({ limit: 10 })
++          expect(providerRequest).toMatchObject({ limit: 20 })
+           expect(providerRequest.cursor).toBe('old-cursor')
+           ctx.sessions.create(late.header.id, { meta: late.header })
+           return Promise.reject(stale)
+         case 4:
+-          expect(providerRequest).toMatchObject({ limit: 10 })
++          expect(providerRequest).toMatchObject({ limit: 20 })
+           expect(providerRequest).not.toHaveProperty('cursor')
+           return Promise.resolve({
+             items: [freshFirst, shared],
+             nextCursor: 'old-cursor',
+           })
+         case 5:
+-          expect(providerRequest).toMatchObject({ limit: 10 })
++          expect(providerRequest).toMatchObject({ limit: 20 })
+           expect(providerRequest.cursor).toBe('old-cursor')
+           return Promise.resolve({ items: [freshLast, late] })
+         default:
+@@ -537,7 +616,7 @@ describe('session.search', () => {
+     expect(searchSessions.mock.calls.map(([providerRequest]) => (
+       providerRequest as SessionSearchRequest
+     ).limit))
+-      .toEqual([20, 20])
++      .toEqual([21, 21])
+   })
+ 
+   it('stops page-limit adaptation at one item', async () => {
+@@ -561,7 +640,7 @@ describe('session.search', () => {
+       error: { code: 'gateway/internal' },
+     })
+     expect(searchSessions.mock.calls.map(([providerRequest]) => providerRequest.limit))
+-      .toEqual([20, 10, 5, 2, 1])
++      .toEqual([21, 20, 10, 5, 2, 1])
+   })
+ 
+   it('gives abort priority over a coincident invalid first-page limit', async () => {
+@@ -571,7 +650,7 @@ describe('session.search', () => {
+     const searchSessions = vi.fn(() => {
+       controller.abort()
+       return Promise.reject(new SessionQueryError(
+-        'provider rejects 20',
++        'provider rejects 21',
+         'SESSION_QUERY_INVALID_LIMIT',
+       ))
+     })
+@@ -592,7 +671,7 @@ describe('session.search', () => {
+   it('rejects an oversized provider page', async () => {
+     const ctx = await baseContext()
+     ctx.sessions.create(sid('visible'), { meta: header('visible') })
+-    const oversized = Array.from({ length: 21 }, (_, index) => hit(`oversized-${index}`))
++    const oversized = Array.from({ length: 22 }, (_, index) => hit(`oversized-${index}`))
+     const searchSessions = vi.fn(() => Promise.resolve({ items: oversized }))
+     installSearchQuery(ctx, searchSessions)
+ 
+@@ -604,7 +683,7 @@ describe('session.search', () => {
+     expect(response.ok).toBe(false)
+     if (response.ok) throw new Error('unreachable')
+     expect(response.error).toMatchObject({ code: 'gateway/internal' })
+-    expect(response.error.message).toContain('returned 21 items; maximum is 20')
++    expect(response.error.message).toContain('returned 22 items; maximum is 21')
+   })
+ 
+   it('uses the learned provider limit for the overproduction guard', async () => {
+@@ -612,7 +691,7 @@ describe('session.search', () => {
+     ctx.sessions.create(sid('visible'), { meta: header('visible') })
+     const oversized = Array.from({ length: 11 }, (_, index) => hit(`oversized-${index}`))
+     const searchSessions = vi.fn((providerRequest: SessionSearchRequest) => {
+-      if (providerRequest.limit === 20) {
++      if ((providerRequest.limit ?? 0) > 10) {
+         return Promise.reject(new SessionQueryError(
+           'provider accepts at most 10 items',
+           'SESSION_QUERY_INVALID_LIMIT',
+@@ -631,7 +710,7 @@ describe('session.search', () => {
+     if (response.ok) throw new Error('unreachable')
+     expect(response.error).toMatchObject({ code: 'gateway/internal' })
+     expect(response.error.message).toContain('returned 11 items; maximum is 10')
+-    expect(searchSessions).toHaveBeenCalledTimes(2)
++    expect(searchSessions).toHaveBeenCalledTimes(3)
+   })
+ 
+   it('bounds provider snippets to 240 Unicode code points without splitting astral text', async () => {

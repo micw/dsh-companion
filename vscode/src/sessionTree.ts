@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import {
-  DshSessionBrowser, type DshSessionListEntry, type DshSessionSearchResult,
+  DshSessionBrowser, type DshSessionListEntry,
 } from './dshClient';
 import { basename } from 'node:path';
 import { sessionWorkspaceKind } from './sessionWorkspace';
@@ -167,19 +167,14 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     const controller = new AbortController();
     this.searchController = controller;
     this.post({ type: 'searching', query });
-    let titleMatches: DshSessionSearchResult | undefined;
     try {
       const browser = await this.ensureBrowser();
       if (request !== this.searchRequest || controller.signal.aborted) return;
-      titleMatches = mergeTitleMatches(browser.snapshot().sessions, { items: [], hasMore: false }, query);
-      this.post({ type: 'searchResults', query, ...titleMatches, items: titleMatches.items.map(item => this.withWorkspace(item)) });
       const result = await this.withViewProgress(() => browser.search(query, controller.signal));
       if (request !== this.searchRequest || controller.signal.aborted) return;
-      const merged = mergeTitleMatches(browser.snapshot().sessions, result, query);
-      this.post({ type: 'searchResults', query, ...merged, items: merged.items.map(item => this.withWorkspace(item)) });
+      this.post({ type: 'searchResults', query, ...result, items: result.items.map(item => this.withWorkspace(item)) });
     } catch (error) {
       if (request !== this.searchRequest || controller.signal.aborted) return;
-      if (titleMatches !== undefined && titleMatches.items.length > 0) return;
       this.post({
         type: 'searchFailed', query,
         text: error instanceof Error ? error.message : String(error),
@@ -229,27 +224,6 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
       text: error instanceof Error ? error.message : String(error),
     });
   }
-}
-
-function mergeTitleMatches(
-  sessions: readonly DshSessionListEntry[],
-  search: DshSessionSearchResult,
-  query: string,
-): DshSessionSearchResult {
-  const normalized = query.toLocaleLowerCase();
-  const content = new Map(search.items.map(item => [item.sessionId, item]));
-  const items: (DshSessionListEntry & { snippet: string })[] = [];
-  const seen = new Set<string>();
-  for (const session of sessions) {
-    if (!session.title.toLocaleLowerCase().includes(normalized)) continue;
-    const match = content.get(session.sessionId);
-    items.push({ ...session, snippet: match?.snippet ?? 'Session title match' });
-    seen.add(session.sessionId);
-  }
-  for (const item of search.items) {
-    if (!seen.has(item.sessionId)) items.push(item);
-  }
-  return { items, hasMore: search.hasMore };
 }
 
 function parseSidebarMessage(value: unknown): SidebarMessage | undefined {
