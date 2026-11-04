@@ -52,6 +52,8 @@ Installed runtime directories are immutable. The release build health-checks the
 
 The supervisor serializes rendezvous publications. Shutdown immediately rejects new publications, waits for initialization and in-flight writes to settle, then removes only its owned state and temporary file. A failed ready-state publication stops the child rather than advertising an undiscoverable Runtime.
 
+Packaged windows discover and replace runtime ownership under the shared manager lock. An abandoned rendezvous does not prevent automatic startup: recovery requires a refused control connection, absent supervisor and recorded child processes, and a refused runtime TCP connection. Discovery leaves the old file in place until the new supervisor publishes its own record and refuses recovery if the record changes during verification. Live processes, occupied runtime ports, authentication failures, malformed records, and timeouts fail closed rather than starting another Runtime. Supervisor HTTP requests have a five-second deadline. Recovery never edits Session data or credentials.
+
 F5 source development runs DSH directly from the configured checkout. It still participates in the same exclusive runtime ownership protocol before using the shared Companion DSH home.
 
 ## Upgrade policy

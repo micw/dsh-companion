@@ -73,7 +73,9 @@ interface ActiveRuntime {
 export async function connectRuntime(context: vscode.ExtensionContext, report: ReportProgress = noProgress): Promise<RuntimeControl | undefined> {
   report('checking');
   const lifecycleRoot = companionLifecycleRoot();
-  const shared = await RuntimeControl.fromStateFile(join(lifecycleRoot, 'runtime.json'));
+  // Packaged windows discover ownership under the manager lock, including during another window's startup.
+  const shared = context.extensionMode === 2
+    ? await RuntimeControl.fromStateFile(join(lifecycleRoot, 'runtime.json')) : undefined;
   if (shouldReuseSourceRuntime(shared?.runtimeId, context.extensionMode)) return shared;
   if (context.extensionUri.scheme !== 'file') return undefined;
   const globalStorage = runtimeStoragePath(context.globalStorageUri);
@@ -85,11 +87,13 @@ export async function connectRuntime(context: vscode.ExtensionContext, report: R
     await stat(join(payload, 'runtime-manifest.json'));
   } catch (error) {
     if (isFileNotFound(error)) {
-      if (shared?.runtimeId === 'source') {
-        shared.dispose();
+      const fallback = shared ?? await RuntimeControl.fromStateFile(join(lifecycleRoot, 'runtime.json'))
+        ?? await RuntimeControl.discover(context.extensionUri);
+      if (fallback?.runtimeId === 'source' && !shouldReuseSourceRuntime(fallback.runtimeId, context.extensionMode)) {
+        fallback.dispose();
         return undefined;
       }
-      return shared ?? RuntimeControl.discover(context.extensionUri);
+      return fallback;
     }
     throw error;
   }
@@ -190,7 +194,7 @@ async function activateInstalledRuntime(
   const retainedRollback = await readActiveRuntime(rollbackFile, versionsRoot);
   const manifest = await readRuntimeManifest(installed);
 
-  const current = await connectExisting(stateFile);
+  const current = await RuntimeControl.fromStateFile(stateFile);
   if (current !== undefined && shouldReuseInstalledRuntime(active?.directory, current.runtimeId, installed, manifest)) return current;
   if (current !== undefined) {
     report('stopping');
@@ -335,7 +339,13 @@ function parseRuntimeManifest(value: unknown): RuntimeManifest {
     : [...value.launch.profileBundles];
   const legacy = sameStrings(rawProfileBundles, DEFAULT_PROFILE_BUNDLES);
   const product = sameStrings(rawProfileBundles, PRODUCT_PROFILE_BUNDLES);
-  if (!legacy && !product) {
+  // Previously shipped bundle orders remain launchable for automatic rollback.
+  const priorProduct = ['@dsh-companion/bundle', '@dsh-companion/provider-openrouter',
+    '@dsh-companion/provider-openai-compatible', '@dsh-companion/provider-claude-wrapper-advanced',
+    '@dsh-companion/provider-codex-wrapper-advanced'];
+  const retainedProduct = sameStrings(rawProfileBundles, priorProduct)
+    || sameStrings(rawProfileBundles, priorProduct.filter(name => name !== '@dsh-companion/provider-openai-compatible'));
+  if (!legacy && !product && !retainedProduct) {
     throw new Error('Invalid DSH Companion runtime profile bundle list');
   }
   const profileBundles = rawProfileBundles as string[];
@@ -541,14 +551,6 @@ async function recoverAbandonedGuard(path: string): Promise<void> {
 
 function isProcessNotFound(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ESRCH';
-}
-
-async function connectExisting(stateFile: string): Promise<RuntimeControl | undefined> {
-  try {
-    return await RuntimeControl.fromStateFile(stateFile);
-  } catch {
-    return undefined;
-  }
 }
 
 async function readActiveRuntime(path: string, versionsRoot: string): Promise<ActiveRuntime | undefined> {

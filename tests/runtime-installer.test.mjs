@@ -9,6 +9,7 @@ import {
   cleanupVersions,
   companionDataHome,
   companionLifecycleRoot,
+  connectRuntime,
   ensureManagedProfile,
   installPayload,
   readRuntimeManifest,
@@ -20,7 +21,34 @@ import {
   withManagerLock,
 } from '../vscode/out/runtimeInstaller.js';
 
+import { RuntimeControl } from '../vscode/out/runtimeControl.js';
+
 const roots = [];
+
+test('packaged activation without a payload never falls back to a source owner', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-companion-no-payload-'));
+  roots.push(root);
+  const context = {
+    extensionMode: 1,
+    extensionUri: { scheme: 'file', fsPath: root },
+    globalStorageUri: { scheme: 'file', fsPath: join(root, 'storage') },
+  };
+  let disposed = 0;
+  const source = { runtimeId: 'source', dispose() { disposed += 1; } };
+  const state = t.mock.method(RuntimeControl, 'fromStateFile', async () => source);
+  const discovery = t.mock.method(RuntimeControl, 'discover', async () => source);
+  assert.equal(await connectRuntime(context), undefined);
+  assert.equal(disposed, 1);
+  assert.equal(discovery.mock.callCount(), 0);
+
+  state.mock.mockImplementation(async () => undefined);
+  assert.equal(await connectRuntime(context), undefined);
+  assert.equal(disposed, 2, 'source owners discovered beside the extension are rejected too');
+
+  const installed = { runtimeId: 'installed-version' };
+  discovery.mock.mockImplementation(async () => installed);
+  assert.equal(await connectRuntime(context), installed, 'installed fallback remains available');
+});
 test.afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
@@ -142,6 +170,16 @@ test('runtime payload validation checks every declared file and rejects extras',
   await writeFile(join(payload, 'client-runtime.js'), 'export const runtime = true;\n');
   await writeFile(join(payload, 'undeclared'), 'unexpected\n');
   await assert.rejects(verifyPayload(payload), /undeclared files/);
+});
+
+test('retained pre-endpoint payload remains valid for automatic startup rollback', async () => {
+  const payload = await fixturePayload();
+  const manifestPath = join(payload, 'runtime-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  manifest.launch.profileBundles = ['@dsh-companion/bundle', '@dsh-companion/provider-openrouter',
+    '@dsh-companion/provider-claude-wrapper-advanced', '@dsh-companion/provider-codex-wrapper-advanced'];
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  assert.deepEqual((await verifyPayload(payload)).launch.profileBundles, manifest.launch.profileBundles);
 });
 
 test('runtime payload validation rejects malformed or reordered profile bundles', async () => {

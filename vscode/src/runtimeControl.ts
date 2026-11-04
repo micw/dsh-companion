@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { resolve } from 'node:path';
 import type * as vscode from 'vscode';
 
 const HEARTBEAT_MS = 15_000;
+const CONTROL_TIMEOUT_MS = 5_000;
 
 interface RuntimeState {
   readonly version: 2;
@@ -34,18 +36,34 @@ export class RuntimeControl implements vscode.Disposable {
     return RuntimeControl.fromStateFile(developmentRuntimePath(extensionUri));
   }
 
-  /** Connects to one supervisor rendezvous file, returning undefined when it is absent. */
+  /** Connects to a supervisor; absent or proven abandoned records do not claim runtime ownership. */
   static async fromStateFile(path: string): Promise<RuntimeControl | undefined> {
-    let value: unknown;
+    let text: string;
     try {
-      value = JSON.parse(await readFile(path, 'utf8'));
+      text = await readFile(path, 'utf8');
     } catch (error) {
       if (isFileNotFound(error)) return undefined;
       throw error;
     }
+    const value: unknown = JSON.parse(text);
     if (!isRuntimeState(value)) throw new Error('Invalid DSH runtime supervisor state');
     const control = new RuntimeControl(value);
-    const status = await control.request('/v1/status');
+    let status: unknown;
+    try {
+      status = await control.request('/v1/status');
+    } catch (error) {
+      if (!isRecord(error) || !isRecord(error.cause) || error.cause.code !== 'ECONNREFUSED'
+        || !processAbsent(value.supervisorPid)
+        || (value.runtime.pid !== undefined && !processAbsent(value.runtime.pid))
+        || !await runtimePortRefused(value.runtime.origin)) throw error;
+      // Discovery never removes state: the manager lock serializes replacement by a new supervisor.
+      try {
+        if (await readFile(path, 'utf8') !== text) throw new Error('DSH runtime owner changed; retry connection');
+      } catch (readError) {
+        if (!isFileNotFound(readError)) throw readError;
+      }
+      return undefined;
+    }
     if (!isStatus(status) || status.instanceId !== value.instanceId
       || status.origin !== value.runtime.origin || status.state !== 'ready') {
       throw new Error('DSH runtime supervisor is not ready');
@@ -114,6 +132,7 @@ export class RuntimeControl implements vscode.Disposable {
   private async request(path: string, init: RequestInit = {}, allowNotFound = false): Promise<unknown> {
     const response = await fetch(new URL(path, this.state.controlOrigin), {
       ...init,
+      signal: init.signal ?? AbortSignal.timeout(CONTROL_TIMEOUT_MS),
       headers: {
         ...init.headers,
         authorization: `Bearer ${this.state.controlToken}`,
@@ -134,8 +153,9 @@ function developmentRuntimePath(extensionUri: vscode.Uri): string {
 
 function isRuntimeState(value: unknown): value is RuntimeState {
   if (!isRecord(value) || value.version !== 2 || typeof value.instanceId !== 'string'
-    || !Number.isSafeInteger(value.supervisorPid) || typeof value.controlOrigin !== 'string'
+    || !isPid(value.supervisorPid) || typeof value.controlOrigin !== 'string'
     || typeof value.controlToken !== 'string' || !isRecord(value.runtime)
+    || (value.runtime.pid !== undefined && !isPid(value.runtime.pid))
     || !['starting', 'ready', 'stopped'].includes(String(value.runtime.state))
     || typeof value.runtime.origin !== 'string'
     || (value.runtime.runtimeId !== undefined && (typeof value.runtime.runtimeId !== 'string'
@@ -171,4 +191,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isFileNotFound(error: unknown): boolean {
   return isRecord(error) && error.code === 'ENOENT';
+}
+
+function isPid(value: unknown): value is number {
+  return Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 2_147_483_647;
+}
+
+function processAbsent(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    // Permission failures and reused PIDs are not evidence of an abandoned owner.
+    return isRecord(error) && error.code === 'ESRCH';
+  }
+}
+
+function runtimePortRefused(origin: string): Promise<boolean> {
+  const url = new URL(origin);
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host: url.hostname, port: Number(url.port || 80) });
+    socket.once('connect', () => { socket.destroy(); resolve(false); });
+    socket.once('error', (error) => { socket.destroy(); resolve(isRecord(error) && error.code === 'ECONNREFUSED'); });
+    socket.setTimeout(CONTROL_TIMEOUT_MS, () => {
+      socket.destroy();
+      reject(new Error('Timed out checking DSH runtime ownership'));
+    });
+  });
 }
