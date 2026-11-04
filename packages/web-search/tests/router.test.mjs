@@ -35,7 +35,7 @@ test('silently crosses accounts and providers, persists cooldown, restores and f
   assert.equal(h.records.get('private').retrySource, 'provider')
   const restored = setup(run, h.records)
   assert.deepEqual(await restored.router.search({ query: 'query' }), empty)
-  assert.deepEqual(restored.calls, ['EXA_KEY'])
+  assert.deepEqual(restored.calls, ['BUSINESS_KEY', 'EXA_KEY'])
   working = true
   restored.time(20000)
   await restored.router.search({ query: 'query' })
@@ -120,6 +120,100 @@ test('replacing a key prevents stale publication and ignores restored state for 
   await h.router.dispose()
 })
 
+for (const reason of ['response', 'transport', 'timeout', 'server']) {
+  for (const retryAt of [undefined, 99999999, null]) {
+    test(`${reason} ignores retry deadline ${retryAt} and retries on the next search`, async () => {
+      let working = false
+      const h = setup(async (_family, key) => {
+        if (key === 'PRIVATE_KEY' && !working) throw new SearchFailure(reason, 'Temporary failure', retryAt)
+        return empty
+      })
+      h.router.configure([entries[0], entries[2]])
+      await h.router.search({ query: 'first' })
+      assert.deepEqual(h.calls, ['PRIVATE_KEY', 'EXA_KEY'])
+      assert.deepEqual(h.router.state('private').failure, {
+        identity: 'brave:PRIVATE_KEY', reason, message: 'Temporary failure', failedAt: 10000,
+        blockedUntil: 10000, retrySource: 'default',
+      })
+      assert.deepEqual(h.records.get('private'), h.router.state('private').failure)
+      working = true
+      await h.router.search({ query: 'second' })
+      assert.deepEqual(h.calls, ['PRIVATE_KEY', 'EXA_KEY', 'PRIVATE_KEY'])
+      assert.equal(h.router.state('private').failure, undefined)
+      assert.equal(h.records.has('private'), false)
+      await h.router.dispose()
+    })
+
+    test(`restored ${reason} deadline ${retryAt} normalizes without changing storage`, async () => {
+      const saved = Object.freeze({ identity: 'brave:PRIVATE_KEY', reason, message: 'Temporary failure',
+        failedAt: 1, blockedUntil: retryAt ?? null, retrySource: retryAt === null ? 'manual' : 'provider' })
+      const records = new Map([['private', saved]])
+      const h = setup(async () => empty, records)
+      assert.deepEqual(h.router.state('private').failure, { ...saved, blockedUntil: 1, retrySource: 'default' })
+      assert.equal(records.get('private'), saved)
+      await h.router.search({ query: 'query' })
+      assert.deepEqual(h.calls, ['PRIVATE_KEY'])
+      assert.equal(records.has('private'), false)
+      await h.router.dispose()
+    })
+  }
+}
+
+for (const reason of ['quota', 'rate-limit', 'credentials', 'access']) {
+  for (const retryAt of [undefined, 20000, null]) {
+    test(`${reason} retains blocking semantics for retry deadline ${retryAt}`, async () => {
+      const h = setup(async (_family, key) => {
+        if (key === 'PRIVATE_KEY') throw new SearchFailure(reason, 'Blocked access', retryAt)
+        return empty
+      })
+      await h.router.search({ query: 'first' })
+      assert.equal(h.records.get('private').blockedUntil, retryAt === null ? null : retryAt ?? 10000 + 4 * 3600_000)
+      assert.equal(h.records.get('private').retrySource, retryAt === null ? 'manual' : retryAt === undefined ? 'default' : 'provider')
+      await h.router.search({ query: 'second' })
+      assert.deepEqual(h.calls, ['PRIVATE_KEY', 'BUSINESS_KEY', 'BUSINESS_KEY'])
+      await h.router.dispose()
+    })
+  }
+}
+
+test('all transient failures are attempted once per search and retried on the next search', async () => {
+  const h = setup(async () => { throw new SearchFailure('response', 'Invalid response') })
+  for (let index = 0; index < 2; index++) {
+    await assert.rejects(h.router.search({ query: 'query' }), /All configured web search accesses/u)
+    assert.equal(h.calls.length, (index + 1) * entries.length)
+  }
+  assert.deepEqual(h.calls, ['PRIVATE_KEY', 'BUSINESS_KEY', 'EXA_KEY', 'PRIVATE_KEY', 'BUSINESS_KEY', 'EXA_KEY'])
+  await h.router.dispose()
+})
+
+test('concurrent followers serialize and retry a transiently failed access', async () => {
+  const firstGate = Promise.withResolvers()
+  const secondGate = Promise.withResolvers()
+  let privateAttempts = 0
+  const h = setup(async (_family, key) => {
+    if (key !== 'PRIVATE_KEY') return empty
+    privateAttempts++
+    if (privateAttempts === 1) return firstGate.promise
+    if (privateAttempts === 2) return secondGate.promise
+    return empty
+  })
+  const first = h.router.search({ query: 'one' })
+  const second = h.router.search({ query: 'two' })
+  const third = h.router.search({ query: 'three' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls, ['PRIVATE_KEY'])
+  firstGate.reject(new SearchFailure('response', 'Temporary response failure'))
+  await first
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(privateAttempts, 2)
+  secondGate.resolve(empty)
+  await Promise.all([second, third])
+  assert.equal(privateAttempts, 3)
+  assert.equal(h.calls.filter(key => key === 'BUSINESS_KEY').length, 1)
+  assert.equal(h.router.state('private').failure, undefined)
+  await h.router.dispose()
+})
+
 test('attempt timeout fails over while caller deadline cancels all further attempts', async () => {
   const h = setup(async (_family, key, _request, signal) => {
     if (key !== 'PRIVATE_KEY') return empty
@@ -128,5 +222,9 @@ test('attempt timeout fails over while caller deadline cancels all further attem
   }, new Map(), { attemptTimeoutMs: () => 5 })
   assert.deepEqual(await h.router.search({ query: 'query' }), empty)
   assert.equal(h.router.state('private').failure.reason, 'timeout')
+  assert.equal(h.router.state('private').failure.blockedUntil, 10000)
+  assert.equal(h.router.state('private').failure.retrySource, 'default')
+  await h.router.search({ query: 'next query' })
+  assert.deepEqual(h.calls, ['PRIVATE_KEY', 'BUSINESS_KEY', 'PRIVATE_KEY', 'BUSINESS_KEY'])
   await h.router.dispose()
 })

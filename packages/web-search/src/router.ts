@@ -20,6 +20,9 @@ export interface RouterOptions {
   now(): number
 }
 
+const isBlockingReason = (reason: SearchFailureState['reason']): boolean =>
+  reason === 'quota' || reason === 'rate-limit' || reason === 'credentials' || reason === 'access'
+
 /** Model-facing results contain no routing chatter, access names, or secret values. */
 export class SearchRouter {
   readonly id = 'dsh-companion-search'
@@ -38,6 +41,9 @@ export class SearchRouter {
         entry, identity, failure: saved?.identity === identity ? saved : undefined, active: undefined,
       }
       access.entry = entry
+      if (access.failure !== undefined && !isBlockingReason(access.failure.reason)) {
+        access.failure = { ...access.failure, blockedUntil: access.failure.failedAt, retrySource: 'default' }
+      }
       next.set(entry.id, access)
     }
     this.accesses = next
@@ -65,8 +71,8 @@ export class SearchRouter {
     for (const access of this.accesses.values()) {
       if (!access.entry.enabled || this.blocked(access)) continue
       // An expired cooldown has one probing request; peers use the next access rather than queueing more probes.
-      if (access.active !== undefined && access.failure !== undefined) continue
-      while (access.active !== undefined && access.failure === undefined) await wait(access.active, outer)
+      if (access.active !== undefined && access.failure !== undefined && isBlockingReason(access.failure.reason)) continue
+      while (access.active !== undefined && (access.failure === undefined || !isBlockingReason(access.failure.reason))) await wait(access.active, outer)
       outer.throwIfAborted()
       if (this.accesses.get(access.entry.id) !== access || !access.entry.enabled || this.blocked(access) || access.active !== undefined) continue
       try { return await this.attempt(access, request, outer) } catch (error) {
@@ -89,7 +95,8 @@ export class SearchRouter {
     await Promise.all(this.operations)
   }
   private blocked(access: Access): boolean {
-    return access.failure !== undefined && (access.failure.blockedUntil === null || access.failure.blockedUntil > this.options.now())
+    return access.failure !== undefined && isBlockingReason(access.failure.reason)
+      && (access.failure.blockedUntil === null || access.failure.blockedUntil > this.options.now())
   }
   private async attempt(access: Access, request: WebSearchRequest, outer: AbortSignal): Promise<WebSearchResult> {
     // Reserve synchronously before credential resolution or network awaits.
@@ -120,8 +127,8 @@ export class SearchRouter {
       const now = this.options.now()
       const state: SearchFailureState | undefined = failure === undefined ? undefined : {
         identity: access.identity, reason: failure.reason, message: failure.message, failedAt: now,
-        blockedUntil: failure.retryAt === null ? null : failure.retryAt ?? now + this.options.cooldownMs(),
-        retrySource: failure.retryAt === null ? 'manual' : failure.retryAt === undefined ? 'default' : 'provider',
+        blockedUntil: !isBlockingReason(failure.reason) ? now : failure.retryAt === null ? null : failure.retryAt ?? now + this.options.cooldownMs(),
+        retrySource: !isBlockingReason(failure.reason) ? 'default' : failure.retryAt === null ? 'manual' : failure.retryAt === undefined ? 'default' : 'provider',
       }
       await this.options.persist(access.entry.id, state, access.identity)
       if (this.accesses.get(access.entry.id) === access) access.failure = state

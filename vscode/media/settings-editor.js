@@ -394,7 +394,11 @@
       for (const b of row.actions.querySelectorAll('[data-direction]')) b.dataset.readonly = String(b.dataset.direction === 'up' ? index === 0 : index === search.entries.length - 1);
       if (entry.failure) {
         if (!row.details) { row.details = element('details', undefined, 'failure-details'); row.details.append(element('summary', 'Failure details'), element('p')); row.root.children[0].append(row.details); }
-        const f = entry.failure; row.details.children[1].textContent = `${f.message}. Failed: ${new Date(f.failedAt).toLocaleString()}. ${f.blockedUntil === null ? 'Manual retry required' : `Retry time: ${new Date(f.blockedUntil).toLocaleString()}`}. ${f.retrySource === 'provider' ? 'Provider retry time' : f.retrySource === 'default' ? 'Default cooldown' : 'Key replacement or successful Retry required'}.`;
+        const f = entry.failure;
+        const retry = ['transport', 'timeout', 'server', 'response'].includes(f.reason)
+          ? 'No cooldown. Retried on the next search'
+          : `${f.blockedUntil === null ? 'Manual retry required' : `Retry time: ${new Date(f.blockedUntil).toLocaleString()}`}. ${f.retrySource === 'provider' ? 'Provider retry time' : f.retrySource === 'default' ? 'Default cooldown' : 'Key replacement or successful Retry required'}`;
+        row.details.children[1].textContent = `${f.message}. Failed: ${new Date(f.failedAt).toLocaleString()}. ${retry}.`;
       } else if (row.details) { row.details.remove(); row.details = undefined; }
       place(row, index);
     });

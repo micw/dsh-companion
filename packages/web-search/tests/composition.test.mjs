@@ -75,6 +75,38 @@ test('Loader composition edits live intent without restarting, stages credential
   await assert.rejects(ctx.web.search({ query: 'query' }), /not registered/u)
 })
 
+test('real web seam accepts Brave no-results and immediately retries transient failures on the next search', async t => {
+  const f = await fixture(t); const ctx = await f.start();
+  await ctx.companionWebSearch.manage({ kind: 'save', revision: 0, family: 'exa', displayName: 'Fallback', enabled: true, apiKey: 'exa-fixture' }, signal());
+  const original = globalThis.fetch; t.after(() => { globalThis.fetch = original });
+  const calls = []; let mode = 'empty';
+  globalThis.fetch = async url => {
+    calls.push(url.host);
+    if (url.host === 'api.exa.ai') return Response.json({ results: [] });
+    if (mode === 'malformed') return Response.json({ unexpected: true });
+    return Response.json({ type: 'search', query: { original: url.searchParams.get('q'), more_results_available: false }, mixed: { type: 'mixed', main: [], top: [] } });
+  };
+  assert.deepEqual(await ctx.web.search({ query: 'no matching pages' }), { sources: [], truncated: false });
+  assert.deepEqual(calls, ['api.search.brave.com']);
+  assert.equal(f.records.size, 0);
+  mode = 'malformed'; calls.length = 0;
+  await ctx.web.search({ query: 'first failure' });
+  assert.deepEqual(calls, ['api.search.brave.com', 'api.exa.ai']);
+  const state = await ctx.companionWebSearch.manage({ kind: 'list' }, signal());
+  assert.equal(state.entries[0].failure.reason, 'response');
+  assert.equal(state.entries[0].failure.blockedUntil, state.entries[0].failure.failedAt);
+  calls.length = 0;
+  await ctx.web.search({ query: 'independent next search' });
+  assert.deepEqual(calls, ['api.search.brave.com', 'api.exa.ai']);
+  mode = 'empty'; calls.length = 0;
+  await ctx.web.search({ query: 'recovered no results' });
+  assert.deepEqual(calls, ['api.search.brave.com']);
+  assert.equal(f.records.size, 0);
+  await ctx.fiber.dispose();
+  const restarted = await f.start();
+  assert.equal((await restarted.companionWebSearch.manage({ kind: 'list' }, signal())).entries[0].failure, null);
+});
+
 test('real web seam silently fails over, restores failures and Retry has no fallback or Session work', async t => {
   const f = await fixture(t); let ctx = await f.start()
   const added = await ctx.companionWebSearch.manage({ kind: 'save', revision: 0, family: 'exa', displayName: 'Research', enabled: true, apiKey: 'exa-secret' }, signal())

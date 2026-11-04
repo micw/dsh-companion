@@ -48,6 +48,19 @@ test('background refresh keeps row identity, menu disclosure, scroll and unrelat
   assert.match(row.textContent, /Ready/u);
 });
 
+test('transient search failures stay visible without advertising cooldown or manual intervention', () => {
+  for (const reason of ['transport', 'timeout', 'server', 'response']) {
+    const f = fixture(); f.ready(); f.nav.children[1].click();
+    const failed = { ...sampleSearch.entries[0], failure: { reason, message: 'Sanitized provider failure', failedAt: 1000, blockedUntil: Date.now() + 14400000, retrySource: 'default' } };
+    f.poll(); f.reply({ search: { ...sampleSearch, entries: [failed, sampleSearch.entries[1]] } });
+    const row = f.content.querySelectorAll('article')[0];
+    assert.match(row.textContent, /no cooldown; retried on next search/u);
+    assert.match(row.textContent, /No cooldown\. Retried on the next search/u);
+    assert.doesNotMatch(row.textContent, /retry in|Default cooldown|Retry time:|Manual retry required/u);
+    assert.equal(f.button('Retry').disabled, false);
+  }
+});
+
 test('Retry locks only the selected access and emits no fallback query', () => {
   const f = fixture(); f.ready(); f.nav.children[1].click();
   f.button('Retry').click();

@@ -110,7 +110,15 @@ async function readJson(response: Response, signal: AbortSignal): Promise<unknow
 
 /** Validate provider JSON and normalize public source URLs; empty arrays are successful searches. */
 export function mapResponse(family: SearchEntry['family'], value: unknown, limit: number): WebSearchResult {
-  const rows = record(value) ? family === 'brave' ? record(value.web) ? value.web.results : undefined : value.results : undefined
+  let rows: unknown
+  if (record(value) && family === 'brave') {
+    if (value.type !== 'error' && !Object.hasOwn(value, 'error')) {
+      // Brave omits the optional web section for no hits; require a search envelope, not arbitrary JSON.
+      rows = Object.hasOwn(value, 'web') ? record(value.web) ? value.web.results : undefined
+        : value.type === 'search' && record(value.query) && typeof value.query.original === 'string'
+          && value.query.original.trim() ? [] : undefined
+    }
+  } else if (record(value)) rows = value.results
   if (!Array.isArray(rows)) throw new SearchFailure('response', `${label(family)} returned malformed search results`)
   const sources: WebSearchSource[] = []
   for (const row of rows.slice(0, limit)) {

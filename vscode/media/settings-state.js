@@ -77,6 +77,7 @@
     if (entry.checking) return 'Checking…';
     if (!entry.failure) return entry.configured ? 'Ready' : 'API key missing';
     const reason = { credentials: 'Invalid or missing key', quota: 'Budget exhausted', 'rate-limit': 'Rate limited', transport: 'Connection failed', timeout: 'Timed out', server: 'Provider unavailable', response: 'Invalid response', access: 'Access denied' }[entry.failure.reason];
+    if (['transport', 'timeout', 'server', 'response'].includes(entry.failure.reason)) return `${reason} · no cooldown; retried on next search`;
     const until = entry.failure.blockedUntil;
     return `${reason} · ${until === null ? 'manual retry required' : until <= now ? 'eligible for retry' : `retry in ${Math.ceil((until - now) / 60000)} min`}`;
   }

@@ -43,6 +43,63 @@ test('normalizes Brave and Exa results, including empty searches and Exa URLs wi
   assert.throws(() => mapResponse('brave', { web: { results: [{ url: 'https://example.org', description: {} }] } }, 8), /invalid/u)
 })
 
+const braveNoHits = {
+  type: 'search',
+  query: {
+    original: 'site:zzqxvplmkf7392834.invalid "unfindable nonsense"',
+    more_results_available: false, should_fallback: true, is_navigational: false,
+  },
+  mixed: { type: 'mixed', main: [], top: [] },
+}
+
+test('Brave accepts a search envelope without optional web results, including the actual no-hits shape', () => {
+  assert.deepEqual(mapResponse('brave', braveNoHits, 8), empty)
+  assert.deepEqual(mapResponse('brave', { type: 'search', query: { original: 'query' } }, 8), empty)
+  assert.deepEqual(mapResponse('brave', {
+    ...braveNoHits, web: { results: [{ url: 'https://example.org', title: 'Example', description: 'Excerpt' }] },
+  }, 8), { sources: [{ url: 'https://example.org', title: 'Example', snippet: 'Excerpt' }], truncated: false })
+  assert.deepEqual(mapResponse('brave', { ...braveNoHits, web: { results: [] } }, 8), empty)
+})
+
+test('Brave rejects malformed and error envelopes rather than treating them as no hits', () => {
+  const invalid = [
+    {}, [], null, { query: { original: 'query' } }, { type: 'search' },
+    { type: 'search', query: null }, { type: 'search', query: [] },
+    { type: 'search', query: {} }, { type: 'search', query: { original: '' } },
+    { type: 'search', query: { original: '  ' } }, { type: 'search', query: { original: 1 } },
+    { ...braveNoHits, type: 'error' }, { ...braveNoHits, error: { code: 'UNKNOWN' } },
+    { type: 'error', web: { results: [] } }, { error: {}, web: { results: [] } },
+    ...[undefined, null, [], 'invalid', 1, {}, { results: null }, { results: {} }]
+      .map(web => ({ ...braveNoHits, web })),
+  ]
+  for (const value of invalid) {
+    assert.throws(() => mapResponse('brave', value, 8), error => error.reason === 'response')
+  }
+  assert.throws(() => mapResponse('exa', braveNoHits, 8), error => error.reason === 'response')
+})
+
+test('Brave HTTP 200 no-hits responses complete successfully through the credentialed fetch path', async t => {
+  const original = globalThis.fetch
+  t.after(() => { globalThis.fetch = original })
+  let calls = 0
+  globalThis.fetch = async (url, init) => {
+    calls++
+    assert.equal(url.origin, 'https://api.search.brave.com')
+    assert.equal(url.pathname, '/res/v1/web/search')
+    assert.equal(url.searchParams.get('q'), braveNoHits.query.original)
+    assert.equal(url.searchParams.get('count'), '8')
+    assert.equal(url.searchParams.get('result_filter'), 'web')
+    assert.equal(url.searchParams.get('safesearch'), 'moderate')
+    assert.equal(init.method, 'GET')
+    assert.equal(init.redirect, 'error')
+    assert.equal(init.headers.Accept, 'application/json')
+    assert.equal(init.headers['X-Subscription-Token'], 'credential')
+    return Response.json(braveNoHits, { status: 200 })
+  }
+  assert.deepEqual(await searchProvider('brave', 'credential', { query: braveNoHits.query.original }, signal()), empty)
+  assert.equal(calls, 1)
+})
+
 test('fixed credentialed endpoints reject redirects without contacting their targets for both adapters', async t => {
   let contacted = 0
   const target = createServer((_req, res) => { contacted++; res.end('{}') })
