@@ -98,6 +98,10 @@ export function activate(context: vscode.ExtensionContext): void {
     context.extensionUri,
     onDidChange => connectSessionBrowser(context, runtimeControl, onDidChange),
     runtimeProgress,
+    sessionId => {
+      const cut = context.workspaceState.get<unknown>(`forkOutlineCut:${sessionId}`);
+      return typeof cut === 'number' && Number.isSafeInteger(cut) && cut >= 0 ? cut : undefined;
+    },
   );
   void runtimeControl.then(() => sessionTree.runtimeReady(), () => sessionTree.runtimeReady(false));
   context.subscriptions.push({
@@ -644,6 +648,7 @@ function configureChatEditor(
       }
       await context.workspaceState.update(key, childId);
       await source.prepareForkChild(childId, initialForkDraft.atSeq);
+      await context.workspaceState.update(`forkOutlineCut:${childId}`, initialForkDraft.atSeq);
       await context.workspaceState.update(`forkInboxPrepared:${childId}`, true);
       await context.workspaceState.update(`provisionalForkTitle:${childId}`, {
         title: `(forked) ${initialForkDraft.sourceTitle}`, atSeq: initialForkDraft.atSeq,

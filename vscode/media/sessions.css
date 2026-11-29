@@ -12,6 +12,28 @@ body { min-width: 0; }
 #status[data-kind='error'] { color: var(--vscode-errorForeground); }
 #status button, .empty button { min-height: 26px; padding: 3px 10px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 2px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); font: inherit; cursor: pointer; }
 #status button:hover, .empty button:hover { background: var(--vscode-button-hoverBackground); }
+.session-row { display: flex; align-items: stretch; }
+.session-row > .session { flex: 1; min-width: 0; padding-left: 2px; }
+.session-toggle { flex: 0 0 24px; align-self: flex-start; height: 26px; border: 0; background: transparent; color: var(--vscode-sideBar-foreground); cursor: pointer; }
+.session-toggle:hover { background: var(--vscode-list-hoverBackground); }
+.session-toggle:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.session-toggle::before { content: ''; display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+.session-toggle[aria-expanded='true']::before { transform: translateY(-1px) rotate(45deg); }
+.session-outline { padding: 0 10px 4px 24px; color: var(--vscode-sideBar-foreground); }
+.session-outline summary { display: flex; align-items: center; gap: 7px; width: fit-content; padding: 3px 5px; color: inherit; font-weight: 400; cursor: pointer; list-style: none; }
+.session-outline summary::-webkit-details-marker { display: none; }
+.session-outline summary::before { content: ''; width: 6px; height: 6px; flex: none; margin: 0 2px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+.session-outline details[open] > summary::before, .session-outline[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
+.session-outline summary:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
+.session-outline :is(summary, button):focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.outline-inherited { margin-left: 12px; }
+.session-outline ul { list-style: none; padding: 0 0 0 16px; margin: 4px 0; }
+.session-outline li { padding: 2px 0; overflow-wrap: anywhere; font-weight: 400; }
+.session-outline li:is([data-level='2'], [data-level='3']) { margin-left: 10px; }
+.session-outline li:is([data-level='4'], [data-level='5'], [data-level='6']) { margin-left: 20px; }
+.session-outline p { color: var(--vscode-descriptionForeground); margin: 4px 12px; }
+.outline-action { margin: 4px 12px; padding: 2px 5px; border: 1px solid var(--vscode-button-border, transparent); color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); font: inherit; cursor: pointer; }
+.outline-action:hover { background: var(--vscode-button-secondaryHoverBackground); }
 #sessions { display: flex; flex-direction: column; min-width: 0; }
 .session { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 6px 10px; border: 0; border-left: 2px solid transparent; color: var(--vscode-sideBar-foreground); background: transparent; text-align: left; font: inherit; cursor: pointer; }
 .session:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }

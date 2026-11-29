@@ -18,6 +18,28 @@ export interface SessionSearchSnapshot<Header> {
   live: boolean
   persisted: boolean
   documents: readonly SearchDocument[]
+  outline?: readonly OutlineEntry[]
+}
+
+export type OutlineEntry =
+  | { kind: 'heading'; seq: number; ordinal: number; depth: number; text: string }
+  | { kind: 'fork'; seq: number }
+
+export interface OutlineRequest {
+  sessionId: string
+  cursor?: string
+  limit?: number
+}
+
+export interface OutlinePage {
+  status: 'ready' | 'indexing' | 'unavailable'
+  entries: readonly OutlineEntry[]
+  inheritedThrough?: number
+  nextCursor?: string
+}
+
+export interface IndexedOutlinePage<Header> extends Omit<OutlinePage, 'status'> {
+  session?: Header
 }
 
 type Range = { from?: number; to?: number }

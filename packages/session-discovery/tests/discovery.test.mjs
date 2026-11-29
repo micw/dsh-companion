@@ -51,3 +51,24 @@ test('discovery scopes before ranking and reports index freshness from dispatch'
   await assert.rejects(f.search({ query: 'x'.repeat(501) }), /Invalid session discovery request/)
   assert.equal(f.calls.length, 1)
 })
+
+test('outline enforces owner and bounds before reading the optional provider', async () => {
+  const signal = new AbortController().signal
+  const invoke = (f, request) => CompanionSessionDiscovery.prototype.outline.call({ ctx: f.ctx }, request, signal)
+  const request = { sessionId: 'session', limit: 100, cursor: 'next' }
+  for (const [kind, allowed] of [[undefined, true], ['guest', true], ['owner', false]]) {
+    const f = fixture(kind, allowed)
+    f.ctx.sessionQuery.readOutline = () => assert.fail('unauthorized outline read')
+    await assert.rejects(invoke(f, request), /not available to this caller/)
+  }
+  const f = fixture('owner')
+  assert.deepEqual(await invoke(f, request), { status: 'unavailable', entries: [] })
+  const ready = { status: 'ready', entries: [{ kind: 'fork', seq: 7 }], inheritedThrough: 6 }
+  f.ctx.sessionQuery.readOutline = (value, abort) => {
+    assert.deepEqual(value, request)
+    assert.equal(abort, signal)
+    return ready
+  }
+  await assert.rejects(invoke(f, { ...request, limit: 101 }), /Invalid session outline request/)
+  assert.deepEqual(await invoke(f, request), ready)
+})

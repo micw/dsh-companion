@@ -1,3 +1,4 @@
+import { readIndexedSessionOutline, type SessionOutlineResult } from './sessionOutline';
 import { compatibleProtocolSchema, modelOverridesSchema, type CompatibleProtocol, type CompatibleModelOverride } from './settingsProtocol';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -1100,6 +1101,17 @@ export class DshSessionBrowser {
       if (session !== undefined) items.push({ ...session, snippet: item.snippet, seq: item.seq, titleMatch: item.type === 'session/title' });
     }
     return { items, hasMore: value.hasMore, indexing: value.indexing };
+  }
+
+  /** Reads indexed outline pages without retaining or activating a Session. */
+  async outline(sessionId: string, signal: AbortSignal, forkCut?: number): Promise<SessionOutlineResult> {
+    if (!this.snapshot().sessions.some(session => session.sessionId === sessionId)) {
+      throw new Error('Session is no longer listed');
+    }
+    const transportSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    return readIndexedSessionOutline(async window => unwrapCanonicalResult(await callCanonicalRemote(
+      this.graph, 'companionSessionDiscovery', 'outline', { sessionId, ...window }, transportSignal,
+    ), 'indexed session outline'), signal, forkCut);
   }
 
   /** Releases the Session-list subscription and canonical Client graph. */
@@ -2250,7 +2262,8 @@ export class DshClient {
     let eventWindowInitialized = false;
     const projectEvents = (): void => {
       try {
-        this.receiveCanonicalWindow(binding.eventSource.getSnapshot(), !eventWindowInitialized);
+        const window = binding.eventSource.getSnapshot();
+        this.receiveCanonicalWindow(window, !eventWindowInitialized);
         eventWindowInitialized = true;
       } catch (error) {
         restoreTrace(this.sessionIdValue, 'event-window-failed', {});

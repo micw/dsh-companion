@@ -41,7 +41,7 @@ test('Session Information explicitly refreshes the DSH-owned title for its bound
 test('the first canonical event window replays its full snapshot before subscribing to deltas', async () => {
   const client = await readFile(new URL('../vscode/src/dshClient.ts', import.meta.url), 'utf8');
   assert.match(client, /let eventWindowInitialized = false/);
-  assert.match(client, /receiveCanonicalWindow\(binding\.eventSource\.getSnapshot\(\), !eventWindowInitialized\)/);
+  assert.match(client, /const window = binding\.eventSource\.getSnapshot\(\);\s*this\.receiveCanonicalWindow\(window, !eventWindowInitialized\)/);
   assert.match(client, /if \(initial\) \{[\s\S]*?replaceCanonicalWindow\(value\.entries, value\.hasMore\)/);
 });
 

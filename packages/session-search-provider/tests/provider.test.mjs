@@ -114,3 +114,34 @@ test('cold startup and revision changes reconcile without opening sessions', asy
   exists = false
   await eventually(() => engine.searchSessions(request), result => result.items.length === 0)
 })
+
+test('outline shows only recorded title revisions and invalidates changed pages', async t => {
+  const ctx = await fixture(t)
+  const engine = ctx.sessionQuery
+  const session = ctx.sessions.create(SessionId('outline'))
+  session.append('user/message', message('Outline prompt'), { surfaceOp: 'append' })
+  session.append('assistant/message', {
+    stream: [], turn: 1, step: 1,
+    message: createAssistantMessage({ source: { provider: 'test', model: 'test' }, content: [
+      { type: 'text', text: 'x'.repeat(33_000) + '\n\n## **After** cap\n\n```\n# Hidden\n```' },
+      { type: 'reasoning', text: '# Private' },
+      { type: 'text', text: 'Setext\n======' },
+    ] }),
+  }, { surfaceOp: 'append' })
+  const title = text => session.append('session/title', { title: text, source: { kind: 'user' }, messageSeqs: [] })
+  title('First title')
+  title('Second title')
+  const request = { sessionId: session.id, limit: 1 }
+  const read = options => engine.readOutline(options, new AbortController().signal)
+  assert.equal((await read(request)).status, 'indexing')
+  const first = await eventually(() => read(request), page => page.status === 'ready')
+  assert.deepEqual(first.entries.map(e => [e.depth, e.text]), [[0, 'First title']])
+  assert.ok(first.nextCursor)
+  const second = await read({ ...request, cursor: first.nextCursor, limit: 100 })
+  assert.deepEqual(second.entries.map(e => [e.ordinal, e.depth, e.text]), [[0, 0, 'Second title']])
+  assert.equal(second.nextCursor, undefined)
+  title('Third title')
+  assert.equal((await read({ ...request, cursor: first.nextCursor })).status, 'indexing')
+  await eventually(() => read(request), page => page.status === 'ready')
+  assert.deepEqual(await read({ ...request, cursor: first.nextCursor }), { status: 'indexing', entries: [] })
+})

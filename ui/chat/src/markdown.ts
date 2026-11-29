@@ -1,6 +1,8 @@
 import MarkdownIt from 'markdown-it';
 import type { Token } from 'markdown-it';
 
+export { markdownHeadings } from '@dsh-companion/markdown-headings';
+
 export interface FileLinkTarget {
   readonly path: string;
   readonly line?: number;

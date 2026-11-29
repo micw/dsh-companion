@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { IndexError, type IndexErrorCode, type SearchPage, type SearchRequest, type SessionSearchSnapshot } from './types.js'
+import { IndexError, type IndexErrorCode, type IndexedOutlinePage, type OutlineRequest, type SearchPage, type SearchRequest, type SessionSearchSnapshot } from './types.js'
 import { workerSource } from './worker.js'
 
 export * from './types.js'
@@ -73,7 +73,12 @@ export class SessionSearchIndex<Header> {
 
   /** Read one committed generation without awaiting dirty work in the queue. */
   query({ signal, ...request }: SearchRequest): Promise<SearchPage<Header>> {
-    return this.#enqueue('query', () => structuredClone(request), signal)
+    return this.#enqueue('query', () => ({ search: structuredClone(request) }), signal)
+  }
+
+  /** Read a bounded outline page on the shared read lane. */
+  outline({ signal, ...request }: OutlineRequest & { signal?: AbortSignal }): Promise<IndexedOutlinePage<Header>> {
+    return this.#enqueue('query', () => ({ outline: structuredClone(request) }), signal)
   }
 
   /** Reject outstanding operations, stop the worker, then remove only its private directory. */

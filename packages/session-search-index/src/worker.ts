@@ -13,16 +13,22 @@ db.exec([
   'PRAGMA journal_mode = DELETE;',
   'PRAGMA temp_store = MEMORY;',
   'CREATE TABLE sessions (id TEXT PRIMARY KEY, header TEXT NOT NULL, cwd TEXT, parent TEXT,',
-  '  created_at REAL NOT NULL, live INTEGER NOT NULL, persisted INTEGER NOT NULL) STRICT;',
+  '  created_at REAL NOT NULL, live INTEGER NOT NULL, persisted INTEGER NOT NULL, outline_revision INTEGER NOT NULL, inherited_through INTEGER) STRICT;',
   'CREATE TABLE documents (rowid INTEGER PRIMARY KEY, session_id TEXT NOT NULL, seq INTEGER NOT NULL,',
   '  time REAL NOT NULL, type TEXT NOT NULL, surface TEXT NOT NULL) STRICT;',
+  'CREATE TABLE outline (session_id TEXT NOT NULL, position INTEGER NOT NULL, seq INTEGER NOT NULL,',
+  '  ordinal INTEGER, depth INTEGER, text TEXT, PRIMARY KEY (session_id, position)) STRICT, WITHOUT ROWID;',
   'CREATE INDEX documents_session ON documents(session_id);',
   "CREATE VIRTUAL TABLE terms USING fts5(text, tokenize='unicode61 remove_diacritics 2');",
 ].join(' '));
 const eraseTerms = db.prepare('DELETE FROM terms WHERE rowid IN (SELECT rowid FROM documents WHERE session_id = ?)');
 const eraseDocs = db.prepare('DELETE FROM documents WHERE session_id = ?');
 const eraseSession = db.prepare('DELETE FROM sessions WHERE id = ?');
-const addSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)');
+const eraseOutline = db.prepare('DELETE FROM outline WHERE session_id = ?');
+const addOutline = db.prepare('INSERT INTO outline VALUES (?, ?, ?, ?, ?, ?)');
+const outlineSession = db.prepare('SELECT header, outline_revision, inherited_through FROM sessions WHERE id = ?');
+const outlinePage = db.prepare('SELECT position, seq, ordinal, depth, text FROM outline WHERE session_id = ? AND position > ? ORDER BY position LIMIT ?');
+const addSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
 const addDocument = db.prepare('INSERT INTO documents(session_id, seq, time, type, surface) VALUES (?, ?, ?, ?, ?)');
 const addTerms = db.prepare('INSERT INTO terms(rowid, text) VALUES (?, ?)');
 const readHeader = db.prepare('SELECT header FROM sessions WHERE id = ?');
@@ -35,10 +41,16 @@ function write(updates) {
     for (const { sessionId, snapshot } of updates) {
       eraseTerms.run(sessionId);
       eraseDocs.run(sessionId);
+      eraseOutline.run(sessionId);
       eraseSession.run(sessionId);
       if (!snapshot) continue;
-      const { header, cwd, parent, createdAt, live, persisted, documents } = snapshot;
-      addSession.run(sessionId, JSON.stringify(header), cwd, parent, createdAt, +live, +persisted);
+      const { header, cwd, parent, createdAt, live, persisted, documents, outline = [] } = snapshot;
+      const fork = outline.findLast(row => row.kind === 'fork');
+      addSession.run(sessionId, JSON.stringify(header), cwd, parent, createdAt, +live, +persisted, revision + 1, fork ? fork.seq - 1 : null);
+      outline.forEach((row, position) => {
+        if (row.kind === 'heading') addOutline.run(sessionId, position, row.seq, row.ordinal, row.depth, row.text);
+        else addOutline.run(sessionId, position, row.seq, null, null, null);
+      });
       for (const { seq, time, type, surface, text } of documents) {
         if (!types.has(type) || !surfaces.has(surface) || typeof text !== 'string' || !text.trim()) continue;
         const { lastInsertRowid } = addDocument.run(sessionId, seq, time, type, surface);
@@ -146,9 +158,33 @@ function search(request) {
   }
   return result;
 }
+function outline(request) {
+  const { sessionId, cursor, limit = 50 } = request;
+  if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 512 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) bad('invalid-request');
+  const session = outlineSession.get(sessionId);
+  let position = -1;
+  const generation = session ? epoch + ':' + session.outline_revision : undefined;
+  const signature = (gen, pos) => sign(JSON.stringify(['outline', sessionId, gen, pos]));
+  if (cursor !== undefined) {
+    if (typeof cursor !== 'string' || cursor.length > 200) bad('invalid-cursor');
+    const parts = cursor.split('.');
+    if (parts.length !== 3 || !/^\d+$/.test(parts[1])) bad('invalid-cursor');
+    position = Number(parts[1]);
+    if (!Number.isSafeInteger(position) || parts[2] !== signature(parts[0], position)) bad('invalid-cursor');
+    if (parts[0] !== generation) bad('stale-cursor');
+  }
+  if (!session) return { entries: [] };
+  const rows = outlinePage.all(sessionId, position, limit + 1);
+  const entries = rows.slice(0, limit).map(({ seq, ordinal, depth, text }) =>
+    depth === null ? { kind: 'fork', seq } : { kind: 'heading', seq, ordinal, depth, text });
+  const next = rows.length > limit ? rows[limit - 1].position : undefined;
+  return { entries, session: JSON.parse(session.header),
+    ...(session.inherited_through === null ? {} : { inheritedThrough: session.inherited_through }),
+    ...(next === undefined ? {} : { nextCursor: generation + '.' + next + '.' + signature(generation, next) }) };
+}
 parentPort.on('message', ({ kind, data }) => {
   try {
-    const result = kind === 'write' ? write(data) : search(data);
+    const result = kind === 'write' ? write(data) : data.outline ? outline(data.outline) : search(data.search);
     parentPort.postMessage({ ok: true, result });
   } catch (error) {
     const code = ['invalid-request', 'invalid-cursor', 'stale-cursor'].includes(error.code) ? error.code : 'unavailable';

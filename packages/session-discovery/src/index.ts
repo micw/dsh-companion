@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 
-import type { DiscoveryRequest, DiscoveryItem, DiscoveryPage } from './types.js'
+import type { DiscoveryRequest, DiscoveryItem, DiscoveryPage, OutlineRequest, OutlinePage } from './types.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { companionSessionDiscovery: CompanionSessionDiscovery }
@@ -11,19 +11,41 @@ declare module '@deepseek-ai/cordis' {
 
 const LIMIT = 40
 
+function requireOwner(ctx: Context, signal: AbortSignal) {
+  if (ctx.invocation?.peer.principal.kind !== 'owner' || !ctx.remoteAccess.allows({ kind: 'global' })) {
+    throw new Error('Session discovery is not available to this caller')
+  }
+  signal.throwIfAborted()
+}
+
 /** Owner-only display search; the Companion provider determines the searchable corpus. */
 export class CompanionSessionDiscovery extends TypertRemoteService {
   static inject = ['sessionQuery', 'remoteAccess']
 
   constructor(ctx: Context) { super(ctx, 'companionSessionDiscovery') }
 
+  @Remote('outline')
+  async outline(request: OutlineRequest, signal: AbortSignal): Promise<OutlinePage> {
+    requireOwner(this.ctx, signal)
+    const { sessionId, cursor, limit } = request ?? {}
+    if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 512
+      || (cursor !== undefined && (typeof cursor !== 'string' || cursor.length === 0 || cursor.length > 200))
+      || (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100))) {
+      throw new Error('Invalid session outline request')
+    }
+    const provider = this.ctx.sessionQuery
+    if (!('readOutline' in provider) || typeof provider.readOutline !== 'function') {
+      return { status: 'unavailable', entries: [] }
+    }
+    const page: OutlinePage = await provider.readOutline({ sessionId,
+      ...(cursor === undefined ? {} : { cursor }), ...(limit === undefined ? {} : { limit }) }, signal)
+    signal.throwIfAborted()
+    return page
+  }
+
   @Remote('search')
   async search(request: DiscoveryRequest, signal: AbortSignal): Promise<DiscoveryPage> {
-    // Do not let calls without a verified owner rank or observe any corpus data.
-    if (this.ctx.invocation?.peer.principal.kind !== 'owner' || !this.ctx.remoteAccess.allows({ kind: 'global' })) {
-      throw new Error('Session discovery is not available to this caller')
-    }
-    signal.throwIfAborted()
+    requireOwner(this.ctx, signal)
     const query = request?.query
     const workspace = request?.workspace
     if (typeof query !== 'string' || query.trim() === '' || query.length > 500

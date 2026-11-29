@@ -50,7 +50,7 @@
     "@deepseek-ai/dsh-session-query": "link:../../../deepseek-harness/packages/session-query/session-query",
     "@deepseek-ai/dsh-api-remote-access": "link:../../../deepseek-harness/packages/api/remote-access"
   },
-  "dependencies": { "zod": "4.6.6" },
+  "dependencies": { "@dsh-companion/session-search-index": "workspace:*", "zod": "4.6.6" },
   "engines": {
     "node": ">=24.9.0"
   }

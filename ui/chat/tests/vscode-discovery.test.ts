@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 const script = readFileSync(new URL('../../../vscode/media/sessions.js', import.meta.url), 'utf8');
 
 test('VS Code discovery displays current and matched titles, freshness, and ignores prior workspace results', () => {
-    const dom = new JSDOM('<input id="search"><input type="checkbox" id="all-workspaces"><div id="status"></div><main id="sessions"></main>', { runScripts: 'outside-only' });
+    const dom = new JSDOM('<input id="search"><input type="checkbox" id="all-workspaces"><div id="status"></div><main id="sessions"></main><details id="outline"><details id="outline-inherited"><ul id="outline-inherited-items"></ul></details><ul id="outline-items"></ul><p id="outline-empty"></p></details>', { runScripts: 'outside-only' });
     const {window} = dom;
     const messages: Record<string, unknown>[] = [];
     Reflect.set(window, 'acquireVsCodeApi', () => ({postMessage: (message: Record<string, unknown>) => messages.push(message)}));

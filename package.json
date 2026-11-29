@@ -7,7 +7,7 @@
   "packageManager": "pnpm@11.28.5",
   "scripts": {
     "build": "pnpm run build:ui && pnpm --filter './packages/**' run build && pnpm --filter dsh-companion-vscode compile",
-    "build:ui": "pnpm --filter @dsh-companion/chat-ui build",
+    "build:ui": "pnpm --filter @dsh-companion/chat-ui... build",
     "test:ui": "pnpm --filter @dsh-companion/chat-ui check && pnpm --filter @dsh-companion/chat-ui test",
     "watch": "pnpm --filter dsh-companion-vscode watch",
     "build:remote": "pnpm run build:ui && pnpm --filter @dsh-companion/gateway build && pnpm --filter @dsh-companion/pwa build && pnpm --filter @dsh-companion/runtime-connector build",

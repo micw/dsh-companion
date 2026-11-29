@@ -7,10 +7,14 @@ import { basename } from 'node:path';
 import { sessionWorkspaceKind } from './sessionWorkspace';
 import { RuntimeProgress, runtimePhaseText } from './runtimeProgress';
 
-type SidebarMessage =
-  | { readonly type: 'ready' | 'newChat' | 'refresh' }
-  | { readonly type: 'openSession'; readonly sessionId: string }
-  | { readonly type: 'search'; readonly query: string; readonly requestId: number; readonly allWorkspaces: boolean };
+interface SidebarMessage {
+  readonly type: 'ready' | 'newChat' | 'refresh' | 'openSession' | 'search' | 'outlineExpanded';
+  readonly expanded?: boolean;
+  readonly sessionId?: string;
+  readonly query?: string;
+  readonly requestId?: number;
+  readonly allWorkspaces?: boolean;
+}
 
 /** Supplies the DSH-backed Session list and full-text search inside a sidebar Webview. */
 export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -19,6 +23,7 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
   private view: vscode.WebviewView | undefined;
   private receive: vscode.Disposable | undefined;
   private activeSessionId: string | undefined;
+  private readonly outlineRequests = new Map<string, { requestId: number; controller: AbortController }>();
   private searchRequest = 0;
   private searchController: AbortController | undefined;
   private refreshQueued = false;
@@ -34,6 +39,7 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     private readonly extensionUri: vscode.Uri,
     private readonly connect: (onDidChange: () => void) => Promise<DshSessionBrowser>,
     private readonly runtimeProgress?: RuntimeProgress,
+    private readonly forkCut?: (sessionId: string) => number | undefined,
   ) {
     this.unsubscribeProgress = runtimeProgress?.subscribe(phase => {
       if (this.runtimePending && this.browser === undefined && !this.disposed) {
@@ -54,6 +60,7 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
   /** Configures the sidebar surface and starts its list-only canonical Client graph. */
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
+    this.cancelOutlines();
     const mediaRoot = vscode.Uri.joinPath(this.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: [mediaRoot] };
     view.webview.html = sidebarHtml(
@@ -65,19 +72,39 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     this.receive = view.webview.onDidReceiveMessage((value: unknown) => {
       const message = parseSidebarMessage(value);
       if (message === undefined) return;
-      if (message.type === 'ready') void this.publish();
+      if (message.type === 'ready') {
+        this.cancelOutlines();
+        void this.publish();
+      }
+      if (message.type === 'outlineExpanded') {
+        const { sessionId, requestId, expanded } = message;
+        if (expanded) void this.loadOutline(sessionId!, requestId!);
+        else {
+          const pending = this.outlineRequests.get(sessionId!);
+          if (pending !== undefined && pending.requestId === requestId) {
+            pending.controller.abort();
+            this.outlineRequests.delete(sessionId!);
+          }
+        }
+      }
       if (message.type === 'newChat') void vscode.commands.executeCommand('dshCompanion.newChatEditor');
       if (message.type === 'refresh') void this.refresh().catch(() => {});
-      if (message.type === 'openSession') {
+      if (message.type === 'openSession' && message.sessionId !== undefined) {
         void vscode.commands.executeCommand('dshCompanion.openSession', message.sessionId);
       }
-      if (message.type === 'search') void this.search(message.query, message.requestId, message.allWorkspaces);
+      if (message.type === 'search' && message.query !== undefined) void this.search(message.query, message.requestId!, message.allWorkspaces!);
+    });
+    const visibility = view.onDidChangeVisibility(() => {
+      if (this.view === view && !view.visible) this.cancelOutlines();
     });
     view.onDidDispose(() => {
+      visibility.dispose();
+      if (this.view !== view) return;
       this.receive?.dispose();
       this.receive = undefined;
       this.view = undefined;
       this.searchController?.abort();
+      this.cancelOutlines();
     });
     void this.publish();
   }
@@ -117,6 +144,33 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     void this.publish();
   }
 
+  private cancelOutlines(): void {
+    for (const { controller } of this.outlineRequests.values()) controller.abort();
+    this.outlineRequests.clear();
+  }
+
+  private async loadOutline(sessionId: string, requestId: number): Promise<void> {
+    const send = (value: object) => this.post({ type: 'outline', sessionId, requestId, ...value });
+    this.outlineRequests.get(sessionId)?.controller.abort();
+    this.outlineRequests.delete(sessionId);
+    if (this.outlineRequests.size >= 4) {
+      send({ phase: 'busy' });
+      return;
+    }
+    const controller = new AbortController();
+    this.outlineRequests.set(sessionId, { requestId, controller });
+    try {
+      const browser = await this.ensureBrowser();
+      controller.signal.throwIfAborted();
+      const result = await browser.outline(sessionId, controller.signal, this.forkCut?.(sessionId));
+      if (!controller.signal.aborted) send(result);
+    } catch {
+      if (!controller.signal.aborted) send({ phase: 'error' });
+    } finally {
+      if (this.outlineRequests.get(sessionId)?.controller === controller) this.outlineRequests.delete(sessionId);
+    }
+  }
+
   /** Focuses the persistent sidebar search field. */
   focusSearch(): void {
     this.post({ type: 'focusSearch' });
@@ -127,6 +181,7 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     if (this.disposed) return;
     this.disposed = true;
     this.searchController?.abort();
+    this.cancelOutlines();
     this.receive?.dispose();
     this.unsubscribeProgress();
     this.workspaceChange.dispose();
@@ -172,7 +227,7 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
       const result = await this.withViewProgress(() => browser.search(query, allWorkspaces ? undefined : vscode.workspace.workspaceFolders?.map(folder => folder.uri.fsPath) ?? [], controller.signal));
       if (request !== this.searchRequest || controller.signal.aborted) return;
       this.post({ type: 'searchResults', query, requestId, ...result, items: result.items.map(item => this.withWorkspace(item)) });
-    } catch {
+    } catch (error) {
       if (request !== this.searchRequest || controller.signal.aborted) return;
       this.post({
         type: 'searchFailed', query, requestId,
@@ -228,8 +283,16 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
 function parseSidebarMessage(value: unknown): SidebarMessage | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const type = Reflect.get(value, 'type');
-  if (!['ready', 'newChat', 'refresh', 'openSession', 'search'].includes(String(type))) return undefined;
+  if (!['ready', 'newChat', 'refresh', 'openSession', 'search', 'outlineExpanded'].includes(String(type))) return undefined;
   const keys = Object.keys(value);
+  if (type === 'outlineExpanded') {
+    const expanded = Reflect.get(value, 'expanded');
+    const sessionId = Reflect.get(value, 'sessionId');
+    const requestId = Reflect.get(value, 'requestId');
+    return keys.length === 4 && typeof expanded === 'boolean' && typeof sessionId === 'string'
+      && sessionId.length > 0 && sessionId.length <= 256 && typeof requestId === 'number'
+      && Number.isSafeInteger(requestId) && requestId > 0 ? { type, expanded, sessionId, requestId } : undefined;
+  }
   if (type === 'openSession') {
     const sessionId = Reflect.get(value, 'sessionId');
     return keys.length === 2 && typeof sessionId === 'string' && sessionId.length > 0

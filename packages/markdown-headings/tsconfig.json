@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "target": "ES2023", "lib": ["ES2023"], "types": [], "module": "NodeNext", "strict": true, "verbatimModuleSyntax": true, "rootDir": "src", "outDir": "lib", "declaration": true, "skipLibCheck": true },
+  "include": ["src/**/*.ts"]
+}

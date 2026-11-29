@@ -9,9 +9,137 @@ let searchResults;
 let searchError;
 let searchTimer;
 let requestId = 0;
+const outlines = new Map();
+let outlineRequest = 0;
+
+function outlineRow(sessionId) {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'session-toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+  const body = document.createElement('div');
+  body.className = 'session-outline';
+  body.hidden = true;
+  const outline = { toggle, body, requestId: 0 };
+  const request = expanded => vscode.postMessage({ type: 'outlineExpanded', sessionId, expanded, requestId: outline.requestId });
+  outline.start = () => {
+    outline.requestId = ++outlineRequest;
+    renderOutlineStatus(outline, 'Loading outline…');
+    request(true);
+  };
+  outline.cancel = () => {
+    if (outline.requestId !== 0) request(false);
+    outline.requestId = 0;
+  };
+  toggle.addEventListener('click', () => {
+    if (outlines.get(sessionId) !== outline) return;
+    body.hidden = !body.hidden;
+    toggle.setAttribute('aria-expanded', String(!body.hidden));
+    if (!body.hidden) outline.start();
+    else {
+      outline.cancel();
+      body.replaceChildren();
+    }
+  });
+  return outline;
+}
+
+function renderOutlineStatus(outline, text, retry = false) {
+  const status = document.createElement('p');
+  status.className = 'outline-status';
+  status.setAttribute('role', 'status');
+  status.textContent = text;
+  outline.body.replaceChildren(status);
+  if (retry) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'outline-action';
+    button.textContent = 'Retry';
+    button.addEventListener('click', outline.start);
+    outline.body.append(button);
+  }
+}
+
+function renderOutline(data) {
+  const outline = outlines.get(data.sessionId);
+  if (!outline || outline.body.hidden || data.requestId !== outline.requestId) return;
+  const unavailable = { busy: 'Other outlines are loading.', error: 'Could not load outline.',
+    indexing: 'Outline is still indexing.', unavailable: 'Outline is unavailable for this session.' };
+  if (Object.hasOwn(unavailable, data.phase)) {
+    renderOutlineStatus(outline, unavailable[data.phase], true);
+    return;
+  }
+  const isItem = item => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string'
+    && Number.isInteger(item.level) && item.level >= 0 && item.level <= 6;
+  if (!['complete', 'partial'].includes(data.phase) || typeof data.fork !== 'boolean'
+    || !Array.isArray(data.current) || !data.current.every(isItem)
+    || !Array.isArray(data.inherited) || !data.inherited.every(isItem)) return;
+  const count = data.inherited.length + data.current.length;
+  if (data.phase === 'partial') renderOutlineStatus(outline, 'Partial outline: some history could not be loaded.', true);
+  else if (count === 0 && !data.fork) renderOutlineStatus(outline, 'No recorded titles for this session.');
+  else outline.body.replaceChildren();
+  if (data.fork) {
+    const inherited = document.createElement('details');
+    inherited.className = 'outline-inherited';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Inherited history from the source session';
+    inherited.append(summary);
+    if (data.inherited.length > 0) {
+      inherited.addEventListener('toggle', () => {
+        if (inherited.open && inherited.children.length === 1) appendOutlineItems(inherited, data.inherited);
+      });
+    } else {
+      const empty = document.createElement('p');
+      empty.textContent = 'No recorded titles before the fork.';
+      inherited.append(empty);
+    }
+    outline.body.append(inherited);
+    const label = document.createElement('p');
+    label.className = 'outline-status';
+    label.textContent = data.current.length ? 'After the fork' : 'No recorded titles after the fork.';
+    outline.body.append(label);
+  }
+  if (data.current.length > 0) appendOutlineItems(outline.body, data.current);
+}
+
+function appendOutlineItems(container, items) {
+  const list = document.createElement('ul');
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'outline-action';
+  let rendered = 0;
+  const appendBatch = () => {
+    const end = Math.min(rendered + 100, items.length);
+    for (; rendered < end; rendered++) {
+      const item = items[rendered];
+      const row = document.createElement('li');
+      row.dataset.level = String(item.level);
+      row.textContent = item.text;
+      list.append(row);
+    }
+    more.hidden = rendered === items.length;
+    more.textContent = `Show more (${items.length - rendered} remaining)`;
+  };
+  more.addEventListener('click', appendBatch);
+  container.append(list, more);
+  appendBatch();
+}
+
+function pruneOutlines(items = []) {
+  const visible = new Set(items.map(item => item.sessionId));
+  for (const [id, outline] of outlines) {
+    if (visible.has(id)) continue;
+    outline.cancel();
+    outlines.delete(id);
+  }
+}
 
 window.addEventListener('message', ({ data }) => {
   if (!isRecord(data) || typeof data.type !== 'string') return;
+  if (data.type === 'outline') {
+    renderOutline(data);
+    return;
+  }
   if (data.type === 'status') {
     if (!['connecting', 'refreshing', 'error'].includes(data.phase) || typeof data.text !== 'string') return;
     renderStatus(data.phase, data.text);
@@ -70,7 +198,8 @@ search.addEventListener('input', () => {
   searchResults = undefined;
   searchError = undefined;
   if (query === '') {
-    dispatchSearch('');
+    searchResults = undefined;
+    dispatchSearch(query);
     render();
     return;
   }
@@ -132,6 +261,7 @@ function visibleSessions(items) {
 }
 
 function renderRows(items, searching) {
+  pruneOutlines(items);
   for (const item of items) {
     const row = document.createElement('button');
     row.type = 'button';
@@ -164,11 +294,20 @@ function renderRows(items, searching) {
       row.title += `\nRaw event #${item.seq}. Opens the Session without jumping to the event.`;
       row.append(snippet);
     }
-    sessions.append(row);
+    const group = document.createElement('div');
+    const disclosure = outlines.get(item.sessionId) ?? outlineRow(item.sessionId);
+    outlines.set(item.sessionId, disclosure);
+    disclosure.toggle.setAttribute('aria-label', `Toggle outline for ${item.title}`);
+    const header = document.createElement('div');
+    header.className = 'session-row';
+    header.append(disclosure.toggle, row);
+    group.append(header, disclosure.body);
+    sessions.append(group);
   }
 }
 
 function renderStatus(kind, text) {
+  pruneOutlines();
   sessions.replaceChildren();
   status.replaceChildren();
   status.hidden = false;

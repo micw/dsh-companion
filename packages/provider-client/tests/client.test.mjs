@@ -60,6 +60,7 @@ test('emits a self-registering lazy-CJS browser artifact with codecs inlined', a
   assert.match(bundle, /companionProviderAccounts\/refresh/u)
   assert.match(bundle, /companionSessionTitle\/refreshTitle/u)
   assert.match(bundle, /companionSessionDiscovery\/search/u)
+  assert.match(bundle, /companionSessionDiscovery\/outline/u)
   assert.match(bundle, /companionWebSearch\/manage/u)
   assert.match(bundle, /companionImages\/manage/u)
   assert.doesNotMatch(bundle, /^import\s/mu)

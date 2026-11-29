@@ -74,9 +74,9 @@ function fixture({ prepare, persist } = {}) {
 test('fork activation persists and isolates the child before configuring exactly one queued initial prompt', async () => {
   const f = fixture();
   await f.activate();
-  assert.deepEqual(f.events.slice(0, 4), [
+  assert.deepEqual(f.events.slice(0, 5), [
     ['fork', 12], ['persist', 'forkDraftChild:draft-1', 'child-1'],
-    ['prepare', 'child-1', 12], ['persist', 'forkInboxPrepared:child-1', true],
+    ['prepare', 'child-1', 12], ['persist', 'forkOutlineCut:child-1', 12], ['persist', 'forkInboxPrepared:child-1', true],
   ]);
   assert.equal(f.events.at(-1)[0], 'configure');
   assert.equal(f.configurations.length, 1);
@@ -96,6 +96,7 @@ test('failed preparation sends no prompt and retry reuses the same persisted chi
   await f.activate();
   assert.equal(f.storage.get('forkDraftChild:draft-1'), 'child-1');
   assert.equal(f.storage.has('forkInboxPrepared:child-1'), false);
+  assert.equal(f.storage.has('forkOutlineCut:child-1'), false);
   assert.equal(f.configurations.length, 0);
   assert.ok(f.posts.some(post => post.type === 'submissionFailed' && post.requestId === message.requestId));
   f.assertSourceUnchanged();
@@ -111,9 +112,9 @@ test('a restored unprepared candidate is prepared again without forking a second
   f.storage.set('forkDraftChild:draft-1', 'child-1');
   await f.activate();
   assert.equal(f.events.some(event => event[0] === 'fork'), false);
-  assert.deepEqual(f.events.slice(0, 3), [
+  assert.deepEqual(f.events.slice(0, 4), [
     ['persist', 'forkDraftChild:draft-1', 'child-1'], ['prepare', 'child-1', 12],
-    ['persist', 'forkInboxPrepared:child-1', true],
+    ['persist', 'forkOutlineCut:child-1', 12], ['persist', 'forkInboxPrepared:child-1', true],
   ]);
   assert.equal(f.configurations.length, 1);
   assert.equal(f.configurations[0][5], 'child-1');

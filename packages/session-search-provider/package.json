@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@dsh-companion/markdown-headings": "workspace:*",
     "@dsh-companion/session-search-index": "workspace:*"
   },
   "peerDependencies": {

@@ -45,6 +45,7 @@ async function providerHarness(t) {
   t.after(() => provider.dispose());
   provider.resolveWebviewView({
     onDidDispose() {},
+    onDidChangeVisibility() { return disposable; },
     webview: {
       cspSource: 'mock', asWebviewUri: value => value,
       onDidReceiveMessage: listener => { receive = listener; return disposable; },
@@ -114,13 +115,14 @@ function uiHarness() {
     listeners = new Map(); classList = { toggle() {} }; ownText = '';
     set textContent(value) { this.ownText = value; this.children = []; }
     get textContent() { return this.ownText + this.children.map(child => child.textContent).join(''); }
+    setAttribute() {}
     addEventListener(type, listener) { this.listeners.set(type, listener); }
     emit(type) { this.listeners.get(type)?.(); }
     replaceChildren(...children) { this.ownText = ''; this.children = children; }
     append(...children) { this.children.push(...children); }
     querySelectorAll() { return this.children.filter(child => child.className?.split(' ').includes('session')); }
   }
-  const elements = new Map(['search', 'all-workspaces', 'status', 'sessions'].map(id => [id, new Element()]));
+  const elements = new Map(['search', 'all-workspaces', 'status', 'sessions', 'outline', 'outline-inherited', 'outline-inherited-items', 'outline-items', 'outline-empty'].map(id => [id, new Element()]));
   const messages = []; let receive; let timer;
   vm.runInNewContext(uiSource, {
     acquireVsCodeApi: () => ({ postMessage: message => messages.push(message) }),

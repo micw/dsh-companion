@@ -7,7 +7,8 @@ import SessionQueryEngine, {
   type Config, type SessionRecord, type SessionEventSearchHit, type SessionEventSearchRequest,
   type SessionSearchExecContext, type SessionSearchRequest, type SessionQueryErrorCode,
 } from '@deepseek-ai/dsh-session-query'
-import { createSessionSearchIndex, IndexError } from '@dsh-companion/session-search-index'
+import { createSessionSearchIndex, IndexError, type OutlinePage, type OutlineRequest } from '@dsh-companion/session-search-index'
+import { outlineEntries } from './outline.js'
 import { indexedTypes, slimDocuments } from './documents.js'
 import { DetailSearch, metadataFilters, normalizeSearch, checkAbort } from './detail.js'
 import { setImmediate } from 'node:timers/promises'
@@ -26,6 +27,7 @@ export default class CompanionSessionQueryEngine extends SessionQueryEngine {
   private cold = new Map<SessionId, SessionPersistenceSnapshot>()
   private coldIdentity: symbol | undefined
   private readonly dirty = new Set<SessionId>()
+  private updatingLive: SessionId | undefined
   private timer: NodeJS.Timeout | undefined
   private timerDue = 0
   private running: Promise<void> | undefined
@@ -49,7 +51,7 @@ export default class CompanionSessionQueryEngine extends SessionQueryEngine {
     }
     host.on('session/created', mark)
     host.on('session/event', (session, event) => {
-      if (indexedTypes.some(type => type === event.type) || typeof event.surfaceOp === 'object') mark(session)
+      if (event.type === 'session/end-seed' || indexedTypes.some(type => type === event.type) || typeof event.surfaceOp === 'object') mark(session)
     })
     host.on('session/disposed', mark)
     host.effect(() => {
@@ -66,6 +68,43 @@ export default class CompanionSessionQueryEngine extends SessionQueryEngine {
   /** Report whether discovery results may still be catching up with canonical history. */
   searchStatus(): { indexing: boolean } {
     return { indexing: !this.populated || this.listingFailed || this.failed.size > 0 || this.running !== undefined || this.dirty.size > 0 }
+  }
+
+  /** Never load history here: this reads only a committed, per-session SQLite projection. */
+  async readOutline(request: OutlineRequest, signal: AbortSignal): Promise<OutlinePage> {
+    signal = AbortSignal.any([signal, this.shutdown.signal])
+    checkAbort(signal)
+    const id = SessionId(request.sessionId)
+    const indexing = { status: 'indexing', entries: [] } as const
+    const unavailable = { status: 'unavailable', entries: [] } as const
+    const freshness = () => {
+      const live = this.host.sessions.get(id)
+      const stored = this.cold.get(id)
+      const known = this.known.get(id)
+      if (this.failed.has(id)) return 'unavailable'
+      if (this.dirty.has(id) || this.updatingLive === id) return 'indexing'
+      if (live !== undefined) return known?.live === live ? 'ready' : 'indexing'
+      if (!this.populated || this.listingFailed || this.coldIdentity !== this.host.get('sessionPersistence')?.identity) return 'indexing'
+      if (stored === undefined) return 'unavailable'
+      if (stored.formatStatus === 'migration-required') return 'unavailable'
+      return known !== undefined && known.live === undefined && known.revision === stored.revision ? 'ready' : 'indexing'
+    }
+    const before = freshness()
+    if (before !== 'ready') return before === 'indexing' ? indexing : unavailable
+    const snapshot = this.known.get(id)
+    try {
+      const { session, entries, inheritedThrough, nextCursor } = await this.index.outline({ ...request, signal })
+      checkAbort(signal)
+      if (freshness() !== 'ready' || this.known.get(id) !== snapshot) return indexing
+      if (session === undefined) return unavailable
+      return { status: 'ready', entries,
+        ...(inheritedThrough === undefined ? {} : { inheritedThrough }),
+        ...(nextCursor === undefined ? {} : { nextCursor }) }
+    } catch (error) {
+      checkAbort(signal)
+      if (error instanceof IndexError && (error.code === 'stale-cursor' || error.code === 'busy')) return indexing
+      return unavailable
+    }
   }
 
   override async searchSessions(request: SessionSearchRequest, exec?: SessionSearchExecContext) {
@@ -214,49 +253,54 @@ export default class CompanionSessionQueryEngine extends SessionQueryEngine {
 
   private async drainLive(signal: AbortSignal) {
     const dirty = [...this.dirty]
-    this.dirty.clear()
     for (const id of dirty) {
-      signal.throwIfAborted()
-      const live = this.host.sessions.get(id)
-      const known = this.known.get(id)
-      if (live === undefined) {
-        if (known?.live !== undefined) {
-          await this.index.remove(id)
-          this.known.delete(id)
-          this.nextListing = 0
-        }
-        continue
-      }
-      const persisted = this.cold.has(id)
-      if (known?.live === live && known.seq === live.seq && known.persisted === persisted) continue
+      this.dirty.delete(id)
+      this.updatingLive = id
       try {
-        const observation = await this.observeSession(id, { projectionMode: 'none', signal })
-        try {
-          if (observation.source !== 'live' || this.host.sessions.get(id) !== live) continue
-          const stored = this.cold.get(id)
-          if (stored !== undefined) assertSessionHeadersCompatible(observation.header, stored.header)
-          await this.replace({ header: observation.header, live: true, persisted, formatStatus: 'current' }, observation.events)
-          this.known.set(id, { live, seq: observation.cursor + 1, persisted })
-          this.failed.delete(id)
-        } finally {
-          observation[Symbol.dispose]()
-        }
-      } catch {
         signal.throwIfAborted()
-        if (this.known.has(id)) {
-          await this.index.remove(id)
-          this.known.delete(id)
+        const live = this.host.sessions.get(id)
+        const known = this.known.get(id)
+        if (live === undefined) {
+          if (known?.live !== undefined) {
+            await this.index.remove(id)
+            this.known.delete(id)
+            this.nextListing = 0
+          }
+          continue
         }
-        this.failed.add(id)
-        this.host.logger.warn('Companion session search could not index a live session')
+        const persisted = this.cold.has(id)
+        if (known?.live === live && known.seq === live.seq && known.persisted === persisted) continue
+        try {
+          const observation = await this.observeSession(id, { projectionMode: 'none', signal })
+          try {
+            if (observation.source !== 'live' || this.host.sessions.get(id) !== live) continue
+            const stored = this.cold.get(id)
+            if (stored !== undefined) assertSessionHeadersCompatible(observation.header, stored.header)
+            await this.replace({ header: observation.header, live: true, persisted, formatStatus: 'current' }, observation.events)
+            this.known.set(id, { live, seq: observation.cursor + 1, persisted })
+            this.failed.delete(id)
+          } finally {
+            observation[Symbol.dispose]()
+          }
+        } catch {
+          signal.throwIfAborted()
+          if (this.known.has(id)) {
+            await this.index.remove(id)
+            this.known.delete(id)
+          }
+          this.failed.add(id)
+          this.host.logger.warn('Companion session search could not index a live session')
+        }
+        await setImmediate()
+      } finally {
+        this.updatingLive = undefined
       }
-      await setImmediate()
     }
   }
 
   private replace(record: SessionRecord, events: Parameters<typeof slimDocuments>[1]) {
     const { header, live, persisted } = record
     return this.index.replace({ sessionId: header.id, header: record, live, persisted, createdAt: header.createdAt,
-      cwd: header.cwd ?? null, parent: header.parentSession ?? null, documents: slimDocuments(header.id, events) })
+      cwd: header.cwd ?? null, parent: header.parentSession ?? null, outline: outlineEntries(events), documents: slimDocuments(header.id, events) })
   }
 }
