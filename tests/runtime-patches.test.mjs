@@ -40,7 +40,24 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
     'reuse-unchanged-live-search-observations',
     'search-api-lookahead',
     'explicit-title-refresh-route',
+    'bash-sandbox-context',
   ]);
+});
+
+test('Bash sandbox context uses executor facts in the owning renderers without changing policy or persistence', async () => {
+  const manifest = await loadUpstreamManifest();
+  const { patch, text } = await patchText(manifest, 'bash-sandbox-context');
+  assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-tool-bash']);
+  assert.match(text, /sandboxContextMarker\(result\.sandbox\)/u);
+  assert.match(text, /sandboxContextMarker\(sandbox\)/u);
+  assert.match(text, /\[sandbox: mode=\$\{sandbox\.mode\}\]/u);
+  assert.match(text, /\[sandbox: context not reported\]/u);
+  assert.match(text, /REAL Loader composition logs exactly the sandbox context seen by the model/u);
+  assert.match(text, /EACCES: optional configuration unavailable/u);
+  const changedPaths = [...text.matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gmu)].map((match) => match[2]);
+  assert.ok(changedPaths.length > 0);
+  assert.ok(changedPaths.every((path) => path.startsWith('packages/shell/tool-bash/')));
+  assert.ok(!changedPaths.some((path) => path.endsWith('src/index.ts')));
 });
 
 test('the Node Client patch stays outside DSH Agent and Session ownership', async () => {

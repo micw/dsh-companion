@@ -1,0 +1,825 @@
+diff --git a/packages/shell/tool-bash/README.i18n.yaml b/packages/shell/tool-bash/README.i18n.yaml
+index 5802f193d9..2452b2095b 100644
+--- a/packages/shell/tool-bash/README.i18n.yaml
++++ b/packages/shell/tool-bash/README.i18n.yaml
+@@ -30,8 +30,8 @@
+   en: 5eef538028ca60d6
+   zh: dc1c8ec24c81d2ca
+ /deepseek-ai-dsh-tool-bash/use-this-package/sandboxed-execution-and-escalation:
+-  en: 472beeb895ca46cf
+-  zh: ba110c9f62f7d5b8
++  en: 35535d609d76384c
++  zh: 309202e1be30fbd3
+ /deepseek-ai-dsh-tool-bash/use-this-package/what-can-go-wrong:
+   en: cc9a6cc87468d73a
+   zh: aaa94162ef9de2f0
+@@ -87,11 +87,11 @@
+   en: d83f1f25a3719c54
+   zh: 445ca808e28dc936
+ /deepseek-ai-dsh-tool-bash/model-experience/foreground-result/what-the-model-sees:
+-  en: 1cf435133078b803
+-  zh: 3e7eb766a62b7e77
++  en: ba600f88324e8f2a
++  zh: ee717863c79356b1
+ /deepseek-ai-dsh-tool-bash/model-experience/foreground-result/token-effect:
+-  en: b2018adbda15b8a7
+-  zh: 79521073a45c7f80
++  en: c27d9d74a6771451
++  zh: 034dd892ced2e4c1
+ /deepseek-ai-dsh-tool-bash/model-experience/foreground-result/kv-cache-effect:
+   en: f5d5f97a153f7c70
+   zh: 31911b4f3506d6c8
+diff --git a/packages/shell/tool-bash/README.md b/packages/shell/tool-bash/README.md
+index 357fe0a610..b7a5985dcf 100644
+--- a/packages/shell/tool-bash/README.md
++++ b/packages/shell/tool-bash/README.md
+@@ -65,6 +65,8 @@ With a job registry composed, a foreground command is registered with `ctx.jobs`
+ 
+ ### Sandboxed execution and escalation
+ 
++Completed foreground results, promoted output reads, and settled Bash job details include `[sandbox: mode=<mode>]` from the executor's execution-local facts, including when no denial occurred. Missing executor metadata is reported as `[sandbox: context not reported]`, not unrestricted access. The mode marker neither diagnoses command errors nor requests approval; existing denial and escalation notices remain separate. An immediate background acknowledgement only confirms admission and has no execution facts yet; running generic job reads may likewise precede settlement. Consult `job_output` after completion for the reported mode. No marker promises access to every path or replaces the configured allowlist and operating-system permissions.
++
+ When the mounted executor confines commands (for example `dsh-bash-sandbox`), a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]` — a policy denial, not a command failure. The model may then retry the exact same command once in the same turn with `sandbox_permissions` (the narrowest wider mode that suffices) and a one-sentence `justification`; the approval prompt raised by that retry is how the user consents. Request wider access only after a real denial; a rejected escalation is final for that command. Repeating the current mode runs without approval, while a narrower target fails before execution. Without `sandbox_permissions`, `justification` may be omitted, empty, or whitespace-only; a non-empty reason without a mode is rejected. Repeating the effective mode also permits an omitted or blank reason. A different requested mode requires a non-empty reason; widening still requires approval.
+ 
+ ### What can go wrong
+@@ -165,11 +167,11 @@ Prefix-stable while visibility, background support, and executor sandbox capabil
+ 
+ #### What the model sees
+ 
+-The renderer emits the data-dependent stdout tail, then optional `[stderr]` and the stderr tail. With no output it emits exactly `(no output)`. Conditional lines are exactly `[output truncated; full output: <path-or-(unavailable)>]`, `[sandbox: file access denied under <mode> mode]`, `[timed out after <timeoutMs>ms]`, `[stopped: <reason>]`, `[killed by signal: <signal>]`, and `[exit code: <exitCode>]`; the sandbox escalation and runner-failure lines are quoted in [`dsh-bash-sandbox`](../bash-sandbox/README.md).
++The renderer emits the data-dependent stdout tail, then optional `[stderr]` and the stderr tail. With no output the body is `(no output)`. Every rendered foreground result then includes `[sandbox: mode=<mode>]` or `[sandbox: context not reported]`. Conditional lines are exactly `[output truncated; full output: <path-or-(unavailable)>]`, `[sandbox: file access denied under <mode> mode]`, `[timed out after <timeoutMs>ms]`, `[stopped: <reason>]`, `[killed by signal: <signal>]`, and `[exit code: <exitCode>]`; the sandbox escalation and runner-failure lines are quoted in [`dsh-bash-sandbox`](../bash-sandbox/README.md).
+ 
+ #### Token effect
+ 
+-Zero result tokens before a call. Output is bounded per stream, while each emitted line remains in history until compaction.
++Zero result tokens before a call. Output is bounded per stream; the context marker adds approximately 10–15 tokens per result. Each emitted line remains in history until compaction.
+ 
+ #### KV Cache effect
+ 
+diff --git a/packages/shell/tool-bash/README.zh.md b/packages/shell/tool-bash/README.zh.md
+index 578e613bd4..8b8876e872 100644
+--- a/packages/shell/tool-bash/README.zh.md
++++ b/packages/shell/tool-bash/README.zh.md
+@@ -65,6 +65,8 @@ kind: "package-reference"
+ 
+ ### 沙箱执行与升权
+ 
++已完成的前台结果、转入后台时的输出读取及已结算的 Bash 任务详情都会根据执行器本次执行的事实附带 `[sandbox: mode=<mode>]`，即使没有发生拒绝。执行器未报告元数据时显示 `[sandbox: context not reported]`，而不是推断为不受限制的访问。模式标记既不诊断命令错误，也不请求审批；原有的拒绝与升权通知仍独立保留。立即返回的后台确认只表示任务已准入，尚无执行事实；运行中的通用任务读取也可能早于结算。完成后可通过 `job_output` 查看报告的模式。任何标记都不保证对所有路径的访问，也不取代配置的允许列表和操作系统权限。
++
+ 当已挂载的执行器约束命令（例如 `dsh-bash-sandbox`）时，被阻止的文件操作会报告为 `[sandbox: file access denied under <mode> mode]`——这是策略拒绝，不是命令失败。模型随后可以在同一轮次中用 `sandbox_permissions`（满足需要的最窄更宽模式）与一句 `justification` 重试完全相同的命令一次；该重试引发的审批提示就是用户同意的方式。只有发生真实拒绝后才请求更宽权限；被拒绝的升权对该命令即为最终结果。重复当前模式无需审批即可执行，更窄目标则在执行前失败。未提供 `sandbox_permissions` 时，`justification` 可以省略、为空字符串或仅含空白；未指定模式却提供非空理由会被拒绝。重复当前生效模式时也可省略理由或提供空白理由。请求不同模式时必须提供非空理由；升权仍需审批。
+ 
+ ### 可能出什么问题
+@@ -165,11 +167,11 @@ Check the [exit code: N] marker on every bash result; investigate failures befor
+ 
+ #### 模型看到什么
+ 
+-renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 和 stderr 尾部。没有输出时，它精确输出 `(no output)`。条件行精确为 `[output truncated; full output: <path-or-(unavailable)>]`、`[sandbox: file access denied under <mode> mode]`、`[timed out after <timeoutMs>ms]`、`[stopped: <reason>]`、`[killed by signal: <signal>]` 与 `[exit code: <exitCode>]`；沙箱升权与 runner 故障行原文列于 [`dsh-bash-sandbox`](../bash-sandbox/README.zh.md)。
++renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 和 stderr 尾部。没有输出时，正文为 `(no output)`。随后每个已渲染的前台结果都会附带 `[sandbox: mode=<mode>]` 或 `[sandbox: context not reported]`。条件行精确为 `[output truncated; full output: <path-or-(unavailable)>]`、`[sandbox: file access denied under <mode> mode]`、`[timed out after <timeoutMs>ms]`、`[stopped: <reason>]`、`[killed by signal: <signal>]` 与 `[exit code: <exitCode>]`；沙箱升权与 runner 故障行原文列于 [`dsh-bash-sandbox`](../bash-sandbox/README.zh.md)。
+ 
+ #### Token 影响
+ 
+-调用前的结果 token 为零。每条流的输出有界，每个已输出行则会保留在历史中，直至压缩（compaction）。
++调用前的结果 token 为零。每条流的输出有界；上下文标记为每个结果增加约 10–15 个 token。每个已输出行都会保留在历史中，直至压缩（compaction）。
+ 
+ #### KV Cache 影响
+ 
+diff --git a/packages/shell/tool-bash/src/background.ts b/packages/shell/tool-bash/src/background.ts
+index 49da48b00b..b286d9bdd6 100644
+--- a/packages/shell/tool-bash/src/background.ts
++++ b/packages/shell/tool-bash/src/background.ts
+@@ -10,24 +10,26 @@ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+ import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
+ import type { ShellProcess, ShellSandboxInfo } from '@deepseek-ai/dsh-shell'
+ import type { JobChunk, JobHooks, JobOutcome, JobOutputSource } from '@deepseek-ai/dsh-jobs'
++import { sandboxContextMarker } from './render.ts'
+ 
+ /**
+- * Sandbox facts worth the terminal detail: a runner that never ran the
+- * command, or a denial (with the escalation hint this composition offers).
++ * Execution-local context and any runner failure or denial, including the
++ * escalation hint this composition offers.
+  * @param sandbox - settled sandbox facts, when this was a confined process.
+  * @param escalationModes - escalation targets advertised by this composition.
+  * @returns the markers to append, oldest first.
+  */
+ function sandboxNotes(sandbox: ShellSandboxInfo | undefined, escalationModes: readonly SandboxMode[]): string[] {
++  const context = sandboxContextMarker(sandbox)
+   if (sandbox?.runnerFailed) {
+-    return [`[sandbox: the sandbox runner itself failed under ${sandbox.mode} mode — the command did not run; this is a sandbox problem, not a command failure]`]
++    return [context, `[sandbox: the sandbox runner itself failed under ${sandbox.mode} mode — the command did not run; this is a sandbox problem, not a command failure]`]
+   }
+   if (sandbox?.denied) {
+-    const notes = [sandboxDenialMarker(sandbox.mode)]
++    const notes = [context, sandboxDenialMarker(sandbox.mode)]
+     if (escalationModes.length > 0) notes.push(escalationHintMarker('command'))
+     return notes
+   }
+-  return []
++  return [context]
+ }
+ 
+ /**
+@@ -51,7 +53,7 @@ export function processOutcome(proc: ShellProcess, escalationModes: readonly San
+     ? { status: 'killed', detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit' }
+     : { status: 'completed', detail: `exit code: ${proc.exitCode ?? 0}` }
+   const notes = sandboxNotes(proc.sandbox, escalationModes)
+-  return notes.length === 0 ? base : { ...base, detail: `${base.detail}; ${notes.join(' ')}` }
++  return { ...base, detail: `${base.detail}; ${notes.join(' ')}` }
+ }
+ 
+ /**
+diff --git a/packages/shell/tool-bash/src/render.ts b/packages/shell/tool-bash/src/render.ts
+index 55e7609114..846e129a82 100644
+--- a/packages/shell/tool-bash/src/render.ts
++++ b/packages/shell/tool-bash/src/render.ts
+@@ -8,6 +8,17 @@ import type { ShellRunResult, ShellSandboxInfo, CollectedOutput } from '@deepsee
+ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+ import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
+ 
++/**
++ * Report only the executor's mode, without inferring denial or filesystem permissions.
++ * @param sandbox - execution-local facts, absent when the executor does not report them.
++ * @returns a factual model-facing context marker.
++ */
++export function sandboxContextMarker(sandbox?: ShellSandboxInfo): string {
++  return sandbox?.mode === undefined
++    ? '[sandbox: context not reported]'
++    : `[sandbox: mode=${sandbox.mode}]`
++}
++
+ /** Append the truncation notice (with the full-output spill path) to a stream's text. */
+ function streamText(output: CollectedOutput): string {
+   if (!output.truncated) return output.text
+@@ -40,7 +51,7 @@ export function renderResult(
+   }
+   if (body.length === 0) body = '(no output)'
+ 
+-  const markers: string[] = []
++  const markers: string[] = [sandboxContextMarker(result.sandbox)]
+   // Keep the exit marker last because parseExitStatus anchors there.
+   if (result.sandbox?.denied) {
+     markers.push(sandboxDenialMarker(result.sandbox.mode))
+@@ -59,8 +70,6 @@ export function renderResult(
+   } else if (result.exitCode !== 0) {
+     markers.push(`[exit code: ${result.exitCode}]`)
+   }
+-  if (markers.length === 0) return body
+-
+   if (!body.endsWith('\n')) body += '\n'
+   return body + markers.join('\n')
+ }
+@@ -103,7 +112,7 @@ export function renderJobRead(
+   sandbox?: ShellSandboxInfo,
+   escalationModes: readonly SandboxMode[] = [],
+ ): string {
+-  const notices: string[] = []
++  const notices: string[] = [sandboxContextMarker(sandbox)]
+   if (lossy) {
+     notices.push(`[some output was dropped from memory; full output: ${spillPaths.length > 0 ? spillPaths.join(', ') : '(unavailable)'}]`)
+   }
+@@ -115,7 +124,6 @@ export function renderJobRead(
+       notices.push(escalationHintMarker('command'))
+     }
+   }
+-  if (notices.length === 0) return delta
+   return `${delta}${delta.length > 0 && !delta.endsWith('\n') ? '\n' : ''}${notices.join('\n')}`
+ }
+ 
+diff --git a/packages/shell/tool-bash/tests/__snapshots__/sandbox-context-loader.spec.ts.snap b/packages/shell/tool-bash/tests/__snapshots__/sandbox-context-loader.spec.ts.snap
+new file mode 100644
+index 0000000000..be383960ba
+--- /dev/null
++++ b/packages/shell/tool-bash/tests/__snapshots__/sandbox-context-loader.spec.ts.snap
+@@ -0,0 +1,24 @@
++// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
++
++exports[`REAL Loader composition logs exactly the sandbox context seen by the model 1`] = `
++{
++  "logged": [
++    {
++      "text": "CLI completed
++[stderr]
++EACCES: optional configuration unavailable
++[sandbox: mode=workspace-write]",
++      "type": "text",
++    },
++  ],
++  "model": [
++    {
++      "text": "CLI completed
++[stderr]
++EACCES: optional configuration unavailable
++[sandbox: mode=workspace-write]",
++      "type": "text",
++    },
++  ],
++}
++`;
+diff --git a/packages/shell/tool-bash/tests/background-start.spec.ts b/packages/shell/tool-bash/tests/background-start.spec.ts
+index 4140d50c44..10a7e9189d 100644
+--- a/packages/shell/tool-bash/tests/background-start.spec.ts
++++ b/packages/shell/tool-bash/tests/background-start.spec.ts
+@@ -43,7 +43,7 @@ describe('background job ownership during asynchronous shell startup', () => {
+     child.process.status = 'completed'
+     child.process.exitCode = 5
+     child.exited.resolve(undefined)
+-    expect(await hooks.done).toEqual({ status: 'completed', detail: 'exit code: 5' })
++    expect(await hooks.done).toEqual({ status: 'completed', detail: 'exit code: 5; [sandbox: context not reported]' })
+   })
+ 
+   it('aborts pending preparation through the job-owned signal', async () => {
+@@ -73,7 +73,7 @@ describe('background job ownership during asynchronous shell startup', () => {
+     expect(child.kill).toHaveBeenCalledOnce()
+     expect(settled).toBe(false)
+     child.exited.resolve(undefined)
+-    expect(await hooks.done).toEqual({ status: 'killed', detail: 'signal: SIGTERM' })
++    expect(await hooks.done).toEqual({ status: 'killed', detail: 'signal: SIGTERM; [sandbox: context not reported]' })
+   })
+ 
+   it('cancels a published process once and keeps done pending until exit', async () => {
+diff --git a/packages/shell/tool-bash/tests/background.spec.ts b/packages/shell/tool-bash/tests/background.spec.ts
+index 6506d53889..e81a2ac320 100644
+--- a/packages/shell/tool-bash/tests/background.spec.ts
++++ b/packages/shell/tool-bash/tests/background.spec.ts
+@@ -94,7 +94,7 @@ describe('background bash output', () => {
+ 
+     // Settlement ends the ring with the job; the trailing bytes are drained first.
+     await until(() => jobs.get(job!.id).status === 'completed' ? true : undefined)
+-    expect(jobs.get(job!.id).detail).toBe('exit code: 0')
++    expect(jobs.get(job!.id).detail).toBe('exit code: 0; [sandbox: context not reported]')
+     expect(retainedText(ctx, job!.id)).toContain('line-2')
+ 
+     // The model-facing consuming cursor reads the same bytes: observation stole nothing.
+@@ -131,7 +131,7 @@ describe('background bash output', () => {
+       name: 'job_output',
+       arguments: { job_id: String(job!.id) },
+     }))
+-    expect(read).toMatch(/^\[stderr\]\nsubprocess failed before reporting an outcome: .*\n\[status: killed, killed before exit\]$/s)
++    expect(read).toMatch(/^\[stderr\]\nsubprocess failed before reporting an outcome: .*\n\[status: killed, killed before exit; \[sandbox: context not reported\]\]$/s)
+   })
+ 
+   it('labels stderr chunks with their channel', async () => {
+@@ -250,7 +250,7 @@ describe('foreground commands as jobs', () => {
+     expect(result.isError).toBe(false)
+     if (result.isError) throw new Error('expected a foreground result')
+     expect(result.value).toMatchObject({ kind: 'foreground', exitCode: 0, stdout: { text: 'done\n' }, stderr: { text: 'warn\n' } })
+-    expect(text(result)).toBe('done\n[stderr]\nwarn\n')
++    expect(text(result)).toBe('done\n[stderr]\nwarn\n[sandbox: context not reported]')
+     expect(ctx.jobs.list()).toEqual([])
+     // Registered at the start, settled while awaited, removed with the result.
+     expect(seen.filter(type => type !== 'output')).toEqual(['registered', 'settled:true', 'removed'])
+@@ -265,7 +265,7 @@ describe('foreground commands as jobs', () => {
+     expect(result.isError).toBe(false)
+     if (result.isError) throw new Error('expected a foreground result')
+     expect(result.value).toMatchObject({ kind: 'foreground', signal: 'SIGTERM', stopped: 'cancelled by the user' })
+-    expect(text(result)).toBe('(no output)\n[stopped: cancelled by the user]\n[killed by signal: SIGTERM]')
++    expect(text(result)).toBe('(no output)\n[sandbox: context not reported]\n[stopped: cancelled by the user]\n[killed by signal: SIGTERM]')
+     expect(ctx.jobs.list()).toEqual([])
+   })
+ 
+@@ -299,7 +299,7 @@ describe('foreground commands as jobs', () => {
+     expect(result.error).toMatchObject({ message: 'tool call aborted', info: { name: 'AbortError', code: TOOL_ABORTED } })
+     // The kill is this call's own: the settlement was awaited (so no notice
+     // follows the abort the result already carries) and the record left.
+-    expect(seen).toEqual(['registered', 'stopping', 'settled:killed:signal: SIGTERM; tool call aborted:true', 'removed'])
++    expect(seen).toEqual(['registered', 'stopping', 'settled:killed:signal: SIGTERM; [sandbox: context not reported]; tool call aborted:true', 'removed'])
+     expect(ctx.jobs.list()).toEqual([])
+   })
+ 
+@@ -343,7 +343,7 @@ describe('foreground commands as jobs', () => {
+     expect(result.isError).toBe(false)
+     if (result.isError) throw new Error('expected a foreground result')
+     expect(result.value).toMatchObject({ kind: 'foreground', exitCode: null, signal: null, timedOut: true, aborted: false, timeoutMs: 250 })
+-    expect(text(result)).toBe('(no output)\n[timed out after 250ms]\n[exit code: null]')
++    expect(text(result)).toBe('(no output)\n[sandbox: context not reported]\n[timed out after 250ms]\n[exit code: null]')
+     expect(ctx.jobs.list()).toEqual([])
+   })
+ 
+diff --git a/packages/shell/tool-bash/tests/fixtures/sandbox-context/cordis.yml b/packages/shell/tool-bash/tests/fixtures/sandbox-context/cordis.yml
+new file mode 100644
+index 0000000000..8a53e57ca6
+--- /dev/null
++++ b/packages/shell/tool-bash/tests/fixtures/sandbox-context/cordis.yml
+@@ -0,0 +1,6 @@
++- id: sandbox-context-fixture
++  name: './fixture.ts'
++- id: bash
++  name: '@deepseek-ai/dsh-tool-bash'
++  config:
++    promoteOnTimeout: false
+diff --git a/packages/shell/tool-bash/tests/fixtures/sandbox-context/driver.ts b/packages/shell/tool-bash/tests/fixtures/sandbox-context/driver.ts
+new file mode 100644
+index 0000000000..dba1d460fd
+--- /dev/null
++++ b/packages/shell/tool-bash/tests/fixtures/sandbox-context/driver.ts
+@@ -0,0 +1,28 @@
++import { writeFile } from 'node:fs/promises'
++import { boot, resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
++import { SessionId } from '@deepseek-ai/dsh-session'
++import { createUserMessage } from '@deepseek-ai/dsh-llm'
++import { adapter } from './fixture.ts'
++
++const config = process.argv[2]
++if (config === undefined) throw new Error('sandbox-context driver requires a config path')
++const ctx = await boot('sandbox-context-loader', resolveConfigPath(config, undefined))
++try {
++  const handle = await ctx.agents.create({ sessionId: SessionId('sandbox-context'), agentOptions: { provider: 'mock', model: 'mock' } })
++  const agent = handle.agent
++  const idle = new Promise<void>((resolve) => {
++    const dispose = ctx.on('agent/status', ({ agent: subject, status }) => {
++      if (subject === agent && status === 'idle') { dispose(); resolve() }
++    })
++  })
++  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'inspect configuration' }], source: { kind: 'user' } }))
++  await idle
++  const event = agent.session.snapshotEvents().find(event => event.type === 'tool/result')
++  if (event?.type !== 'tool/result') throw new Error('no canonical tool result')
++  const logged = event.data.message.content
++  const model = adapter.requests.at(-1)?.messages.find(message => message.role === 'tool')?.content
++  await writeFile('./sandbox-context-report.json', JSON.stringify({ logged, model }))
++  await handle.dispose()
++} finally {
++  await ctx.fiber.dispose()
++}
+diff --git a/packages/shell/tool-bash/tests/fixtures/sandbox-context/fixture.ts b/packages/shell/tool-bash/tests/fixtures/sandbox-context/fixture.ts
+new file mode 100644
+index 0000000000..83552f45fd
+--- /dev/null
++++ b/packages/shell/tool-bash/tests/fixtures/sandbox-context/fixture.ts
+@@ -0,0 +1,44 @@
++import type { Context } from '@deepseek-ai/cordis'
++import { ShellExecutor } from '@deepseek-ai/dsh-shell'
++import type { ShellExecRequest, ShellExecSpec, ShellExecution } from '@deepseek-ai/dsh-shell'
++import AgentLoop from '@deepseek-ai/dsh-agent-loop'
++import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
++import * as ShellEnv from '@deepseek-ai/dsh-shell-env'
++import { MockAdapter, textResponse, toolCallResponse } from '../../../../../core/agent-loop/tests/mock-adapter.ts'
++
++/** Deterministic external executor reporting execution facts, not inferred session policy. */
++class FixtureExecutor extends ShellExecutor {
++  resolve(request: ShellExecRequest): ShellExecSpec {
++    return { command: request.command, workdir: process.cwd(), stdoutMaxBytes: 1024, timeoutMs: 100, onExpiry: 'kill', sandboxPolicy: request.sandboxPolicy }
++  }
++
++  async execute(spec: ShellExecSpec): Promise<ShellExecution> {
++    const sandbox = { mode: 'workspace-write' as const, denied: false }
++    const stream = { readFrom: (fromByte: number) => ({ text: '', nextOffset: fromByte, lossy: false }) }
++    return {
++      status: 'completed', exitCode: 0, signal: null, sandbox, done: Promise.resolve(),
++      observed: { stdout: stream, stderr: stream },
++      readOutput: () => ({ delta: '', lossy: false }), kill: () => false,
++      result: async () => ({
++        exitCode: 0, signal: null, timedOut: false, aborted: false, timeoutMs: spec.timeoutMs, sandbox,
++        stdout: { text: 'CLI completed', truncated: false },
++        stderr: { text: 'EACCES: optional configuration unavailable', truncated: false },
++      }),
++    }
++  }
++}
++
++export const name = 'sandbox-context-fixture'
++export const adapter = new MockAdapter([
++  toolCallResponse('sandbox-call', 'bash', { command: 'fixture-cli', description: 'inspect optional configuration' }),
++  textResponse('Configuration was optional.'),
++])
++
++/** Mount real loop dependencies; only external executor and model are deterministic fixtures. */
++export async function apply(ctx: Context): Promise<void> {
++  await mountAgentLoopTestDependencies(ctx)
++  await ctx.plugin(AgentLoop, { agents: [] })
++  await ctx.plugin(ShellEnv)
++  await ctx.plugin(FixtureExecutor)
++  ctx.get('llm')!.registerAdapter(['mock'], adapter)
++}
+diff --git a/packages/shell/tool-bash/tests/integration.spec.ts b/packages/shell/tool-bash/tests/integration.spec.ts
+index 0aa4ad7925..99c5b91f41 100644
+--- a/packages/shell/tool-bash/tests/integration.spec.ts
++++ b/packages/shell/tool-bash/tests/integration.spec.ts
+@@ -116,7 +116,7 @@ describe('bash tool through the agent loop', () => {
+     await waitForIdle(ctx, agent)
+ 
+     const result = findEvent(events(agent), 'tool/result')
+-    expect(resultText(result)).toBe(`${dshHome}\n1\nsession-env-id\nunset\n`)
++    expect(resultText(result)).toBe(`${dshHome}\n1\nsession-env-id\nunset\n[sandbox: context not reported]`)
+     await handle.dispose()
+   })
+ 
+@@ -137,7 +137,7 @@ describe('bash tool through the agent loop', () => {
+ 
+     const toolResult = findEvent(log, 'tool/result')
+     expect(toolResult.data.message.isError).toBe(false)
+-    expect(resultText(toolResult)).toBe('integration-ok\n')
++    expect(resultText(toolResult)).toBe('integration-ok\n[sandbox: context not reported]')
+ 
+     // The second model call saw the tool result in its derived history.
+     const lastRequest = adapter.requests.at(-1)
+@@ -220,7 +220,7 @@ describe('bash tool through the agent loop', () => {
+     const noticeText = notice.data.content
+       .filter(block => block.type === 'text').map(block => block.text).join('')
+     expect(noticeText).toContain('background job bash-1 (bash: ')
+-    expect(noticeText).toContain('finished [status: completed, exit code: 0]')
++    expect(noticeText).toContain('finished [status: completed, exit code: 0; [sandbox: context not reported]]')
+     expect(notice.data.source).toMatchObject({
+       kind: 'tool-jobs',
+       form: 'notice',
+@@ -228,6 +228,6 @@ describe('bash tool through the agent loop', () => {
+     const readResult = findEvent(events(agent), 'tool/result', 'last')
+     expect(readResult.data.message.isError).toBe(false)
+     expect(resultText(readResult)).toContain('bg-ok')
+-    expect(resultText(readResult)).toContain('[status: completed, exit code: 0]')
++    expect(resultText(readResult)).toContain('[status: completed, exit code: 0; [sandbox: context not reported]]')
+   })
+ })
+diff --git a/packages/shell/tool-bash/tests/sandbox-context-loader.spec.ts b/packages/shell/tool-bash/tests/sandbox-context-loader.spec.ts
+new file mode 100644
+index 0000000000..fda34a4cf7
+--- /dev/null
++++ b/packages/shell/tool-bash/tests/sandbox-context-loader.spec.ts
+@@ -0,0 +1,21 @@
++import { readFile } from 'node:fs/promises'
++import { join } from 'node:path'
++import { fileURLToPath } from 'node:url'
++import { expect, it } from 'vitest'
++import { runLoaderSmoke, LOADER_SMOKE_TEST_TIMEOUT_MS } from '@deepseek-ai/dsh-loader-smoke'
++
++it('REAL Loader composition logs exactly the sandbox context seen by the model', async () => {
++  const base = new URL('./fixtures/sandbox-context/', import.meta.url)
++  let report: { logged: unknown; model: unknown } | undefined
++  await runLoaderSmoke({
++    label: 'sandbox context', tempDirPrefix: 'bash-sandbox-context-',
++    binScript: fileURLToPath(new URL('driver.ts', base)),
++    libBinScript: fileURLToPath(new URL('driver.ts', base)),
++    configPath: fileURLToPath(new URL('cordis.yml', base)),
++    tsconfigPath: fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url)),
++    inspect: async cwd => { report = JSON.parse(await readFile(join(cwd, 'sandbox-context-report.json'), 'utf8')) },
++  })
++  expect(report?.model).toEqual(report?.logged)
++  expect(report?.logged).toEqual([{ type: 'text', text: 'CLI completed\n[stderr]\nEACCES: optional configuration unavailable\n[sandbox: mode=workspace-write]' }])
++  expect(report).toMatchSnapshot()
++}, LOADER_SMOKE_TEST_TIMEOUT_MS)
+diff --git a/packages/shell/tool-bash/tests/sandbox-context.spec.ts b/packages/shell/tool-bash/tests/sandbox-context.spec.ts
+new file mode 100644
+index 0000000000..ceb13d44e4
+--- /dev/null
++++ b/packages/shell/tool-bash/tests/sandbox-context.spec.ts
+@@ -0,0 +1,47 @@
++import { describe, expect, it } from 'vitest'
++import type { ShellRunResult, ShellProcess } from '@deepseek-ai/dsh-shell'
++import { sandboxDenialMarker, escalationHintMarker } from '@deepseek-ai/dsh-sandbox'
++import { renderResult, renderJobRead, renderPromoted, parseExitStatus } from '../src/render.ts'
++import { processOutcome } from '../src/background.ts'
++
++const result: ShellRunResult = {
++  exitCode: 0, signal: null, timedOut: false, aborted: false, timeoutMs: 100,
++  stdout: { text: 'success', truncated: false },
++  stderr: { text: 'EACCES: CLI could not discover configuration', truncated: false },
++}
++
++describe('execution-local sandbox context', () => {
++  it.each(['read-only', 'workspace-write', 'danger-full-access'] as const)('reports %s without inventing denial', (mode) => {
++    const sandbox = { mode, denied: false }
++    const text = renderResult({ ...result, sandbox })
++    expect(text).toBe(`success\n[stderr]\nEACCES: CLI could not discover configuration\n[sandbox: mode=${mode}]`)
++    expect(text).not.toContain('file access denied')
++    expect(text).not.toContain('justification')
++    expect(text.match(/\[sandbox: mode=/g)).toHaveLength(1)
++    expect(renderJobRead('delta', false, [], sandbox)).toBe(`delta\n[sandbox: mode=${mode}]`)
++  })
++
++  it('reports absent metadata without claiming unrestricted access', () => {
++    expect(renderResult(result)).toContain('[sandbox: context not reported]')
++    expect(renderJobRead('', false, [])).toBe('[sandbox: context not reported]')
++    expect(renderResult(result)).not.toContain('danger-full-access')
++  })
++
++  it('preserves denial and escalation ordering and the final exit marker', () => {
++    const text = renderResult({ ...result, exitCode: 1, sandbox: { mode: 'workspace-write', denied: true } }, ['danger-full-access'])
++    expect(text).toBe(`success\n[stderr]\nEACCES: CLI could not discover configuration\n[sandbox: mode=workspace-write]\n${sandboxDenialMarker('workspace-write')}\n${escalationHintMarker('command')}\n[exit code: 1]`)
++    expect(parseExitStatus(text)).toMatchObject({ exitCode: 1 })
++  })
++
++  it('carries actual promoted facts without reading current session policy', () => {
++    const output = renderJobRead('partial', false, [], { mode: 'read-only', denied: false })
++    expect(renderPromoted({ jobId: 'job', timeoutMs: 10, output })).toContain('partial\n[sandbox: mode=read-only]\n[still running after 10ms;')
++  })
++
++  it('keeps settled background facts in the detail consumed by job_output', () => {
++    const proc = { status: 'completed', exitCode: 0, sandbox: { mode: 'workspace-write', denied: false } } as ShellProcess
++    expect(processOutcome(proc)).toEqual({ status: 'completed', detail: 'exit code: 0; [sandbox: mode=workspace-write]' })
++    const { sandbox: _sandbox, ...unreported } = proc
++    expect(processOutcome(unreported)).toEqual({ status: 'completed', detail: 'exit code: 0; [sandbox: context not reported]' })
++  })
++})
+diff --git a/packages/shell/tool-bash/tests/tools.spec.ts b/packages/shell/tool-bash/tests/tools.spec.ts
+index 95dd7664a1..d17f13a62d 100644
+--- a/packages/shell/tool-bash/tests/tools.spec.ts
++++ b/packages/shell/tool-bash/tests/tools.spec.ts
+@@ -258,19 +258,19 @@ describe('bash tool', () => {
+       stdout: { text: 'hello\n', truncated: false },
+       stderr: { text: '', truncated: false },
+     })
+-    expect(text(result)).toBe('hello\n')
++    expect(text(result)).toBe('hello\n[sandbox: context not reported]')
+   })
+ 
+   it('reports (no output) for silent commands', async () => {
+     const ctx = await setup()
+     const result = await call(ctx, 'bash', { command: 'true', description: 'test command' })
+-    expect(text(result)).toBe('(no output)')
++    expect(text(result)).toBe('(no output)\n[sandbox: context not reported]')
+   })
+ 
+   it('marks stderr sections', async () => {
+     const ctx = await setup()
+     const result = await call(ctx, 'bash', { command: 'echo out; echo err >&2', description: 'test command' })
+-    expect(text(result)).toBe('out\n[stderr]\nerr\n')
++    expect(text(result)).toBe('out\n[stderr]\nerr\n[sandbox: context not reported]')
+     expect(result.isError).toBe(false)
+   })
+ 
+@@ -278,14 +278,14 @@ describe('bash tool', () => {
+     const ctx = await setup()
+     const result = await call(ctx, 'bash', { command: 'echo failing; exit 3', description: 'test command' })
+     expect(result.isError).toBe(false)
+-    expect(text(result)).toBe('failing\n[exit code: 3]')
++    expect(text(result)).toBe('failing\n[sandbox: context not reported]\n[exit code: 3]')
+   })
+ 
+   it('reports timeout kills with both markers (timeout first)', async () => {
+     const ctx = await setup()
+     const result = await call(ctx, 'bash', { command: 'sleep 60', description: 'test command', timeoutMs: 100 })
+     expect(result.isError).toBe(false)
+-    expect(text(result)).toBe('(no output)\n[timed out after 100ms]\n[killed by signal: SIGTERM]')
++    expect(text(result)).toBe('(no output)\n[sandbox: context not reported]\n[timed out after 100ms]\n[killed by signal: SIGTERM]')
+   })
+ 
+   it('reports a timeout even when the command traps the signal and exits 0', async () => {
+@@ -317,7 +317,7 @@ describe('bash tool', () => {
+   it('honors workdir', async () => {
+     const ctx = await setup()
+     const result = await call(ctx, 'bash', { command: 'pwd', description: 'test command', workdir: '/tmp' })
+-    expect(text(result).trim()).toMatch(/\/tmp$/)
++    expect(text(result).split('\n')[0]!).toMatch(/\/tmp$/)
+   })
+ 
+   it('surfaces spawn failures as isError', async () => {
+@@ -524,7 +524,7 @@ describe('the background surface follows the job registry', () => {
+     expect(ctx.tools.get('bash')).toBeDefined()
+     expect(backgroundAdvertised(ctx)).toBe(false)
+     const foreground = await call(ctx, 'bash', { command: 'echo plain', description: 'test command' })
+-    expect(text(foreground)).toBe('plain\n')
++    expect(text(foreground)).toBe('plain\n[sandbox: context not reported]')
+   })
+ 
+   it('disposing the tool plugin while a registry is present removes the tool without restoring anything', async () => {
+@@ -553,7 +553,7 @@ describe('background execution through the job runtime', () => {
+     const read = await callUntilText(ctx, 'job_output', { job_id: 'bash-1' }, 'bg-ok')
+     expect(text(read)).toContain('bg-ok')
+     // A later read reports the terminal outcome in the generic status line.
+-    const final = await callUntilText(ctx, 'job_output', { job_id: 'bash-1' }, '[status: completed, exit code: 0]')
++    const final = await callUntilText(ctx, 'job_output', { job_id: 'bash-1' }, '[status: completed, exit code: 0; [sandbox: context not reported]]')
+     expect(final.isError).toBe(false)
+   })
+ 
+@@ -566,7 +566,7 @@ describe('background execution through the job runtime', () => {
+     // The cancel reached the process handle; the task settles as killed with
+     // the signal detail mapped by processOutcome.
+     const final = await call(ctx, 'job_output', { job_id: 'bash-1', wait: true })
+-    expect(text(final)).toContain('[status: killed, signal: SIGTERM]')
++    expect(text(final)).toContain('[status: killed, signal: SIGTERM; [sandbox: context not reported]]')
+   })
+ 
+   it('a self-signal background exit is reported as killed through the REAL job_output tool', async () => {
+@@ -574,7 +574,7 @@ describe('background execution through the job runtime', () => {
+     await call(ctx, 'bash', { command: 'kill -TERM $$', description: 'test command', run_in_background: true })
+ 
+     const final = await call(ctx, 'job_output', { job_id: 'bash-1', wait: true })
+-    expect(text(final)).toContain('[status: killed, signal: SIGTERM]')
++    expect(text(final)).toContain('[status: killed, signal: SIGTERM; [sandbox: context not reported]]')
+   })
+ 
+   it('a background job started by an agent is registered with that agent as owner', async () => {
+@@ -714,7 +714,7 @@ describe('sandbox escalation through the generic task producer', () => {
+         command: 'true', description: 'ordinary', ...justification === undefined ? {} : { justification },
+       }, sandboxAgent('workspace-write'))
+       expect(result.isError, text(result)).toBe(false)
+-      expect(text(result)).toBe('ok')
++      expect(text(result)).toBe('ok\n[sandbox: mode=workspace-write]')
+       expect(bash.modes).toEqual(['workspace-write'])
+       expect(prompted).not.toHaveBeenCalled()
+     } finally {
+@@ -816,12 +816,16 @@ describe('sandbox escalation through the generic task producer', () => {
+       signal: new AbortController().signal,
+     })
+     expect(foreground.isError).toBe(false)
++    expect(text(foreground)).toBe('ok\n[sandbox: mode=workspace-write]')
+     // The foreground call was job bash-1 for the time it ran; its record left
+     // with the result, and the ordinal is never reused.
+     expect(ctx.jobs.list(agent.id)).toEqual([])
+     const background = await call(ctx, 'bash', { ...escalate, run_in_background: true }, agent)
+     expect(text(background)).toBe('started background job bash-2')
+     expect(bash.modes).toEqual(['workspace-write', 'workspace-write'])
++    const settled = await call(ctx, 'job_output', { job_id: 'bash-2', wait: true }, agent)
++    expect(text(settled)).toContain('[status: completed, exit code: 0; [sandbox: mode=workspace-write]]')
++    expect(text(settled)).not.toContain('mode=read-only')
+   })
+ 
+   it('does not publish detached work when cancellation follows the escalation grant', async () => {
+@@ -886,7 +890,7 @@ describe('sandbox escalation through the generic task producer', () => {
+     const result = await call(ctx, 'bash', { command: 'true', description: 'confined preparation', timeoutMs: 100 })
+     if (result.isError) throw new Error('expected a foreground result')
+     expect(result.value).toMatchObject({ kind: 'foreground', timedOut: true, exitCode: null, sandbox: { mode: 'read-only', denied: false } })
+-    expect(text(result)).toBe('(no output)\n[timed out after 100ms]\n[exit code: null]')
++    expect(text(result)).toBe('(no output)\n[sandbox: mode=read-only]\n[timed out after 100ms]\n[exit code: null]')
+     expect(ctx.jobs.list()).toEqual([])
+   })
+ 
+@@ -899,40 +903,40 @@ describe('sandbox escalation through the generic task producer', () => {
+ })
+ 
+ describe('renderJobRead', () => {
+-  it('returns the delta verbatim for a lossless read', () => {
+-    expect(renderJobRead('out\n', false, [])).toBe('out\n')
+-    expect(renderJobRead('', false, [])).toBe('')
++  it('appends unknown context to a lossless read', () => {
++    expect(renderJobRead('out\n', false, [])).toBe('out\n[sandbox: context not reported]')
++    expect(renderJobRead('', false, [])).toBe('[sandbox: context not reported]')
+   })
+ 
+   it('appends the loss notice with the available spill paths', () => {
+     expect(renderJobRead('out\n', true, ['/spill/out.log']))
+-      .toBe('out\n[some output was dropped from memory; full output: /spill/out.log]')
++      .toBe('out\n[sandbox: context not reported]\n[some output was dropped from memory; full output: /spill/out.log]')
+     expect(renderJobRead('out\n', true, ['/spill/out.log', '/spill/err.log']))
+-      .toBe('out\n[some output was dropped from memory; full output: /spill/out.log, /spill/err.log]')
++      .toBe('out\n[sandbox: context not reported]\n[some output was dropped from memory; full output: /spill/out.log, /spill/err.log]')
+   })
+ 
+   it('reports (unavailable) when a lossy read has no safe spill path', () => {
+     expect(renderJobRead('out\n', true, []))
+-      .toBe('out\n[some output was dropped from memory; full output: (unavailable)]')
++      .toBe('out\n[sandbox: context not reported]\n[some output was dropped from memory; full output: (unavailable)]')
+   })
+ 
+-  it('an empty lossy delta is the notice alone', () => {
++  it('an empty lossy delta includes context and loss notices', () => {
+     expect(renderJobRead('', true, ['/spill/err.log']))
+-      .toBe('[some output was dropped from memory; full output: /spill/err.log]')
++      .toBe('[sandbox: context not reported]\n[some output was dropped from memory; full output: /spill/err.log]')
+   })
+ 
+   it('inserts the separating newline only when the delta lacks one', () => {
+     expect(renderJobRead('tail', true, []))
+-      .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
++      .toBe('tail\n[sandbox: context not reported]\n[some output was dropped from memory; full output: (unavailable)]')
+     expect(renderJobRead('tail\n', true, []))
+-      .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
++      .toBe('tail\n[sandbox: context not reported]\n[some output was dropped from memory; full output: (unavailable)]')
+   })
+ 
+   it('appends settled sandbox denial and runner-failure facts', () => {
+     expect(renderJobRead('out\n', false, [], { mode: 'read-only', denied: true }, ['workspace-write']))
+       .toContain('[sandbox: escalation available')
+     expect(renderJobRead('tail', false, [], { mode: 'read-only', denied: true }))
+-      .toBe('tail\n[sandbox: file access denied under read-only mode]')
++      .toBe('tail\n[sandbox: mode=read-only]\n[sandbox: file access denied under read-only mode]')
+     const runner = renderJobRead(
+       '',
+       false,
+@@ -961,32 +965,32 @@ describe('processOutcome', () => {
+ 
+   it('maps a signal-killed process to killed with the signal detail', () => {
+     expect(processOutcome(settled({ status: 'killed', signal: 'SIGTERM' })))
+-      .toEqual({ status: 'killed', detail: 'signal: SIGTERM' })
++      .toEqual({ status: 'killed', detail: 'signal: SIGTERM; [sandbox: context not reported]' })
+   })
+ 
+   it('maps a killed process without a recorded signal (kill raced exit / spawn failure)', () => {
+     expect(processOutcome(settled({ status: 'killed', exitCode: null })))
+-      .toEqual({ status: 'killed', detail: 'killed before exit' })
++      .toEqual({ status: 'killed', detail: 'killed before exit; [sandbox: context not reported]' })
+   })
+ 
+   it('maps a completed process to its exit code', () => {
+     expect(processOutcome(settled({ exitCode: 3 })))
+-      .toEqual({ status: 'completed', detail: 'exit code: 3' })
++      .toEqual({ status: 'completed', detail: 'exit code: 3; [sandbox: context not reported]' })
+   })
+ 
+   it('defensively reads a null exit code as 0 (handle shapes from other executors)', () => {
+     expect(processOutcome(settled({ exitCode: null })))
+-      .toEqual({ status: 'completed', detail: 'exit code: 0' })
++      .toEqual({ status: 'completed', detail: 'exit code: 0; [sandbox: context not reported]' })
+   })
+ 
+   it('appends sandbox facts to the terminal detail', () => {
+     const denied = processOutcome(settled({ exitCode: 1, sandbox: { mode: 'read-only', denied: true } }), ['workspace-write'])
+-    expect(denied.detail).toBe(`exit code: 1; ${sandboxDenialMarker('read-only')} ${escalationHintMarker('command')}`)
++    expect(denied.detail).toBe(`exit code: 1; [sandbox: mode=read-only] ${sandboxDenialMarker('read-only')} ${escalationHintMarker('command')}`)
+     const deniedWithoutEscalation = processOutcome(settled({ exitCode: 1, sandbox: { mode: 'read-only', denied: true } }))
+-    expect(deniedWithoutEscalation.detail).toBe(`exit code: 1; ${sandboxDenialMarker('read-only')}`)
++    expect(deniedWithoutEscalation.detail).toBe(`exit code: 1; [sandbox: mode=read-only] ${sandboxDenialMarker('read-only')}`)
+     const runnerFailed = processOutcome(settled({ exitCode: 1, sandbox: { mode: 'read-only', denied: false, runnerFailed: true } }))
+     expect(runnerFailed.detail).toContain('the sandbox runner itself failed under read-only mode')
+-    expect(processOutcome(settled({ sandbox: { mode: 'read-only', denied: false } })).detail).toBe('exit code: 0')
++    expect(processOutcome(settled({ sandbox: { mode: 'read-only', denied: false } })).detail).toBe('exit code: 0; [sandbox: mode=read-only]')
+   })
+ })
+ 
+@@ -998,28 +1002,28 @@ describe('session-cwd routing (per-session workdir)', () => {
+   it('defaults bash to the agent\'s session cwd (not the server launch dir)', async () => {
+     const ctx = await setup()
+     const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/tmp'))
+-    expect(text(result).trim()).toMatch(/\/tmp$/)
++    expect(text(result).split('\n')[0]!).toMatch(/\/tmp$/)
+   })
+ 
+   it('an explicit absolute workdir overrides the session cwd', async () => {
+     const ctx = await setup()
+     const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: '/tmp' }, agentInCwd('/'))
+-    expect(text(result).trim()).toMatch(/\/tmp$/)
++    expect(text(result).split('\n')[0]!).toMatch(/\/tmp$/)
+   })
+ 
+   it('a relative workdir is resolved against the session cwd', async () => {
+     const ctx = await setup()
+     // session cwd /usr + relative 'bin' → /usr/bin
+     const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: 'bin' }, agentInCwd('/usr'))
+-    expect(text(result).trim()).toMatch(/\/usr\/bin$/)
++    expect(text(result).split('\n')[0]!).toMatch(/\/usr\/bin$/)
+   })
+ 
+   it('two sessions with different cwds each run bash in their own dir', async () => {
+     const ctx = await setup()
+     const inUsr = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/usr'))
+     const inTmp = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/tmp'))
+-    expect(text(inUsr).trim()).toMatch(/\/usr$/)
+-    expect(text(inTmp).trim()).toMatch(/\/tmp$/)
++    expect(text(inUsr).split('\n')[0]!).toMatch(/\/usr$/)
++    expect(text(inTmp).split('\n')[0]!).toMatch(/\/tmp$/)
+   })
+ 
+   it('falls back to the executor default when the agent has no session cwd', async () => {
+@@ -1044,7 +1048,7 @@ describe('renderResult', () => {
+ 
+   it('renders stderr-only output without a stdout prefix', () => {
+     expect(renderResult({ ...base, stderr: { text: 'err\n', truncated: false } }))
+-      .toBe('[stderr]\nerr\n')
++      .toBe('[stderr]\nerr\n[sandbox: context not reported]')
+   })
+ 
+   it('adds a separator when stdout does not end with a newline', () => {
+@@ -1052,37 +1056,37 @@ describe('renderResult', () => {
+       ...base,
+       stdout: { text: 'out', truncated: false },
+       stderr: { text: 'err', truncated: false },
+-    })).toBe('out\n[stderr]\nerr')
++    })).toBe('out\n[stderr]\nerr\n[sandbox: context not reported]')
+   })
+ 
+   it('appends exit-code markers after a newline for unterminated output', () => {
+     expect(renderResult({ ...base, exitCode: 7, stdout: { text: 'x', truncated: false } }))
+-      .toBe('x\n[exit code: 7]')
++      .toBe('x\n[sandbox: context not reported]\n[exit code: 7]')
+   })
+ 
+   it('renders signal kills without the timeout marker when not timed out', () => {
+     expect(renderResult({ ...base, exitCode: null, signal: 'SIGKILL' }))
+-      .toBe('(no output)\n[killed by signal: SIGKILL]')
++      .toBe('(no output)\n[sandbox: context not reported]\n[killed by signal: SIGKILL]')
+   })
+ 
+   it('reports a timeout that exited 0 (trapped signal) without a kill marker', () => {
+     expect(renderResult({ ...base, exitCode: 0, signal: null, timedOut: true }))
+-      .toBe('(no output)\n[timed out after 1000ms]')
++      .toBe('(no output)\n[sandbox: context not reported]\n[timed out after 1000ms]')
+   })
+ 
+   it('orders the timeout marker before a kill marker', () => {
+     expect(renderResult({ ...base, exitCode: null, signal: 'SIGTERM', timedOut: true }))
+-      .toBe('(no output)\n[timed out after 1000ms]\n[killed by signal: SIGTERM]')
++      .toBe('(no output)\n[sandbox: context not reported]\n[timed out after 1000ms]\n[killed by signal: SIGTERM]')
+   })
+ 
+   it('reports an outside stop by its reason, ahead of the signal marker the exit pill parses', () => {
+     expect(renderResult({ ...base, exitCode: null, signal: 'SIGTERM', stopped: 'cancelled by the user' }))
+-      .toBe('(no output)\n[stopped: cancelled by the user]\n[killed by signal: SIGTERM]')
++      .toBe('(no output)\n[sandbox: context not reported]\n[stopped: cancelled by the user]\n[killed by signal: SIGTERM]')
+   })
+ 
+   it('notes truncation with a fallback when the spill path is missing', () => {
+     expect(renderResult({ ...base, stdout: { text: 'tail', truncated: true } }))
+-      .toBe('tail\n[output truncated; full output: (unavailable)]')
++      .toBe('tail\n[output truncated; full output: (unavailable)]\n[sandbox: context not reported]')
+   })
+ 
+   it('reports sandbox denials before exit status and hints only when escalation is advertised', () => {
+@@ -1099,7 +1103,7 @@ describe('renderResult', () => {
+     expect(renderResult(result)).toMatch(/denied under read-only mode\]\n\[exit code: 1\]$/)
+     expect(renderResult(result, ['workspace-write'])).toContain('[sandbox: escalation available')
+     expect(renderResult({ ...result, sandbox: { mode: 'read-only', denied: false } }, ['workspace-write']))
+-      .not.toContain('[sandbox:')
++      .not.toContain('file access denied')
+   })
+ })
+ 

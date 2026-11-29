@@ -141,6 +141,16 @@
         "@deepseek-ai/dsh-session-title",
         "@deepseek-ai/dsh-tool-cordis"
       ]
+    },
+    {
+      "id": "bash-sandbox-context",
+      "file": "patches/0013-bash-sandbox-context.patch",
+      "sha256": "eb0f121e0edd3d06f88c46c180aa559d2a2952cc0530d8769f973ece9ccf7c41",
+      "assessment": "patches/bash-sandbox-context.md",
+      "upstreamDiscussion": null,
+      "affectedModules": [
+        "@deepseek-ai/dsh-tool-bash"
+      ]
     }
   ]
 }
