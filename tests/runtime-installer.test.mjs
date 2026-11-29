@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  activatePayload,
+  checkRuntimeDataHome,
+  prepareRuntimeDataHome,
+  preflightRuntimeDataHome,
+  runtimeDataIdentity,
   cleanupVersions,
   companionDataHome,
   companionLifecycleRoot,
@@ -22,6 +29,8 @@ import {
 } from '../vscode/out/runtimeInstaller.js';
 
 import { RuntimeControl } from '../vscode/out/runtimeControl.js';
+import { runOfflineUpgrade } from '../scripts/runtime-data-upgrade.mjs';
+import { developmentRuntimeLaunchUrl, guardedSourceStartup } from '../scripts/source-runtime-safety.mjs';
 
 const roots = [];
 
@@ -101,6 +110,128 @@ async function fixturePayload(version = '0.0.20260914103045', runtimeId) {
   }, null, 2)}\n`);
   return root;
 }
+
+test('failed activation after a candidate write fences old readers but allows same-runtime retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-data-fence-'));
+  roots.push(root);
+  const home = join(root, 'home');
+  const candidate = await readRuntimeManifest(await fixturePayload());
+  const old = structuredClone(candidate);
+  old.dsh.upstreamCommit = 'a'.repeat(40);
+  await checkRuntimeDataHome(home, candidate, async () => undefined);
+  await mkdir(home);
+  await writeFile(join(home, 'candidate-event'), 'required-new-event');
+  await assert.rejects(checkRuntimeDataHome(home, old, async () => old), /compatibility gate/);
+  await checkRuntimeDataHome(home, candidate, async () => old);
+  assert.equal(await readFile(join(home, 'candidate-event'), 'utf8'), 'required-new-event');
+  const frontendOnly = structuredClone(candidate);
+  frontendOnly.companionVersion = '0.0.99';
+  assert.equal(runtimeDataIdentity(frontendOnly), runtimeDataIdentity(candidate));
+});
+
+test('a populated legacy home is attributed to its previous writer before cross-version startup', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-legacy-fence-'));
+  roots.push(root);
+  const home = join(root, 'home');
+  await mkdir(home);
+  await writeFile(join(home, 'canonical'), 'existing');
+  const previous = await readRuntimeManifest(await fixturePayload());
+  const candidate = structuredClone(previous);
+  candidate.dsh.upstreamCommit = 'b'.repeat(40);
+  await assert.rejects(checkRuntimeDataHome(home, candidate, async () => previous), /compatibility gate/);
+  await checkRuntimeDataHome(home, previous, async () => undefined);
+});
+
+test('existing unknown home fails closed; explicit offline preparation supports upgrade and restore', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-data-restore-'));
+  roots.push(root);
+  const home = join(root, 'home');
+  const owner = join(root, 'runtime-owner');
+  const payload = await fixturePayload();
+  const manifest = await readRuntimeManifest(payload);
+  await mkdir(home);
+  await writeFile(join(home, 'snapshot-data'), 'old');
+  await assert.rejects(checkRuntimeDataHome(home, manifest, async () => undefined), /compatibility gate/);
+  await assert.rejects(prepareRuntimeDataHome(payload, owner, home, async () => {
+    await rm(home, { recursive: true });
+    await mkdir(home);
+    throw new Error('restore incomplete');
+  }), /restore incomplete/);
+  await assert.rejects(checkRuntimeDataHome(home, manifest, async () => manifest), /compatibility gate/);
+  await prepareRuntimeDataHome(payload, owner, home, async () => {
+    await writeFile(join(home, 'snapshot-data'), 'verified snapshot');
+  });
+  await checkRuntimeDataHome(home, manifest, async () => undefined);
+  assert.equal(await readFile(join(home, 'snapshot-data'), 'utf8'), 'verified snapshot');
+  let called = false;
+  await assert.rejects(prepareRuntimeDataHome(payload, owner, home, async () => {
+    called = true;
+  }, 'f'.repeat(64)), /source compatibility identity changed/);
+  assert.equal(called, false);
+  await checkRuntimeDataHome(home, manifest, async () => undefined);
+});
+
+test('offline CLI snapshots, authorizes candidate, and restores old data and identity', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-cli-lifecycle-'));
+  roots.push(root);
+  const home = join(root, 'home');
+  const owner = join(root, 'runtime-owner');
+  await mkdir(home, { mode: 0o700 });
+  await mkdir(owner, { mode: 0o700 });
+  await writeFile(join(home, 'canonical'), 'old-data', { mode: 0o600 });
+  const sourcePayload = await fixturePayload();
+  const payload = await fixturePayload();
+  const manifestPath = join(payload, 'runtime-manifest.json');
+  const raw = JSON.parse(await readFile(manifestPath, 'utf8'));
+  raw.dsh.upstreamCommit = 'b'.repeat(40);
+  await writeFile(manifestPath, JSON.stringify(raw));
+  const old = await readRuntimeManifest(sourcePayload);
+  const candidate = await readRuntimeManifest(payload);
+  await checkRuntimeDataHome(home, old, async () => old);
+  const config = { operation: 'prepare-upgrade', payload, sourcePayload, ownerRoot: owner,
+    dataHome: home, snapshot: join(root, 'snapshot'), allExternalWritersStopped: true, independentOfflineOperator: true };
+  assert.deepEqual(await runOfflineUpgrade(config), { prepared: true, activated: false, operation: 'prepare-upgrade' });
+  await checkRuntimeDataHome(home, candidate, async () => undefined);
+  await writeFile(join(home, 'canonical'), 'candidate-event');
+  await assert.rejects(checkRuntimeDataHome(home, old, async () => old), /compatibility gate/);
+  await runOfflineUpgrade({ ...config, operation: 'restore', payload: sourcePayload, sourcePayload: payload });
+  await checkRuntimeDataHome(home, old, async () => undefined);
+  assert.equal(await readFile(join(home, 'canonical'), 'utf8'), 'old-data');
+});
+
+test('offline preparation refuses unresolved ownership without running restore callback', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-data-owner-'));
+  roots.push(root);
+  const owner = join(root, 'runtime-owner');
+  await mkdir(owner);
+  await writeFile(join(owner, 'runtime.json'), '{}');
+  let called = false;
+  await assert.rejects(prepareRuntimeDataHome(await fixturePayload(), owner, join(root, 'home'), async () => {
+    called = true;
+  }));
+  assert.equal(called, false);
+});
+
+test('development extension discovers explicit isolated source rendezvous instead of managed home', async t => {
+  const prior = process.env.DSH_COMPANION_ISOLATED_SOURCE_HOME;
+  process.env.DSH_COMPANION_ISOLATED_SOURCE_HOME = '/tmp/disposable-source-test/home';
+  t.after(() => {
+    if (prior === undefined) delete process.env.DSH_COMPANION_ISOLATED_SOURCE_HOME;
+    else process.env.DSH_COMPANION_ISOLATED_SOURCE_HOME = prior;
+  });
+  const root = await mkdtemp(join(tmpdir(), 'dsh-source-sdk-'));
+  roots.push(root);
+  const required = JSON.parse(await readFile(new URL('../runtime/dsh/upstream.json', import.meta.url), 'utf8'));
+  await writeFile(join(root, 'package.json'), JSON.stringify({ version: required.upstream.version }));
+  const source = { runtimeId: 'source', clientModule: join(root, 'packages', 'api', 'client-runtime', 'lib', 'index.js'), dispose() {} };
+  let discovered;
+  t.mock.method(RuntimeControl, 'fromStateFile', async path => { discovered = path; return source; });
+  const context = { extensionMode: 2, extensionUri: { fsPath: new URL('../vscode', import.meta.url).pathname } };
+  assert.equal(await connectRuntime(context), source);
+  await writeFile(join(root, 'package.json'), JSON.stringify({ version: '0.0.0-stale' }));
+  await assert.rejects(connectRuntime(context), /Isolated source SDK version is incompatible/);
+  assert.equal(discovered, '/tmp/disposable-source-test/runtime-owner/runtime.json');
+});
 
 test('runtime manager recovers a lock left by a terminated extension host', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-manager-lock-'));
@@ -279,6 +410,169 @@ test('content-addressed runtime survives a frontend-only Extension version chang
   invalid.runtimeId = 'bad';
   await writeFile(join(payload, 'runtime-manifest.json'), `${JSON.stringify(invalid)}\n`);
   await assert.rejects(verifyPayload(payload), /invalid DSH Companion runtime manifest/i);
+});
+
+async function adoptionFixture(t, { exact = false, missingClient = false } = {}) {
+  const payload = await fixturePayload(undefined, 'c'.repeat(64));
+  const root = await mkdtemp(join(tmpdir(), 'dsh-companion-adoption-'));
+  roots.push(root);
+  const storage = join(root, 'desktop');
+  const installed = await installPayload(payload, storage, '0.0.1');
+  const running = await installPayload(payload, join(root, 'ssh'), '0.0.1');
+  const old = await installPayload(await fixturePayload(undefined, 'd'.repeat(64)), storage, '0.0.1');
+  const runtimeRoot = join(storage, 'runtime');
+  const activeFile = join(runtimeRoot, 'active.json');
+  const rollbackFile = join(runtimeRoot, 'rollback.json');
+  const prior = { formatVersion: 1, directory: exact ? installed : old };
+  await writeFile(activeFile, JSON.stringify(prior));
+  await writeFile(rollbackFile, JSON.stringify({ formatVersion: 1, directory: old }));
+  const before = await Promise.all([activeFile, rollbackFile].map(path => readFile(path, 'utf8')));
+  let stops = 0;
+  let releases = 0;
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer isolated-fixture-token');
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/v1/status') {
+      res.end(JSON.stringify({ version: 1, instanceId: 'isolated-fixture', origin: 'http://127.0.0.1:1', state: 'ready' }));
+    } else if (req.url === '/v1/bootstrap') {
+      res.end(JSON.stringify({ version: 1, launchUrl: 'http://127.0.0.1:1/?token=synthetic' }));
+    } else if (req.url === '/v1/stop') {
+      stops += 1;
+      res.end('{}');
+    } else if (req.method === 'DELETE') {
+      releases += 1;
+      res.writeHead(204).end();
+    } else {
+      assert.equal(req.method, 'PUT');
+      res.end(JSON.stringify({ version: 1, expiresInMs: 60000 }));
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const lifecycle = join(root, 'runtime-owner');
+  await mkdir(lifecycle);
+  await writeFile(join(lifecycle, 'runtime.json'), JSON.stringify({
+    version: 2, instanceId: 'isolated-fixture', supervisorPid: process.pid,
+    controlOrigin: `http://127.0.0.1:${server.address().port}`, controlToken: 'isolated-fixture-token',
+    runtime: { state: 'ready', origin: 'http://127.0.0.1:1', runtimeId: `runtime-${'c'.repeat(64)}-linux-x64`,
+      ...(missingClient ? {} : { clientModule: join(running, 'client-runtime.js') }) },
+  }));
+  return { payload, installed, running, old, activeFile, rollbackFile, before, home: join(root, 'data'),
+    owner: lifecycle,
+    stops: () => stops, releases: () => releases,
+    activate: () => activatePayload(payload, storage, '0.0.2', lifecycle, join(root, 'data'), 'http://127.0.0.1:1'),
+  };
+}
+
+test('foreign authenticated managed runtime cannot be reused by the current source client', async t => {
+  const f = await adoptionFixture(t);
+  const options = { dataHome: f.home, managedHome: f.home, ownerRoot: f.owner };
+  // Operator-only legacy preflight may establish the old writer, but cannot authorize a new client.
+  await preflightRuntimeDataHome(f.payload, f.owner, f.home);
+  await assert.rejects(guardedSourceStartup(options, async () => assert.fail('source writes')), /incompatible with this Companion source client/);
+  await assert.rejects(developmentRuntimeLaunchUrl(options), /incompatible with this Companion source client/);
+  const current = await RuntimeControl.fromStateFile(join(f.owner, 'runtime.json'));
+  t.mock.method(RuntimeControl, 'fromStateFile', async () => current);
+  await assert.rejects(connectRuntime({ extensionMode: 2, extensionUri: { fsPath: new URL('../vscode', import.meta.url).pathname } }), /managed SDK is incompatible/);
+  assert.equal(f.stops(), 0);
+});
+
+test('known authenticated owner bootstraps legacy fence without restarting or modifying the home', async t => {
+  const f = await adoptionFixture(t);
+  const required = JSON.parse(await readFile(new URL('../runtime/dsh/upstream.json', import.meta.url), 'utf8'));
+  const patches = required.patches.map(({ id, sha256, affectedModules, upstreamDiscussion }) => ({ id, sha256, affectedModules, upstreamDiscussion }));
+  const patchSet = createHash('sha256');
+  for (const patch of patches) patchSet.update(`${patch.id}\0${patch.sha256}\n`);
+  const dsh = { upstreamRepository: required.upstream.repository, upstreamVersion: required.upstream.version,
+    upstreamTag: required.upstream.tag, upstreamCommit: required.upstream.commit, upstreamTree: required.upstream.tree,
+    modified: patches.length > 0, patchSetSha256: patchSet.digest('hex'), patches };
+  for (const directory of [f.payload, f.installed, f.running]) {
+    const path = join(directory, 'runtime-manifest.json');
+    const manifest = JSON.parse(await readFile(path, 'utf8'));
+    manifest.dsh = dsh;
+    await writeFile(path, JSON.stringify(manifest));
+  }
+  await mkdir(f.home, { mode: 0o700 });
+  await writeFile(join(f.home, 'canonical'), 'preserved', { mode: 0o600 });
+  await preflightRuntimeDataHome(f.payload, f.owner, f.home);
+  await checkRuntimeDataHome(f.home, await readRuntimeManifest(f.payload), async () => undefined);
+  assert.equal(await readFile(join(f.home, 'canonical'), 'utf8'), 'preserved');
+  const sourceOptions = { dataHome: f.home, managedHome: f.home, ownerRoot: f.owner };
+  const reused = await guardedSourceStartup(sourceOptions, async () => assert.fail('source takeover must not run'));
+  assert.equal(reused.reusedManagedRuntime, true);
+  assert.equal(new URL(await developmentRuntimeLaunchUrl(sourceOptions)).origin, 'http://127.0.0.1:1');
+  assert.equal(f.stops(), 0);
+});
+
+for (const exact of [true, false]) for (const fence of ['absent', 'different identity', 'blocked', 'malformed']) {
+  test(`${exact ? 'same-store reuse' : 'cross-store adoption'} ignores ${fence} legacy compatibility metadata`, async t => {
+    const f = await adoptionFixture(t, { exact });
+    await mkdir(f.home, { mode: 0o700 });
+    await writeFile(join(f.home, 'canonical'), 'existing-session-data', { mode: 0o600 });
+    const path = join(f.owner, '..', 'data.companion-compatibility.json');
+    const text = fence === 'malformed' ? 'not-json' : JSON.stringify({ formatVersion: 1,
+      identity: fence === 'blocked' ? null : 'f'.repeat(64) });
+    if (fence !== 'absent') await writeFile(path, text, { mode: 0o600 });
+    const control = await f.activate();
+    control.dispose();
+    assert.equal(f.stops(), 0);
+    assert.equal(await readFile(join(f.home, 'canonical'), 'utf8'), 'existing-session-data');
+    if (fence === 'absent') await assert.rejects(stat(path), { code: 'ENOENT' });
+    else assert.equal(await readFile(path, 'utf8'), text, 'normal activation neither reads nor rewrites an old fence');
+  });
+}
+
+test('offline preparation refuses an alternate owner root for the same home', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-owner-alias-'));
+  roots.push(root);
+  let called = false;
+  await assert.rejects(prepareRuntimeDataHome(await fixturePayload(), join(root, 'other-owner'), join(root, 'home'), async () => {
+    called = true;
+  }), /canonical sibling runtime-owner/);
+  assert.equal(called, false);
+});
+
+test('authenticated identical runtime in another store adopts local active and retains rollback without restart or artifact reads', async t => {
+  const f = await adoptionFixture(t);
+  assert.notEqual(f.installed, f.running);
+  // Qualified installs intentionally do not read artifact bytes again, in any of the three locations.
+  for (const directory of [f.payload, f.installed, f.running]) await rm(join(directory, 'dsh'));
+  const control = await f.activate();
+  assert.ok(control instanceof RuntimeControl);
+  control.dispose();
+  assert.equal(f.stops(), 0);
+  assert.equal(JSON.parse(await readFile(f.activeFile, 'utf8')).directory, f.installed);
+  assert.equal(JSON.parse(await readFile(f.rollbackFile, 'utf8')).directory, f.old);
+  assert.ok(await stat(f.running));
+});
+
+for (const failure of ['artifact collision', 'header collision', 'missing manifest', 'invalid manifest', 'missing client']) {
+  test(`cross-store adoption fails closed for ${failure}`, async t => {
+    const f = await adoptionFixture(t, { missingClient: failure === 'missing client' });
+    const manifestPath = join(f.running, 'runtime-manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    if (failure === 'artifact collision') manifest.artifacts[0].sha256 = 'e'.repeat(64);
+    if (failure === 'header collision') manifest.launch.args.push('--different');
+    if (failure === 'invalid manifest') manifest.target = 'invalid';
+    if (failure === 'missing manifest') await rm(manifestPath);
+    else await writeFile(manifestPath, JSON.stringify(manifest));
+    await assert.rejects(f.activate(), /Cannot safely adopt the running DSH runtime with the same identity/);
+    assert.equal(f.stops(), 0);
+    assert.deepEqual(await Promise.all([f.activeFile, f.rollbackFile].map(path => readFile(path, 'utf8'))), f.before);
+    // dispose releases only this failed connection's lease, never the backend.
+    await new Promise(resolve => setImmediate(resolve));
+  });
+}
+
+test('exact active pointer retains the legacy fast path without reading running manifest or artifacts', async t => {
+  const f = await adoptionFixture(t, { exact: true, missingClient: true });
+  for (const directory of [f.payload, f.installed]) await rm(join(directory, 'dsh'));
+  await rm(join(f.running, 'runtime-manifest.json'));
+  const control = await f.activate();
+  control.dispose();
+  assert.equal(f.stops(), 0);
+  assert.deepEqual(await Promise.all([f.activeFile, f.rollbackFile].map(path => readFile(path, 'utf8'))), f.before);
 });
 
 test('runtime cleanup retains active and rollback versions without deleting DSH data', async () => {

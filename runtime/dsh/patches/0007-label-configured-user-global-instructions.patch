@@ -1,110 +1,19 @@
-diff --git a/docs/event-producer-consumer.md b/docs/event-producer-consumer.md
-index c2b882cd95..c54da87951 100644
---- a/docs/event-producer-consumer.md
-+++ b/docs/event-producer-consumer.md
-@@ -22,16 +22,16 @@ This matrix shows which packages dispatch each harness-owned event and which pac
- | `agent/request-error` | `waterfall` | [`packages/core/agent/src/runtime-types.ts:353`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`waterfall`) | [`compaction-basic`](../packages/compaction/compaction-basic), [`compaction-image-offload`](../packages/compaction/compaction-image-offload), [`llm-retry`](../packages/llm/llm-retry) |
- | `agent/status` | `emit` | [`packages/core/agent/src/runtime-types.ts:280`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`emit`) | [`agent`](../packages/core/agent), `agent-team`, [`compaction-basic`](../packages/compaction/compaction-basic), [`goal-round-driver`](../packages/goal/goal-round-driver), `server`, `session-controller` |
- | `agent/turn-stopping` | `serial` | [`packages/core/agent/src/runtime-types.ts:381`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`serial`) | [`hooks-claude-code`](../packages/hooks/hooks-claude-code), [`hooks-codex`](../packages/hooks/hooks-codex), [`workspace-changes`](../packages/deliverables/workspace-changes) |
--| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:611`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:591`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:618`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:597`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:604`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:613`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:593`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:620`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:599`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:606`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
- | `app-boot/config-reload` | `emit` | [`packages/boot/app-boot/src/index.ts:52`](../packages/boot/app-boot/src/index.ts) | [`app-boot`](../packages/boot/app-boot) (`emit`) | [`settings`](../packages/settings/settings) |
- | `approval/request` | `waterfall` | [`packages/interaction/user-approval/src/types.ts:87`](../packages/interaction/user-approval/src/types.ts) | [`user-approval`](../packages/interaction/user-approval) (`waterfall`) | [`acp`](../packages/acp/acp), `remotes` |
- | `authorization/settled` | `emit` | [`packages/credentials/authorization/src/index.ts:57`](../packages/credentials/authorization/src/index.ts) | [`authorization`](../packages/credentials/authorization) (`events.dispatch`) | [`authorization`](../packages/credentials/authorization) |
- | `commands/change` | `emit` | [`packages/interaction/commands/src/types.ts:89`](../packages/interaction/commands/src/types.ts) | [`commands`](../packages/interaction/commands) (`events.dispatch`) | `remotes` |
--| `compaction/summary-error` | `waterfall` | [`packages/compaction/compaction/src/index.ts:106`](../packages/compaction/compaction/src/index.ts) | [`compaction-basic`](../packages/compaction/compaction-basic) (`waterfall`) | [`compaction-image-offload`](../packages/compaction/compaction-image-offload) |
-+| `compaction/summary-error` | `waterfall` | [`packages/compaction/compaction/src/index.ts:112`](../packages/compaction/compaction/src/index.ts) | [`compaction-basic`](../packages/compaction/compaction-basic) (`waterfall`) | [`compaction-image-offload`](../packages/compaction/compaction-image-offload) |
- | `connection/request` | `waterfall` | [`packages/client/connection/src/index.ts:67`](../packages/client/connection/src/index.ts) | `connection` (`waterfall`) | - |
- | `cordis/dynamic-package` | `emit` | [`packages/extensions/cordis-host-runner/src/types.ts:383`](../packages/extensions/cordis-host-runner/src/types.ts) | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) (`emit`) | `remotes` |
- | `cordis/dynamic-retract` | `emit` | [`packages/extensions/cordis-host-runner/src/types.ts:389`](../packages/extensions/cordis-host-runner/src/types.ts) | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) (`emit`) | `remotes` |
-@@ -53,8 +53,8 @@ This matrix shows which packages dispatch each harness-owned event and which pac
- | `goal/changed` | `emit` | [`packages/goal/goal/src/domain.ts:114`](../packages/goal/goal/src/domain.ts) | [`goal`](../packages/goal/goal) (`emit`) | [`goal-round-driver`](../packages/goal/goal-round-driver) |
- | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:30`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
- | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
--| `llm/adapters-updated` | `emit` | [`packages/llm/llm/src/types.ts:23`](../packages/llm/llm/src/types.ts) | [`llm`](../packages/llm/llm) (`events.dispatch`) | [`acp`](../packages/acp/acp), [`llm`](../packages/llm/llm), `remotes` |
--| `llm/stream` | `waterfall` | [`packages/llm/llm/src/index.ts:75`](../packages/llm/llm/src/index.ts) | [`llm`](../packages/llm/llm) (`waterfall`) | [`agent-loop`](../packages/core/agent-loop), [`llm`](../packages/llm/llm), [`llm-replay`](../packages/test-support/llm-replay), [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy), [`session-title`](../packages/session/session-title) |
-+| `llm/adapters-updated` | `emit` | [`packages/llm/llm/src/types.ts:32`](../packages/llm/llm/src/types.ts) | [`llm`](../packages/llm/llm) (`events.dispatch`) | [`acp`](../packages/acp/acp), [`llm`](../packages/llm/llm), `remotes` |
-+| `llm/stream` | `waterfall` | [`packages/llm/llm/src/index.ts:90`](../packages/llm/llm/src/index.ts) | [`llm`](../packages/llm/llm) (`waterfall`) | [`agent-loop`](../packages/core/agent-loop), [`llm`](../packages/llm/llm), [`llm-replay`](../packages/test-support/llm-replay), [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy), [`session-title`](../packages/session/session-title) |
- | `permission-presets/catalog-changed` | `emit` | [`packages/interaction/permission-presets/src/types.ts:48`](../packages/interaction/permission-presets/src/types.ts) | [`permission-presets`](../packages/interaction/permission-presets) (`events.dispatch`) | `remotes` |
- | `plugin-manager/changed` | `emit` | [`packages/boot/plugin-manager/src/types.ts:243`](../packages/boot/plugin-manager/src/types.ts) | [`plugin-manager`](../packages/boot/plugin-manager) (`emit`) | `remotes` |
- | `plugin-manager/install-log` | `emit` | [`packages/boot/plugin-manager/src/types.ts:249`](../packages/boot/plugin-manager/src/types.ts) | [`plugin-manager`](../packages/boot/plugin-manager) (`emit`) | `remotes` |
-diff --git a/docs/event-producer-consumer.zh.md b/docs/event-producer-consumer.zh.md
-index 97e2cb197b..73c74b5fad 100644
---- a/docs/event-producer-consumer.zh.md
-+++ b/docs/event-producer-consumer.zh.md
-@@ -24,16 +24,16 @@
- | `agent/request-error` | `waterfall` | [`packages/core/agent/src/runtime-types.ts:353`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`waterfall`) | [`compaction-basic`](../packages/compaction/compaction-basic), [`compaction-image-offload`](../packages/compaction/compaction-image-offload), [`llm-retry`](../packages/llm/llm-retry) |
- | `agent/status` | `emit` | [`packages/core/agent/src/runtime-types.ts:280`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`emit`) | [`agent`](../packages/core/agent), `agent-team`, [`compaction-basic`](../packages/compaction/compaction-basic), [`goal-round-driver`](../packages/goal/goal-round-driver), `server`, `session-controller` |
- | `agent/turn-stopping` | `serial` | [`packages/core/agent/src/runtime-types.ts:381`](../packages/core/agent/src/runtime-types.ts) | [`agent-loop`](../packages/core/agent-loop) (`serial`) | [`hooks-claude-code`](../packages/hooks/hooks-claude-code), [`hooks-codex`](../packages/hooks/hooks-codex), [`workspace-changes`](../packages/deliverables/workspace-changes) |
--| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:611`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:591`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:618`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:597`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
--| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:604`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/activity` | `emit` | [`packages/api/session-controller/src/types.ts:613`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/added` | `emit` | [`packages/api/session-controller/src/types.ts:593`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/error` | `emit` | [`packages/api/session-controller/src/types.ts:620`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/removed` | `emit` | [`packages/api/session-controller/src/types.ts:599`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
-+| `api-session/status` | `emit` | [`packages/api/session-controller/src/types.ts:606`](../packages/api/session-controller/src/types.ts) | `session-controller` (`emit`) | `remotes` |
- | `app-boot/config-reload` | `emit` | [`packages/boot/app-boot/src/index.ts:52`](../packages/boot/app-boot/src/index.ts) | [`app-boot`](../packages/boot/app-boot) (`emit`) | [`settings`](../packages/settings/settings) |
- | `approval/request` | `waterfall` | [`packages/interaction/user-approval/src/types.ts:87`](../packages/interaction/user-approval/src/types.ts) | [`user-approval`](../packages/interaction/user-approval) (`waterfall`) | [`acp`](../packages/acp/acp), `remotes` |
- | `authorization/settled` | `emit` | [`packages/credentials/authorization/src/index.ts:57`](../packages/credentials/authorization/src/index.ts) | [`authorization`](../packages/credentials/authorization) (`events.dispatch`) | [`authorization`](../packages/credentials/authorization) |
- | `commands/change` | `emit` | [`packages/interaction/commands/src/types.ts:89`](../packages/interaction/commands/src/types.ts) | [`commands`](../packages/interaction/commands) (`events.dispatch`) | `remotes` |
--| `compaction/summary-error` | `waterfall` | [`packages/compaction/compaction/src/index.ts:106`](../packages/compaction/compaction/src/index.ts) | [`compaction-basic`](../packages/compaction/compaction-basic) (`waterfall`) | [`compaction-image-offload`](../packages/compaction/compaction-image-offload) |
-+| `compaction/summary-error` | `waterfall` | [`packages/compaction/compaction/src/index.ts:112`](../packages/compaction/compaction/src/index.ts) | [`compaction-basic`](../packages/compaction/compaction-basic) (`waterfall`) | [`compaction-image-offload`](../packages/compaction/compaction-image-offload) |
- | `connection/request` | `waterfall` | [`packages/client/connection/src/index.ts:67`](../packages/client/connection/src/index.ts) | `connection` (`waterfall`) | - |
- | `cordis/dynamic-package` | `emit` | [`packages/extensions/cordis-host-runner/src/types.ts:383`](../packages/extensions/cordis-host-runner/src/types.ts) | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) (`emit`) | `remotes` |
- | `cordis/dynamic-retract` | `emit` | [`packages/extensions/cordis-host-runner/src/types.ts:389`](../packages/extensions/cordis-host-runner/src/types.ts) | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) (`emit`) | `remotes` |
-@@ -55,8 +55,8 @@
- | `goal/changed` | `emit` | [`packages/goal/goal/src/domain.ts:114`](../packages/goal/goal/src/domain.ts) | [`goal`](../packages/goal/goal) (`emit`) | [`goal-round-driver`](../packages/goal/goal-round-driver) |
- | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:30`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
- | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
--| `llm/adapters-updated` | `emit` | [`packages/llm/llm/src/types.ts:23`](../packages/llm/llm/src/types.ts) | [`llm`](../packages/llm/llm) (`events.dispatch`) | [`acp`](../packages/acp/acp), [`llm`](../packages/llm/llm), `remotes` |
--| `llm/stream` | `waterfall` | [`packages/llm/llm/src/index.ts:75`](../packages/llm/llm/src/index.ts) | [`llm`](../packages/llm/llm) (`waterfall`) | [`agent-loop`](../packages/core/agent-loop), [`llm`](../packages/llm/llm), [`llm-replay`](../packages/test-support/llm-replay), [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy), [`session-title`](../packages/session/session-title) |
-+| `llm/adapters-updated` | `emit` | [`packages/llm/llm/src/types.ts:32`](../packages/llm/llm/src/types.ts) | [`llm`](../packages/llm/llm) (`events.dispatch`) | [`acp`](../packages/acp/acp), [`llm`](../packages/llm/llm), `remotes` |
-+| `llm/stream` | `waterfall` | [`packages/llm/llm/src/index.ts:90`](../packages/llm/llm/src/index.ts) | [`llm`](../packages/llm/llm) (`waterfall`) | [`agent-loop`](../packages/core/agent-loop), [`llm`](../packages/llm/llm), [`llm-replay`](../packages/test-support/llm-replay), [`session-checkpoint-policy`](../packages/session/session-checkpoint-policy), [`session-title`](../packages/session/session-title) |
- | `permission-presets/catalog-changed` | `emit` | [`packages/interaction/permission-presets/src/types.ts:48`](../packages/interaction/permission-presets/src/types.ts) | [`permission-presets`](../packages/interaction/permission-presets) (`events.dispatch`) | `remotes` |
- | `plugin-manager/changed` | `emit` | [`packages/boot/plugin-manager/src/types.ts:243`](../packages/boot/plugin-manager/src/types.ts) | [`plugin-manager`](../packages/boot/plugin-manager) (`emit`) | `remotes` |
- | `plugin-manager/install-log` | `emit` | [`packages/boot/plugin-manager/src/types.ts:249`](../packages/boot/plugin-manager/src/types.ts) | [`plugin-manager`](../packages/boot/plugin-manager) (`emit`) | `remotes` |
 diff --git a/packages/context/agent-instructions/README.md b/packages/context/agent-instructions/README.md
-index 34feeb2ac5..52d1fbe7cf 100644
 --- a/packages/context/agent-instructions/README.md
 +++ b/packages/context/agent-instructions/README.md
-@@ -29,7 +29,7 @@ Mount this plugin when agents should work from the workspace's own instruction f
+@@ -31,7 +31,7 @@
  
  ### What the agent gets
  
--The first request includes one durable baseline message with the user-global `$DSH_HOME/AGENTS.md` followed by the project chain — every existing candidate file from the project root down to the session working directory, in broad-to-specific order. Sibling files whose content matches after trimming render once, so a `CLAUDE.md` that duplicates its `AGENTS.md` is not repeated. After a successful `read`, `write`, or `edit` call reaches a deeper directory, the next request includes the newly applicable instruction file; a changed file replaces its content, and a file that disappears or duplicates an earlier candidate produces a removal notice.
-+The first request includes one durable baseline message with the user-global `AGENTS.md` from the configured `dshHome` (or `$DSH_HOME` by default) followed by the project chain — every existing candidate file from the project root down to the session working directory, in broad-to-specific order. Sibling files whose content matches after trimming render once, so a `CLAUDE.md` that duplicates its `AGENTS.md` is not repeated. The displayed global file path uses `~` under the user's home and the absolute path elsewhere rather than labelling a separately configured home as `$DSH_HOME`. After a successful `read`, `write`, or `edit` call reaches a deeper directory, the next request includes the newly applicable instruction file; a changed file replaces its content, and a file that disappears or duplicates an earlier candidate produces a removal notice.
+-The first request includes one durable baseline message with the user-global chain — `$DSH_HOME/AGENTS.md`, then `<agentsHome>/AGENTS.md` — followed by the project chain: every existing candidate file from the project root down to the session working directory, in broad-to-specific order. Within one candidate group, files whose content matches after trimming render once: a `CLAUDE.md` that duplicates its `AGENTS.md` is not repeated, and a shared-root `AGENTS.md` that duplicates the harness-home file collapses behind it. After a successful `read`, `write`, or `edit` call reaches a deeper directory, the next request includes the newly applicable instruction file; a changed file replaces its content, and a file that disappears or duplicates an earlier candidate produces a removal notice.
++The first request includes one durable baseline message with the user-global chain — the process harness home's `AGENTS.md`, then `<agentsHome>/AGENTS.md` — followed by the project chain. Harness-home labels use `~/...` inside the user's home or the actual absolute path elsewhere, rather than mislabeling a separately resolved home as `$DSH_HOME`. The project chain contains every existing candidate file from the project root down to the session working directory, in broad-to-specific order. Within one candidate group, files whose content matches after trimming render once: a `CLAUDE.md` that duplicates its `AGENTS.md` is not repeated, and a shared-root `AGENTS.md` that duplicates the harness-home file collapses behind it. After a successful `read`, `write`, or `edit` call reaches a deeper directory, the next request includes the newly applicable instruction file; a changed file replaces its content, and a file that disappears or duplicates an earlier candidate produces a removal notice.
  
  ### Configuration
  
-diff --git a/packages/context/agent-instructions/README.zh.md b/packages/context/agent-instructions/README.zh.md
-index 311d6f636f..bf296419df 100644
---- a/packages/context/agent-instructions/README.zh.md
-+++ b/packages/context/agent-instructions/README.zh.md
-@@ -29,7 +29,7 @@ kind: "package-reference"
- 
- ### agent 获得的内容
- 
--第一次请求包含一条持久基线消息：先是用户全局 `$DSH_HOME/AGENTS.md`，再按从宽泛到具体的顺序包含项目指令链——从项目根目录到会话工作目录的每个目录中所有现有候选文件。去除首尾空白后内容一致的同级文件只渲染一次，因此复制了 `AGENTS.md` 的 `CLAUDE.md` 不会被重复加载。当成功的 `read`、`write` 或 `edit` 调用到达更深的目录后，下一次请求会包含新适用的指令文件；已改变的文件会替换其内容，消失或成为较早候选文件重复项的文件会产生移除通知。
-+第一次请求包含一条持久基线消息：先是配置的 `dshHome`（默认使用 `$DSH_HOME`）中的用户全局 `AGENTS.md`，再按从宽泛到具体的顺序包含项目指令链——从项目根目录到会话工作目录的每个目录中所有现有候选文件。去除首尾空白后内容一致的同级文件只渲染一次，因此复制了 `AGENTS.md` 的 `CLAUDE.md` 不会被重复加载。全局文件的显示路径在用户主目录下使用 `~`，其他位置使用绝对路径，不会把单独配置的目录误标为 `$DSH_HOME`。当成功的 `read`、`write` 或 `edit` 调用到达更深的目录后，下一次请求会包含新适用的指令文件；已改变的文件会替换其内容，消失或成为较早候选文件重复项的文件会产生移除通知。
- 
- ### 配置
- 
 diff --git a/packages/context/agent-instructions/src/files.ts b/packages/context/agent-instructions/src/files.ts
-index fe1816dc74..1c8c654a3b 100644
 --- a/packages/context/agent-instructions/src/files.ts
 +++ b/packages/context/agent-instructions/src/files.ts
-@@ -6,9 +6,9 @@
+@@ -6,9 +6,10 @@
  
  import { createReadStream } from 'node:fs'
  import { stat } from 'node:fs/promises'
@@ -112,100 +21,105 @@ index fe1816dc74..1c8c654a3b 100644
 +import { homedir } from 'node:os'
 +import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
  import type { FileSystem, FsInfo, FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
--import { dshHomeDisplay } from '@deepseek-ai/dsh-home-paths'
+-import { agentsHomeDisplay, dshHomeDisplay } from '@deepseek-ai/dsh-home-paths'
++import { agentsHomeDisplay } from '@deepseek-ai/dsh-home-paths'
  import { assertNever } from '@deepseek-ai/dsh-util-values'
- import { resolveConfig, resolveDiscoveryConfig, type ResolvedConfig } from './config.ts'
+ import { resolveConfig, resolveDiscoveryConfig, type ResolvedConfig, type ResolvedDiscoveryConfig } from './config.ts'
  import { trimmedInstructionDigest } from './digest.ts'
-@@ -526,5 +526,10 @@ export async function readScopeInstruction(
- }
- 
- function userGlobalDisplayPath(dshHome: string): string {
--  return `${dshHomeDisplay(dshHome)}/AGENTS.md`
-+  const fromHome = relative(homedir(), dshHome)
-+  const directory = fromHome === '' ? '~'
-+    : fromHome !== '..' && !fromHome.startsWith(`..${sep}`) && !isAbsolute(fromHome)
-+      ? join('~', fromHome)
-+      : dshHome
-+  return join(directory, USER_GLOBAL_FILE)
- }
+@@ -87,11 +88,19 @@
+  * @param config - normalized discovery configuration.
+  * @returns the roots in model precedence order.
+  */
++function instructionHomeDisplay(home: string): string {
++  const fromHome = relative(homedir(), home)
++  if (fromHome === '') return '~'
++  return fromHome !== '..' && !fromHome.startsWith(`..${sep}`) && !isAbsolute(fromHome)
++    ? join('~', fromHome)
++    : home
++}
++
+ function userGlobalRoots(config: ResolvedDiscoveryConfig): UserGlobalRoot[] {
+   return USER_GLOBAL_DIRECTORIES.map((directory) => {
+     switch (directory) {
+       case USER_GLOBAL_DIRECTORY:
+-        return { directory, home: config.dshHome, display: dshHomeDisplay(config.dshHome) }
++        return { directory, home: config.dshHome, display: instructionHomeDisplay(config.dshHome) }
+       case AGENTS_GLOBAL_DIRECTORY:
+         return { directory, home: config.agentsHome, display: agentsHomeDisplay(config.agentsHome) }
+       /* v8 ignore next -- USER_GLOBAL_DIRECTORIES is closed; this arm only makes adding a label a compile error. */
 diff --git a/packages/context/agent-instructions/src/render.ts b/packages/context/agent-instructions/src/render.ts
-index 9017015461..17f6ff898f 100644
 --- a/packages/context/agent-instructions/src/render.ts
 +++ b/packages/context/agent-instructions/src/render.ts
 @@ -4,7 +4,7 @@
   * @module @deepseek-ai/dsh-agent-instructions/render
   */
  
--import { basename, dirname } from 'node:path'
-+import { basename, dirname, isAbsolute } from 'node:path'
- import type { InstructionFile, LoadedInstructionFile } from './files.ts'
- 
- const SYSTEM_REMINDER_OPEN = '<system-reminder>'
-@@ -98,12 +98,14 @@ export const USER_GLOBAL_DIRECTORY = 'user-global'
- export const USER_GLOBAL_FILE = 'AGENTS.md'
- 
- /**
-- * Derive the logical instruction scope from a model-facing path.
-+ * Derive the logical instruction scope from a model-facing path. Global paths
-+ * under the user's home start with `~/`; paths elsewhere are absolute.
-  * @param displayPath - project-relative or user-global instruction path.
-  * @returns `user-global`, `.`, or the containing project-relative directory.
-  */
- export function scopeForDisplayPath(displayPath: string): string {
--  if (displayPath === '~/.dsh/AGENTS.md' || displayPath === '$DSH_HOME/AGENTS.md') return USER_GLOBAL_DIRECTORY
-+  if (displayPath.startsWith('~/') || isAbsolute(displayPath)
-+    || displayPath === '$DSH_HOME/AGENTS.md') return USER_GLOBAL_DIRECTORY
+-import { basename, dirname, sep } from 'node:path'
++import { basename, dirname, isAbsolute, sep } from 'node:path'
+ import {
+   AGENTS_HOME_ENV,
+   DEFAULT_AGENTS_HOME_DISPLAY,
+@@ -140,6 +140,7 @@
+     || displayPath === `$${DSH_HOME_ENV}/${USER_GLOBAL_FILE}`) return USER_GLOBAL_DIRECTORY
+   if (displayPath === `${DEFAULT_AGENTS_HOME_DISPLAY}/${USER_GLOBAL_FILE}`
+     || displayPath === `$${AGENTS_HOME_ENV}/${USER_GLOBAL_FILE}`) return AGENTS_GLOBAL_DIRECTORY
++  if (displayPath.startsWith(`~${sep}`) || isAbsolute(displayPath)) return USER_GLOBAL_DIRECTORY
    return dirname(displayPath)
  }
  
-@@ -150,7 +152,9 @@ function additionalSectionText(file: LoadedInstructionFile): string {
-   return [
-     `Additional instructions from: ${file.displayPath}`,
-     '',
--    `These instructions apply to work under \`${scope}\`. Use them as guidance when relevant; more specific instructions take precedence. They do not override system, developer, or direct user instructions.`,
-+    scope === USER_GLOBAL_DIRECTORY
-+      ? 'These user-global instructions apply across workspaces. More specific project instructions take precedence. They do not override system, developer, or direct user instructions.'
-+      : `These instructions apply to work under \`${scope}\`. Use them as guidance when relevant; more specific instructions take precedence. They do not override system, developer, or direct user instructions.`,
-     '',
-     file.content,
-   ].join('\n')
 diff --git a/packages/context/agent-instructions/tests/agent-instructions.spec.ts b/packages/context/agent-instructions/tests/agent-instructions.spec.ts
-index 533b443256..3267553112 100644
 --- a/packages/context/agent-instructions/tests/agent-instructions.spec.ts
 +++ b/packages/context/agent-instructions/tests/agent-instructions.spec.ts
-@@ -376,7 +376,7 @@ describe('workspace context instruction discovery', () => {
-       const files = await discoverBaselineInstructionFiles({ cwd, dshHome: home })
+@@ -458,7 +458,7 @@
+       const files = await discoverBaselineInstructionFiles({ cwd })
  
        expect(files.map(file => file.displayPath)).toEqual([
 -        '$DSH_HOME/AGENTS.md',
-+        join(home, 'AGENTS.md'),
++        `${process.env.DSH_HOME}/AGENTS.md`,
          'AGENTS.md',
          'CLAUDE.md',
          join('packages', 'CLAUDE.md'),
-@@ -666,7 +666,7 @@ describe('workspace context instruction discovery', () => {
+@@ -777,7 +777,7 @@
+       const files = await discoverBaselineInstructionFiles({ cwd: root, dshHome: ownerHome })
+       const loaded = await loadBaselineInstructions({ cwd: root, dshHome: ownerHome, maxBytes: 65536 })
+ 
+-      expect(files).toEqual([{ absolutePath: join(ownerHome, 'AGENTS.md'), displayPath: '$DSH_HOME/AGENTS.md' }])
++      expect(files).toEqual([{ absolutePath: join(ownerHome, 'AGENTS.md'), displayPath: `${ownerHome}/AGENTS.md` }])
+       expect(loaded?.text).toContain('owner-resolved rule')
+       expect(loaded?.text).not.toContain('environment rule')
+     } finally {
+@@ -797,7 +797,7 @@
  
        const files = await discoverBaselineInstructionFiles({ cwd: root })
  
 -      expect(files).toEqual([{ absolutePath: join(envHome, 'AGENTS.md'), displayPath: '$DSH_HOME/AGENTS.md' }])
-+      expect(files).toEqual([{ absolutePath: join(envHome, 'AGENTS.md'), displayPath: join(envHome, 'AGENTS.md') }])
++      expect(files).toEqual([{ absolutePath: join(envHome, 'AGENTS.md'), displayPath: `${process.env.DSH_HOME}/AGENTS.md` }])
      } finally {
        vi.unstubAllEnvs()
        await rm(root, { recursive: true, force: true })
-@@ -717,6 +717,25 @@ describe('workspace context instruction discovery', () => {
+@@ -839,7 +839,7 @@
+       const loaded = await loadBaselineInstructions({ cwd: root, maxBytes: 65536 })
+       const text = loaded?.text ?? ''
+ 
+-      expect(text).toContain('Instructions from: $DSH_HOME/AGENTS.md\n\nharness home rule')
++      expect(text).toContain(`Instructions from: ${process.env.DSH_HOME}/AGENTS.md\n\nharness home rule`)
+       expect(text).toContain('Instructions from: $DSH_AGENTS_HOME/AGENTS.md\n\nshared agents rule')
+       expect(text.indexOf('harness home rule')).toBeLessThan(text.indexOf('shared agents rule'))
+     } finally {
+@@ -875,6 +875,24 @@
      }
    })
  
-+  it('labels a configured instruction home under the user home as a tilde path', async () => {
++  it('labels a custom harness home below the user home by its actual tilde path', async () => {
 +    const root = await tempRepo()
 +    const home = await tempRepo()
 +    try {
-+      await write(join(home, '.agents/AGENTS.md'), 'shared global rule')
++      await write(join(home, '.custom-harness/AGENTS.md'), 'custom global rule')
 +      vi.resetModules()
 +      vi.doMock('node:os', () => ({ homedir: () => home }))
 +      const isolated = await import('@deepseek-ai/dsh-agent-instructions')
-+      const files = await isolated.discoverBaselineInstructionFiles({ cwd: root, dshHome: join(home, '.agents') })
-+
-+      expect(files).toEqual([{ absolutePath: join(home, '.agents/AGENTS.md'), displayPath: '~/.agents/AGENTS.md' }])
++      const files = await isolated.discoverBaselineInstructionFiles({ cwd: root, dshHome: join(home, '.custom-harness') })
++      expect(files.map(file => file.displayPath)).toEqual(['~/.custom-harness/AGENTS.md'])
 +    } finally {
 +      vi.doUnmock('node:os')
 +      vi.resetModules()
@@ -214,52 +128,152 @@ index 533b443256..3267553112 100644
 +    }
 +  })
 +
-   it('deduplicates user-global instructions when dshHome points at the project root', async () => {
+   it('labels the default DSH home as ~/.dsh when HOME points at the configured default', async () => {
      const root = await tempRepo()
-     try {
-@@ -725,7 +744,7 @@ describe('workspace context instruction discovery', () => {
- 
-       const files = await discoverBaselineInstructionFiles({ cwd: root, dshHome: root })
+     const home = await tempRepo()
+@@ -929,7 +947,7 @@
+       pinHarnessHome(root)
+       const files = await discoverBaselineInstructionFiles({ cwd: root })
  
 -      expect(files).toEqual([{ absolutePath: join(root, 'AGENTS.md'), displayPath: '$DSH_HOME/AGENTS.md' }])
-+      expect(files).toEqual([{ absolutePath: join(root, 'AGENTS.md'), displayPath: join(root, 'AGENTS.md') }])
++      expect(files).toEqual([{ absolutePath: join(root, 'AGENTS.md'), displayPath: `${process.env.DSH_HOME}/AGENTS.md` }])
      } finally {
+       vi.unstubAllEnvs()
        await rm(root, { recursive: true, force: true })
+@@ -2058,7 +2076,7 @@
+       const contexts = original.session.snapshotEvents().filter(event => event.type === 'user/message'
+         && event.data.source.kind === 'agent-instructions')
+       expect(contexts).toHaveLength(1)
+-      expect(derivedText(original)).toContain('truncated $DSH_HOME/AGENTS.md from 1900 to 0 bytes')
++      expect(derivedText(original)).toContain(`truncated ${process.env.DSH_HOME}/AGENTS.md from 1900 to 0 bytes`)
+       expect(derivedText(original)).toContain('Instructions from: AGENTS.md\n\nproject')
+       expect(derivedText(original)).not.toContain('global instruction')
+       expect(derivedText(original)).not.toContain('$DSH_AGENTS_HOME')
+@@ -2091,7 +2109,7 @@
+       await mountAgentInstructions(ctx, { maxBytes: 700 })
+       const original = await stubAgent(root)
+       await composeBaselinePrefix(ctx, original)
+-      expect(derivedText(original)).toContain('Instructions from: $DSH_HOME/AGENTS.md')
++      expect(derivedText(original)).toContain(`Instructions from: ${process.env.DSH_HOME}/AGENTS.md`)
+       const userGlobalScope = sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE)
+       // The fixture models a log recorded under one shared budget: the same
+       // identity, a baseline with only the project file, and its omission notice.
+@@ -2099,7 +2117,7 @@
+         if (event.type !== 'user/message' || event.data.source.kind !== 'agent-instructions') return event
+         const text = [
+           '<system-reminder>',
+-          'Workspace instruction budget 700 bytes: omitted $DSH_HOME/AGENTS.md',
++          `Workspace instruction budget 700 bytes: omitted ${process.env.DSH_HOME}/AGENTS.md`,
+           '',
+           baselineIntro,
+           '',
+@@ -2122,10 +2140,10 @@
+       expect(transitions).toHaveLength(1)
+       const transition = transitions[0]
+       expect(transition?.type === 'user/message' ? transition.data.source : undefined).toMatchObject({
+-        changes: [{ action: 'set', scope: userGlobalScope, path: '$DSH_HOME/AGENTS.md' }],
++        changes: [{ action: 'set', scope: userGlobalScope, path: `${process.env.DSH_HOME}/AGENTS.md` }],
+       })
+       expect(transition?.type === 'user/message' ? blocksText(transition.data.content) : '').toContain([
+-        'Additional instructions from: $DSH_HOME/AGENTS.md',
++        `Additional instructions from: ${process.env.DSH_HOME}/AGENTS.md`,
+         '',
+         `These user-global instructions apply to all work. ${additionalGuidance}`,
+         '',
+@@ -2806,13 +2824,13 @@
+             {
+               action: winner === 'edit' ? 'replace' : 'remove',
+               scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE),
+-              path: '$DSH_HOME/AGENTS.md',
++              path: `${process.env.DSH_HOME}/AGENTS.md`,
+             },
+             { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_AGENTS_HOME/AGENTS.md' },
+           ],
+         })
+         const recoveredText = blocksText(pending[0]?.content)
+-        expect(recoveredText).toContain(`${winner === 'edit' ? 'Updated instructions from:' : 'Instructions removed:'} $DSH_HOME/AGENTS.md`)
++        expect(recoveredText).toContain(`${winner === 'edit' ? 'Updated instructions from:' : 'Instructions removed:'} ${process.env.DSH_HOME}/AGENTS.md`)
+         expect(recoveredText).toContain('Additional instructions from: $DSH_AGENTS_HOME/AGENTS.md')
+         expect(recoveredText).toContain('These user-global instructions apply to all work.')
+         expect(recoveredText.match(/shared global rule/g)).toHaveLength(1)
+@@ -2881,7 +2899,7 @@
+           { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE) },
+         ],
+       })
+-      expect(blocksText(recovered.content)).toContain('Updated instructions from: $DSH_HOME/AGENTS.md')
++      expect(blocksText(recovered.content)).toContain(`Updated instructions from: ${process.env.DSH_HOME}/AGENTS.md`)
+       expect(blocksText(recovered.content)).toContain('Additional instructions from: $DSH_AGENTS_HOME/AGENTS.md')
+       expect(blocksText(recovered.content)).not.toContain('Additional instructions from: AGENTS.md')
+       await appendAdditionalContexts(ctx, agent)
+@@ -2910,7 +2928,7 @@
+       const agent = await stubAgent(root)
+       const baseline = baselineInstructionState([{
+         absolutePath: harnessPath,
+-        displayPath: '$DSH_HOME/AGENTS.md',
++        displayPath: `${process.env.DSH_HOME}/AGENTS.md`,
+         content: 'shared global rule',
+         version: FsVersion('harness-v1'),
+       }])
+@@ -2941,7 +2959,7 @@
+       expect(recovered?.context.source).toMatchObject({
+         kind: 'agent-instructions',
+         changes: [
+-          { action: 'replace', scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_HOME/AGENTS.md' },
++          { action: 'replace', scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: `${process.env.DSH_HOME}/AGENTS.md` },
+           { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_AGENTS_HOME/AGENTS.md' },
+         ],
+       })
+@@ -2976,7 +2994,7 @@
+       await syncAgentInstructions(ctx, agent)
+ 
+       const text = blocksText((await agentInstructionsOf(agent))?.content)
+-      expect(text).toContain('Instructions removed: $DSH_HOME/AGENTS.md')
++      expect(text).toContain(`Instructions removed: ${process.env.DSH_HOME}/AGENTS.md`)
+       expect(text).toContain('Additional instructions from: $DSH_AGENTS_HOME/AGENTS.md')
+       expect(text).toContain('shared global rule')
+       expect(text).not.toContain('agents-global')
+@@ -3054,7 +3072,7 @@
+         await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
+         const agent = await stubAgent(root)
+         await composeBaselinePrefix(ctx, agent)
+-        expect(derivedText(agent)).toContain('Instructions from: $DSH_HOME/AGENTS.md')
++        expect(derivedText(agent)).toContain(`Instructions from: ${process.env.DSH_HOME}/AGENTS.md`)
+         expect(derivedText(agent)).toContain('Instructions from: $DSH_AGENTS_HOME/AGENTS.md')
+ 
+         if (formation === 'shared-edited') {
+@@ -3090,7 +3108,7 @@
+             {
+               action: winner === 'edit' ? 'replace' : 'remove',
+               scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE),
+-              path: '$DSH_HOME/AGENTS.md',
++              path: `${process.env.DSH_HOME}/AGENTS.md`,
+             },
+             { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_AGENTS_HOME/AGENTS.md' },
+           ],
+@@ -3545,7 +3563,7 @@
+ 
+       const text = derivedText(agent)
+       expect(text.match(/shared global rule/g)).toHaveLength(1)
+-      expect(text).toContain('Instructions from: $DSH_HOME/AGENTS.md')
++      expect(text).toContain(`Instructions from: ${process.env.DSH_HOME}/AGENTS.md`)
+       expect(text).not.toContain('Instructions from: $DSH_AGENTS_HOME/AGENTS.md')
+     } finally {
+       vi.unstubAllEnvs()
+@@ -4138,7 +4156,7 @@
      }
-@@ -784,6 +803,19 @@ describe('workspace context rendering', () => {
-     expect(rendered.text).toContain('<\\/system-reminder>')
    })
  
-+  it('describes refreshed global instructions without a workspace-directory scope', () => {
-+    const displayPath = '~/.agents/AGENTS.md'
-+    const file = { absolutePath: '/home/user/.agents/AGENTS.md', displayPath, content: 'global rule' }
-+    const rendered = renderInstructionChanges([{
-+      change: { action: 'set', scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: displayPath },
-+      file,
-+    }], 65536)
-+
-+    expect(rendered.text).toContain('Additional instructions from: ~/.agents/AGENTS.md')
-+    expect(rendered.text).toContain('These user-global instructions apply across workspaces.')
-+    expect(rendered.text).not.toContain('work under `user-global`')
-+  })
-+
-   it('neutralizes system-reminder closing delimiters in paths and derived scopes', () => {
-     const displayPath = 'scope</system-reminder>/AGENTS.md'
-     const file = { absolutePath: `/repo/${displayPath}`, displayPath, content: 'rules' }
-@@ -2508,14 +2540,14 @@ describe('workspace context request injection', () => {
-     }
-   })
- 
--  it('labels a custom dshHome as DSH_HOME instead of pretending it is ~/.dsh', async () => {
-+  it('labels a custom instruction home by its actual location', async () => {
+-  it('labels a custom DSH_HOME as $DSH_HOME instead of pretending it is ~/.dsh', async () => {
++  it(`labels a custom DSH_HOME as ${process.env.DSH_HOME} instead of pretending it is ~/.dsh`, async () => {
      const root = await tempRepo()
      const home = await tempRepo()
      try {
-       await write(join(home, 'AGENTS.md'), 'global custom rule')
-       const files = await discoverBaselineInstructionFiles({ cwd: root, dshHome: home })
+@@ -4146,7 +4164,7 @@
+       pinHarnessHome(home)
+       const files = await discoverBaselineInstructionFiles({ cwd: root })
  
 -      expect(files.map(file => file.displayPath)).toEqual(['$DSH_HOME/AGENTS.md'])
-+      expect(files.map(file => file.displayPath)).toEqual([join(home, 'AGENTS.md')])
++      expect(files.map(file => file.displayPath)).toEqual([`${process.env.DSH_HOME}/AGENTS.md`])
      } finally {
+       vi.unstubAllEnvs()
        await rm(root, { recursive: true, force: true })
-       await rm(home, { recursive: true, force: true })

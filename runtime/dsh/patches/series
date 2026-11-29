@@ -2,10 +2,8 @@
 0002-add-companion-model-runtime-semantics.patch
 0003-add-manual-compaction-route.patch
 0004-add-agent-preset-fallback.patch
-0005-compress-enhanced-sea-assets.patch
 0006-add-agent-session-title-proposal.patch
 0007-label-configured-user-global-instructions.patch
-0008-fix-empty-sea-assets.patch
 0009-reproducible-sea-bootstrap.patch
 0010-reuse-unchanged-live-search-observations.patch
 0011-search-api-lookahead.patch

@@ -3,6 +3,7 @@
 import { readFile, writeFile, chmod, mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { activatePayload, verifyPayload } from '../vscode/src/runtimeInstaller.ts';
 import { RuntimeControl } from '../vscode/src/runtimeControl.ts';
 import { DshClient, DshSessionBrowser, exchangeLaunchUrl } from '../vscode/src/dshClient.ts';
@@ -14,6 +15,8 @@ const required = ['payload', 'storage', 'version', 'ownerRoot', 'dataHome', 'ori
 if (required.some(key => typeof config[key] !== 'string' || !config[key]) || !/^[a-f0-9]{64}$/.test(config.expectedRuntimeId)) throw new Error('Invalid handover config');
 for (const key of ['payload', 'storage', 'ownerRoot', 'dataHome', 'result']) if (resolve(config[key]) !== config[key]) throw new Error('Absolute handover paths required');
 if (!values.check && process.env.DSH_COMPANION_INDEPENDENT_HANDOVER !== '1') throw new Error('Restart requires independent service ownership');
+const { createAdapter } = await import(pathToFileURL(resolve(config.adapterModule)).href);
+if (typeof createAdapter !== 'function') throw new Error('Handover adapter module must export createAdapter');
 const manifest = await verifyPayload(config.payload);
 if (manifest.runtimeId !== config.expectedRuntimeId) throw new Error('Verified payload identity mismatch');
 const stateFile = `${config.ownerRoot}/runtime.json`;
@@ -59,7 +62,7 @@ try {
     if (JSON.parse(await readFile(stateFile, 'utf8')).instanceId !== config.expectedInstanceId) throw new Error('Runtime ownership changed while waiting');
     await browser.dispose(); browser = undefined; control.dispose(); control = undefined;
     await result({ state: 'activating', runtimeId: config.expectedRuntimeId });
-    // Existing installer owns manager lock, verified immutable installation and automatic rollback.
+    // Installer owns the manager lock; executable retention is not data rollback.
     control = await activatePayload(config.payload, config.storage, config.version, config.ownerRoot, config.dataHome, config.origin);
     if (control.runtimeId !== `runtime-${config.expectedRuntimeId}-linux-x64`) throw new Error('Replacement runtime identity mismatch');
     const replacementState = JSON.parse(await readFile(stateFile, 'utf8'));
@@ -69,8 +72,6 @@ try {
     if (!browser.snapshot().sessions.some(session => session.sessionId === config.sessionId)) throw new Error('Current Session did not survive runtime replacement');
     const shell = await fetch(control.origin, { headers: { cookie: replacementCookie }, signal: AbortSignal.timeout(15_000) });
     if (!shell.ok) throw new Error('Replacement authenticated Web shell unavailable');
-    const { pathToFileURL } = await import('node:url');
-    const { createAdapter } = await import(pathToFileURL(config.adapterModule).href);
     const frames = [];
     const adapter = createAdapter({ origin: control.origin, cookie: replacementCookie, clientModule: replacementState.runtime.clientModule, emit: (_client, _channel, event) => frames.push(event) });
     try {
@@ -108,7 +109,7 @@ try {
     }
   }
 } catch {
-  await result({ state: 'failed', runtimeId: config.expectedRuntimeId, recovery: 'Check the active supervisor state; the installer retains the previous payload and restores it if startup fails. No credentials are recorded here.' });
+  await result({ state: 'failed', runtimeId: config.expectedRuntimeId, recovery: 'Check the active supervisor state. Retained executables do not restore data; use an explicitly prepared and verified snapshot if data restoration is needed. No credentials are recorded here.' });
   console.error('Guarded runtime handover failed or was skipped. Inspect the private result file and supervisor state.');
   process.exitCode = 1;
 } finally { await browser?.dispose(); control?.dispose(); }

@@ -66,6 +66,9 @@ Use this checklist for every change to the DSH version embedded in DSH Companion
 - [ ] Run the Companion runtime preparation and verification tests.
 - [ ] Run the checks named by every retained DSH patch assessment.
 - [ ] Build a clean Linux VSIX and inspect its exact file list.
+- [ ] Require stock-payload image/tool/reconnect, fork/inbox-isolation, runtime-restart, and managed remote-connector smokes before VSIX publication; mocks must stay on owned loopback endpoints with isolated homes.
+- [ ] Verify the enforced bundle/sourcemap privacy gate and inspect the archive for private build roots; do not scrub executable code or source contents to hide a failed gate.
+- [ ] Exercise a real candidate that writes data but never becomes ready; prove authenticated startup cancellation drains its writer, refuses incompatible fallback, and permits explicit snapshot restoration.
 - [ ] Install the VSIX into a clean Extension Development Host and start its embedded runtime without system DSH.
 - [ ] Record the Companion version, DSH upstream identity, patch digests, payload digests, and target in the staged runtime manifest.
 - [ ] Confirm that generated artifacts contain no launch token, provider secret, private path, or untracked development file.

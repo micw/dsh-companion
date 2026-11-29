@@ -35,6 +35,37 @@ async function listen(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
+for (const scenario of ['owned starting', 'foreign PID', 'replaced record', 'wrong instance']) {
+  test(`startup cancellation authenticates exact spawn and refuses foreign ownership: ${scenario}`, async t => {
+    const f = await fixture(t);
+    f.state.supervisorPid = process.pid;
+    f.state.runtime = { state: 'starting', origin: f.origin, runtimeId: '0.0.1-linux-x64', clientModule: join(f.root, 'client-runtime.js') };
+    let stops = 0;
+    f.state.controlOrigin = await listen(t, async (req, res) => {
+      assert.equal(req.headers.authorization, 'Bearer fixture-token');
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/v1/status') {
+        if (scenario === 'replaced record') {
+          f.state.instanceId = 'replacement-instance';
+          await f.save();
+        }
+        res.end(JSON.stringify({ version: 1, instanceId: scenario === 'wrong instance' ? 'foreign-instance' : 'fixture-owner',
+          origin: f.origin, state: 'starting' }));
+      } else {
+        assert.equal(req.url, '/v1/stop');
+        stops++;
+        res.end('{}');
+      }
+    });
+    await f.save();
+    const expected = { supervisorPid: scenario === 'foreign PID' ? deadPid : process.pid,
+      runtimeId: f.state.runtime.runtimeId, clientModule: f.state.runtime.clientModule, origin: f.origin };
+    if (scenario === 'owned starting') await RuntimeControl.stopStartingSupervisor(f.path, expected);
+    else await assert.rejects(RuntimeControl.stopStartingSupervisor(f.path, expected), /refusing|changed|authenticate/);
+    assert.equal(stops, scenario === 'owned starting' ? 1 : 0);
+  });
+}
+
 for (const state of ['stopped', 'ready', 'starting']) {
   test(`discovery treats an abandoned ${state} record as absent without deleting it`, async t => {
     const f = await fixture(t); f.state.runtime.state = state; f.state.runtime.pid = deadPid; await f.save();

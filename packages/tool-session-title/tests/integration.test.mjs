@@ -8,6 +8,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { apply } from '../lib/index.js'
 
 const titleConfig = { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 }
@@ -19,6 +20,7 @@ async function fixture() {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(SessionTitleService, titleConfig)
   apply(ctx)
   const session = ctx.sessions.create(SessionId(`companion-title-${crypto.randomUUID()}`))
@@ -31,13 +33,14 @@ async function fixture() {
 }
 
 async function call({ ctx, agent }, title) {
-  return ctx.agents.withInitiator(agent, () => ctx.tools.execute({
+  const batch = await ctx.agents.withInitiator(agent, () => ctx.tools.execute({
     signal: new AbortController().signal,
-    callId: ToolCallId(`title-call-${crypto.randomUUID()}`),
-    name: 'set_session_title',
-    arguments: { title },
+    calls: [{ type: 'tool-call', id: ToolCallId(`title-call-${crypto.randomUUID()}`),
+      name: 'set_session_title', arguments: JSON.stringify({ title }) }],
     agent,
   }))
+  assert.equal(batch.results.length, 1)
+  return batch.results[0].result
 }
 
 test('DSH executor commits a root Agent proposal with durable model provenance', async () => {

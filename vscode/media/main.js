@@ -132,10 +132,10 @@ let providerSettingsSnapshot;
 const fullAccessRequests = new Map();
 const fullAccessStatuses = new Set(['accepted', 'cancelled', 'unavailable', 'permission-failed', 'permission-changed-approval-unavailable', 'permission-state-unknown']);
 const approvalUuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(value);
-function clearFullAccessRequests() {
+function clearFullAccessRequests(status = 'permission-state-unknown') {
   for (const pending of fullAccessRequests.values()) {
     clearTimeout(pending.timer);
-    pending.resolve({ status: 'permission-state-unknown' });
+    pending.resolve({ status });
   }
   fullAccessRequests.clear();
 }
@@ -156,6 +156,33 @@ let sessionInfoStatusTimer;
 const providerUsageErrors = new Map();
 const providerUsageRefreshing = new Set();
 let clientReady = false;
+let backendConnection;
+let connectionRecovered = false;
+const unconfirmedSubmissions = new Set();
+const observedSubmissions = new Set();
+const backendDisabledApprovals = new WeakMap();
+function backendReady() { return backendConnection === undefined ? clientReady : backendConnection.ready; }
+function rememberBounded(set, id) {
+  set.add(id);
+  if (set.size > 64) set.delete(set.values().next().value);
+}
+function observeSubmission(id) {
+  if (typeof id !== 'string') return;
+  rememberBounded(observedSubmissions, id);
+  unconfirmedSubmissions.delete(id);
+  renderActivityStatus();
+}
+function updateApprovalAvailability() {
+  for (const button of output.querySelectorAll('.approval-panel button, .tool-approval .approval-actions button')) {
+    if (!backendReady()) {
+      if (!backendDisabledApprovals.has(button)) backendDisabledApprovals.set(button, button.disabled);
+      button.disabled = true;
+    } else if (backendDisabledApprovals.has(button)) {
+      button.disabled = backendDisabledApprovals.get(button);
+      backendDisabledApprovals.delete(button);
+    }
+  }
+}
 let sending = false;
 let stopping = false;
 let hostStatus = 'Connecting…';
@@ -202,10 +229,10 @@ const sharedTranscript = new chatUi.TranscriptPresenter(output, {
       // The extension safely renders source Markdown for the clipboard; HTML is not trusted.
       if (typeof source === 'string') vscode.postMessage({ type: 'copyText', format: 'html', text: source });
     },
-    canApproveWithFullAccess: () => state.forkDraft === undefined
+    canApproveWithFullAccess: () => backendReady() && state.forkDraft === undefined
       && permissionSelection?.options.some(option => option.value === 'danger-full-access') === true,
     approveWithFullAccess: token => {
-      if (!approvalUuid(token) || state.forkDraft !== undefined
+      if (!backendReady() || !approvalUuid(token) || state.forkDraft !== undefined
         || !permissionSelection?.options.some(option => option.value === 'danger-full-access')) {
         return Promise.resolve({ status: 'unavailable' });
       }
@@ -220,7 +247,7 @@ const sharedTranscript = new chatUi.TranscriptPresenter(output, {
       });
     },
     answerApproval: async (token, outcome) => {
-      if (typeof token !== 'string'
+      if (!backendReady() || typeof token !== 'string'
         || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(token)
         || !['allowed-once', 'rejected'].includes(outcome)) return false;
       vscode.postMessage({ type: 'answerApproval', token, outcome });
@@ -239,7 +266,7 @@ const sharedTranscript = new chatUi.TranscriptPresenter(output, {
     saveState();
     scheduleStickyPrompt();
   },
-  onMutation: () => { followOutput(); scheduleStickyPrompt(); },
+  onMutation: () => { followOutput(); scheduleStickyPrompt(); updateApprovalAvailability(); },
   isInteracting: () => pointerScrolling,
   optionalTheme: () => document.body.classList.contains('vscode-dark') ? 'dark' : 'default',
   loadMermaid: () => globalThis.dshCompanionLoadMermaid(),
@@ -257,7 +284,10 @@ composer.addEventListener('submit', (event) => {
   const mode = submitModeForGesture(running, nextSubmitMode === 'steer', prompt.value, compacting);
   nextSubmitMode = 'queue';
   const text = submittedPromptText(prompt.value);
-  if ((text.length === 0 && pendingImages.length === 0) || stopping || send.disabled || imageReading) return;
+  if ((text.length === 0 && pendingImages.length === 0) || !backendReady() || stopping || send.disabled || imageReading) return;
+  unconfirmedSubmissions.clear();
+  connectionRecovered = false;
+  renderActivityStatus();
   setOutputFollow();
   const requestId = crypto.randomUUID();
   pendingSubmissions.set(requestId, {
@@ -461,7 +491,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', () => setControlHeld(false));
 
 stop.addEventListener('click', () => {
-  if (stopping || (!running && !compacting && !hasWaitingQueue())) return;
+  if (!backendReady() || stopping || (!running && !compacting && !hasWaitingQueue())) return;
   stopping = true;
   queueNotice = undefined;
   updateInputAvailability();
@@ -484,6 +514,7 @@ modelSearch.addEventListener('input', renderModelPicker);
 providerSettingsTrigger.addEventListener('click', openProviderSettings);
 permissionSelect.addEventListener('change', () => {
   const preset = permissionSelect.value;
+  if (!backendReady()) { renderPermissionSelect(); return; }
   if (permissionSelecting || preset === 'custom' || preset === permissionSelection?.currentValue) return;
   permissionSelecting = true;
   renderPermissionSelect();
@@ -535,7 +566,7 @@ sessionInfoCopy.addEventListener('click', (event) => {
 });
 sessionInfoRefreshTitle.addEventListener('click', (event) => {
   event.stopPropagation();
-  if (sessionInfoRefreshTitle.disabled || !sessionInformation) return;
+  if (!backendReady() || sessionInfoRefreshTitle.disabled || !sessionInformation) return;
   sessionInfoRefreshTitle.disabled = true;
   sessionInfoTitleStatus.hidden = false;
   sessionInfoTitleStatus.dataset.error = 'false';
@@ -543,7 +574,7 @@ sessionInfoRefreshTitle.addEventListener('click', (event) => {
   vscode.postMessage({ type: 'refreshSessionTitle' });
 });
 compactButton.addEventListener('click', () => {
-  if (running || compacting || compactionSubmitGate.locked || !compactAvailable) return;
+  if (!backendReady() || running || compacting || compactionSubmitGate.locked || !compactAvailable) return;
   compactResult.hidden = true;
   closeContextPanel();
   compactionSubmitGate.request();
@@ -700,6 +731,23 @@ function applyHostMessage(message) {
       scrollTrace.setBatch(0);
     }
     if (message.trace) reportDiagnosticBatch(message.batchId, processed, false);
+    return;
+  }
+  if (message.type === 'backendConnection') {
+    if (Object.keys(message).length !== 3
+      || !Object.hasOwn(message, 'phase') || !Object.hasOwn(message, 'ready')
+      || !['connected', 'connecting', 'disconnected'].includes(message.phase)
+      || typeof message.ready !== 'boolean' || message.ready && message.phase !== 'connected') return;
+    if (!message.ready) connectionRecovered = true;
+    if (message.ready && connectionRecovered) hostStatus = 'Connected';
+    backendConnection = { phase: message.phase, ready: message.ready };
+    if (!message.ready) clearFullAccessRequests('unavailable');
+    updateInputAvailability();
+    sharedTranscript.refreshHostCapabilities();
+    renderPermissionSelect();
+    renderQueue();
+    if (!modelPicker.hidden) renderModelPicker();
+    renderActivityStatus();
     return;
   }
   if (applySharedTranscriptMessage(message)) return;
@@ -1013,6 +1061,11 @@ function applyHostMessage(message) {
     return;
   }
   if (message.type === 'submissionFailed') {
+    if (typeof message.requestId !== 'string') return;
+    if (message.disposition === 'unconfirmed' && !observedSubmissions.has(message.requestId)) {
+      rememberBounded(unconfirmedSubmissions, message.requestId);
+    }
+    renderActivityStatus();
     if (activeSubmissionId === message.requestId) activeSubmissionId = undefined;
     pendingSubmissions.delete(message.requestId);
     renderQueue();
@@ -1030,6 +1083,7 @@ function applyHostMessage(message) {
     return;
   }
   if (message.type === 'submissionObserved') {
+    observeSubmission(message.requestId);
     pendingSubmissions.delete(message.requestId);
     renderQueue();
     return;
@@ -1087,6 +1141,7 @@ function applySharedTranscriptMessage(message) {
       if (typeof message.requestId === 'string') {
         pendingSubmissions.delete(message.requestId);
         committedRequestIds.add(message.requestId);
+        observeSubmission(message.requestId);
       }
       hostQueue = hostQueue.filter(item => item.requestId !== message.requestId);
       activeTurn = message.turn;
@@ -1184,7 +1239,7 @@ function renderQueue() {
         steer.textContent = 'Steer';
         steer.setAttribute('aria-label', 'Steer queued message into current Turn');
         steer.title = running ? 'Move this message into the running Turn' : 'Available while a Turn is running';
-        steer.disabled = !canSteerQueued(item, running) || stopping || pendingQueueActions.size > 0;
+        steer.disabled = !backendReady() || !canSteerQueued(item, running) || stopping || pendingQueueActions.size > 0;
         steer.addEventListener('click', () => requestQueueAction(item.id, 'steer'));
         actions.append(steer);
       }
@@ -1192,7 +1247,7 @@ function renderQueue() {
       remove.type = 'button';
       remove.textContent = 'Remove';
       remove.setAttribute('aria-label', 'Remove waiting message');
-      remove.disabled = stopping || pendingQueueActions.size > 0;
+      remove.disabled = !backendReady() || stopping || pendingQueueActions.size > 0;
       remove.addEventListener('click', () => requestQueueAction(item.id, 'remove'));
       actions.append(remove);
       if (item.id === lastQueuedId && item.placement === 'queued') {
@@ -1201,7 +1256,7 @@ function renderQueue() {
         edit.textContent = 'Edit';
         edit.setAttribute('aria-label', 'Return last queued message to composer');
         edit.title = 'Remove this message and return its text and images to the composer';
-        edit.disabled = stopping || pendingQueueActions.size > 0 || !item.takeBackAvailable
+        edit.disabled = !backendReady() || stopping || pendingQueueActions.size > 0 || !item.takeBackAvailable
           || prompt.value.trim().length > 0 || pendingImages.length > 0;
         actions.append(edit);
         edit.addEventListener('click', () => requestQueueAction(item.id, 'takeBack'));
@@ -1222,7 +1277,7 @@ function renderQueue() {
 
 function requestQueueAction(itemId, action) {
   const item = hostQueue.find((candidate) => candidate.id === itemId);
-  if (stopping || pendingQueueActions.size > 0 || item === undefined) return;
+  if (!backendReady() || stopping || pendingQueueActions.size > 0 || item === undefined) return;
   if (action === 'steer' && !canSteerQueued(item, running)) return;
   if (action === 'takeBack' && (prompt.value.trim().length > 0 || pendingImages.length > 0)) return;
   pendingQueueActions.set(itemId, action);
@@ -1439,7 +1494,8 @@ function renderModelTrigger() {
   const modelName = modelCatalog !== undefined && modelCatalog.routableProviders.length === 0
     ? 'Configure a provider'
     : (found === undefined
-      ? modelSelection === undefined ? 'Loading models…' : `${modelSelection.provider}/${modelSelection.model}`
+      ? modelSelection === undefined ? 'Loading models…'
+        : `${modelSelection.provider}/${modelSelection.model}${modelCatalog === undefined ? ' (loading models…)' : ''}`
       : `${found.group.name} / ${found.model.name}`);
   const selectedEffort = found === undefined ? undefined : effortLabel(found.model, modelSelection?.reasoningEffort);
   modelTrigger.replaceChildren();
@@ -1479,7 +1535,7 @@ function renderPermissionSelect() {
   const current = permissionSelection.options.find(item => item.value === permissionSelection.currentValue);
   permissionSelect.title = current?.description
     ?? `Session permission: ${current?.name ?? permissionSelection.currentValue}`;
-  permissionSelect.disabled = state.forkDraft !== undefined || running || compacting || permissionSelecting;
+  permissionSelect.disabled = !backendReady() || state.forkDraft !== undefined || running || compacting || permissionSelecting;
 }
 
 function displayPermissionName(item) {
@@ -1500,7 +1556,7 @@ function openModelPicker() {
   modelTrigger.setAttribute('aria-expanded', 'true');
   renderModelPicker();
   modelSearch.focus();
-  vscode.postMessage({ type: 'refreshModelCatalog' });
+  if (backendReady()) vscode.postMessage({ type: 'refreshModelCatalog' });
 }
 
 function closeModelPicker(restoreFocus = false) {
@@ -1560,7 +1616,7 @@ function modelRow(group, model) {
   const choose = document.createElement('button');
   choose.type = 'button';
   choose.className = 'model-choice';
-  choose.disabled = modelSelecting;
+  choose.disabled = !backendReady() || modelSelecting;
   choose.setAttribute('aria-pressed', String(selected));
   choose.title = `${group.id}/${model.id}`;
   const name = document.createElement('span');
@@ -1655,7 +1711,7 @@ function closeEffortMenu(restoreFocus = false) {
 }
 
 function submitModelSelection(provider, model, reasoningEffort) {
-  if (modelSelecting || running) return;
+  if (!backendReady() || modelSelecting || running) return;
   modelSelecting = true;
   renderModelTrigger();
   closeModelPicker();
@@ -2023,7 +2079,7 @@ function renderContextMeter() {
   contextReading.textContent = label;
   contextFigures.textContent = `~${compactTokens(usedTokens)} / ${compactTokens(contextWindow)}`;
   compactButton.hidden = state.forkDraft !== undefined || !compactAvailable;
-  compactButton.disabled = running || compacting || compactionSubmitGate.locked;
+  compactButton.disabled = !backendReady() || running || compacting || compactionSubmitGate.locked;
   compactButton.textContent = compacting || compactionSubmitGate.locked ? 'Compacting…' : 'Compact';
 }
 
@@ -2106,12 +2162,14 @@ function renderSendAction() {
 function updateInputAvailability() {
   prompt.disabled = compactionSubmitGate.locked;
   prompt.readOnly = sending || [...pendingQueueActions.values()].includes('takeBack');
-  send.disabled = !clientReady || sending || stopping || prompt.readOnly || compactionSubmitGate.locked || imageReading
+  send.disabled = !backendReady() || sending || stopping || prompt.readOnly || compactionSubmitGate.locked || imageReading
     || state.forkDraft === undefined && (!selectedModelEnabled()
       || pendingImages.length > 0 && !selectedModelAcceptsImages());
   stop.hidden = state.forkDraft !== undefined || !running && !compacting && !hasWaitingQueue();
-  stop.disabled = stopping;
+  stop.disabled = !backendReady() || stopping;
+  compactButton.disabled = !backendReady() || running || compacting || compactionSubmitGate.locked;
   composer.dataset.running = running || compacting ? 'true' : 'false';
+  updateApprovalAvailability();
   renderSendAction();
   renderImageTray();
   renderImageError();
@@ -2120,7 +2178,13 @@ function updateInputAvailability() {
 function renderActivityStatus() {
   const active = running || compacting;
   status.dataset.running = active ? 'true' : 'false';
-  status.textContent = activityStatusText({ running, compacting, hostStatus });
+  status.textContent = backendConnection !== undefined && !backendReady()
+    ? 'Reconnecting to DSH…'
+    : backendReady() && unconfirmedSubmissions.size > 0
+      ? connectionRecovered
+        ? 'Connection restored; last message was not confirmed. Review history before sending again.'
+        : 'Last message was not confirmed. Review history before sending again.'
+      : activityStatusText({ running, compacting, hostStatus });
 }
 
 function saveState() {

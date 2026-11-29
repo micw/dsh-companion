@@ -23,7 +23,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-tool-session-query": "link:../../../deepseek-harness/packages/session-query/tool-session-query",
+    "@deepseek-ai/dsh-tool-session-query": "link:../../../deepseek-harness/packages/experimental/tool-session-query",
     "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/model-policy": "workspace:*",
     "@dsh-companion/provider-account": "workspace:*",
@@ -36,13 +36,13 @@
     "@dsh-companion/web-search": "workspace:*"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.2"
+    "@deepseek-ai/cordis": "4.1.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "link:../../../deepseek-harness/vendor/cordis",
     "@types/node": "^22.0.0",
     "tsdown": "^0.22.2",
-    "typescript": "^5.9.2"
+    "typescript": "~6.0.3"
   },
   "dsh": {
     "bundle": {

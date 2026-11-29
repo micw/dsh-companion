@@ -33,7 +33,8 @@ test('picker opening requests a canonical refresh without clearing the existing 
   const context = vm.createContext({
     closeStatControls() {}, closeContextPanel() {}, closeProviderUsagePanel() {}, closeSessionInfoPanel() {},
     modelSearch, modelPicker, modelTrigger: { setAttribute() {} },
-    renderModelPicker() { renders++; }, vscode: { postMessage: message => messages.push(message) },
+    renderModelPicker() { renders++; }, backendReady: () => true,
+    vscode: { postMessage: message => messages.push(message) },
   });
   vm.runInContext(between(renderer, 'function openModelPicker()', 'function closeModelPicker'), context);
   context.openModelPicker();

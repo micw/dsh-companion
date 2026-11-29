@@ -34,11 +34,30 @@ test('an inbox control frame ahead of the journal cannot expose branch-owned ide
   assert.throws(() => forkInboxIds(idle, window, inbox, 1982, 1982), /watermark/);
 });
 test('source and unknown targets and nonaccepted removals are rejected', () => {
-  const list = { byId: { child: { parentId: 'source' } } };
-  assertForkChild(list, 'source', 'child');
-  assert.throws(() => assertForkChild(list, 'source', 'source'));
-  assert.throws(() => assertForkChild(list, 'source', 'unknown'));
-  assert.throws(() => assertForkChild(list, 'other', 'child'));
+  const list = { byId: { source: {}, child: {} } };
+  const source = { entries: [event(0, 'user/message', { text: 'source' }), event(1, 'turn/end')] };
+  const child = { entries: [...source.entries, event(2, 'session/end-seed', { inherited: true })] };
+  assertForkChild(list, 'source', 'child', source, child, 1);
+  assert.throws(() => assertForkChild(list, 'source', 'source', source, child, 1));
+  assert.throws(() => assertForkChild(list, 'source', 'unknown', source, child, 1));
+  assert.throws(() => assertForkChild(list, 'other', 'child', source, child, 1));
+  assert.throws(() => assertForkChild({ byId: { source: {}, child: { origin: 'subagent' } } }, 'source', 'child', source, child, 1));
+  assert.throws(() => assertForkChild({ byId: { source: {}, child: { parentId: 'foreign' } } }, 'source', 'child', source, child, 1));
+  assert.throws(() => assertForkChild(list, 'source', 'child', source, { entries: [event(0, 'user/message', { text: 'foreign' }), ...child.entries.slice(1)] }, 1), /does not match/);
+  assert.throws(() => assertForkChild(list, 'source', 'child', { entries: source.entries.slice(1) }, child, 1), /incomplete/);
+  assert.throws(() => assertForkChild(list, 'source', 'child', source, { entries: child.entries.slice(1) }, 1), /incomplete/);
+  assert.throws(() => assertForkChild(list, 'source', 'child', source, source, 1), /seed boundary/);
+  assert.throws(() => assertForkChild(list, 'source', 'child', source, child, 0));
   assertForkRemovalAccepted({ accepted: true });
   for (const value of [{ accepted: false }, {}, undefined]) assert.throws(() => assertForkRemovalAccepted(value));
+});
+
+test('host intent selects an ordinary sibling; the canonical seed proves equivalence, not parent lineage', () => {
+  const source = { entries: [event(0, 'user/message', { id: 'unique-source-message' }), event(1, 'turn/end')] };
+  const seed = { entries: [...structuredClone(source.entries), event(2, 'session/end-seed', { inherited: true })] };
+  const list = { byId: { source: {}, receiptChild: {}, sibling: {} } };
+  // DSH deliberately retains neither a parent link nor a distinct inherited-prefix identity.
+  // Only the host-owned persisted receipt chooses which equivalent child may be prepared.
+  assertForkChild(list, 'source', 'receiptChild', source, seed, 1);
+  assertForkChild(list, 'source', 'sibling', source, seed, 1);
 });

@@ -1,14 +1,16 @@
 import { copyFile, mkdir, stat } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { Context } from '../../../deepseek-harness/vendor/cordis/src/index.ts'
-import { SessionId } from '../../../deepseek-harness/packages/core/session/src/index.ts'
-import JsonlSessionPersistence from '../../../deepseek-harness/packages/session/session-persistence-jsonl/src/index.ts'
-import { generationLogPath } from '../../../deepseek-harness/packages/session/session-persistence-jsonl/src/format.ts'
+import { pathToFileURL } from 'node:url'
 
-const [fixtureInput, rootInput] = process.argv.slice(2)
-if (fixtureInput === undefined || rootInput === undefined) {
-  throw new Error('Expected fixture and persistence root paths')
+const [fixtureInput, rootInput, sourceInput] = process.argv.slice(2)
+if (fixtureInput === undefined || rootInput === undefined || sourceInput === undefined) {
+  throw new Error('Expected fixture, persistence root, and exact DSH source paths')
 }
+const source = resolve(sourceInput)
+const { Context } = await import(pathToFileURL(resolve(source, 'vendor/cordis/src/index.ts')).href)
+const { SessionId } = await import(pathToFileURL(resolve(source, 'packages/core/session/src/index.ts')).href)
+const JsonlSessionPersistence = await import(pathToFileURL(resolve(source, 'packages/session/session-persistence-jsonl/src/index.ts')).href)
+const { generationLogPath } = await import(pathToFileURL(resolve(source, 'packages/session/session-persistence-jsonl/src/format.ts')).href)
 const fixture = resolve(fixtureInput)
 const root = resolve(rootInput)
 const id = SessionId('dsh-companion-v3-upgrade-fixture')

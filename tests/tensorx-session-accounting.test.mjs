@@ -24,7 +24,7 @@ function fixture() {
   const events = [];
   const sink = new Proxy({}, { get: (_target, type) => (...args) => events.push({ type, args }) });
   const catalog = { default: { provider: 'tensorx', model: 'synthetic-model' }, routableProviders: ['tensorx'], groups: [], failures: [] };
-  const client = Reflect.construct(DshClient, [undefined, sink, catalog, { requestAliases: new Map() }]);
+  const client = Reflect.construct(DshClient, [undefined, sink, catalog, { requestAliases: new Map(), disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } }]);
   return {
     events,
     receive: (entry, restored = false) => Reflect.get(client, 'receiveHistoryRecord').call(client, entry, restored),

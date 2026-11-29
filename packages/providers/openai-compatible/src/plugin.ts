@@ -70,6 +70,10 @@ export interface OpenAICompatibleInstanceConfig {
   /** Maximum idle interval while one streamed read is outstanding. */
   catalogTtlMs?: number
   streamIdleTimeoutMs?: number
+  /** Maximum retained image occurrences passed to PiAiAdapter. */
+  maxRequestImages?: number
+  /** Count overflow offload step, no greater than maxRequestImages. */
+  imageOffloadCountQuantum?: number
   /** Aggregate base64 image payload bound passed to PiAiAdapter. */
   maxRequestImageBytes?: number
   /** Per-image pixel budget passed to PiAiAdapter. */
@@ -98,6 +102,8 @@ function instanceConfig(allowModelOverrides: boolean): z<OpenAICompatibleInstanc
   retryPolicy: RetryPolicySchema,
   catalogTtlMs: z.number().step(1).min(1),
    streamIdleTimeoutMs: z.number().step(1).min(1).default(300_000),
+  maxRequestImages: z.number().step(1).min(1).default(50),
+  imageOffloadCountQuantum: z.number().step(1).min(1),
   maxRequestImageBytes: z.number().step(1).min(1).default(20 * 1024 * 1024),
   requestImagePixelBudget: z.number().step(1).min(1).default(2048 * 2048),
   requestImageMaxBytes: z.number().step(1).min(1).default(1024 * 1024),
@@ -128,6 +134,8 @@ interface ResolvedInstanceConfig {
   readonly retryPolicy: ReturnType<typeof resolveRetryPolicy>
   readonly catalogTtlMs: number | undefined
   readonly streamIdleTimeoutMs: number
+  readonly maxRequestImages: number
+  readonly imageOffloadCountQuantum: number
   readonly maxRequestImageBytes: number
   readonly requestImagePixelBudget: number
   readonly requestImageMaxBytes: number
@@ -465,7 +473,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
 
   function decodeDraft(value: Readonly<Record<string, unknown>>): OpenAICompatibleInstanceConfig {
     const allowed = new Set([
-      'baseURL', 'protocol', ...(allowModelOverrides ? ['models'] : []), 'retryPolicy', 'streamIdleTimeoutMs', 'maxRequestImageBytes',
+      'baseURL', 'protocol', ...(allowModelOverrides ? ['models'] : []), 'retryPolicy', 'streamIdleTimeoutMs', 'maxRequestImages', 'imageOffloadCountQuantum', 'maxRequestImageBytes',
       'requestImagePixelBudget', 'requestImageMaxBytes', 'catalogTtlMs',
     ])
     for (const key of Object.keys(value)) {
@@ -504,6 +512,8 @@ export function createProfilePlugin(profile: ProfileSpec) {
           },
       ...config.catalogTtlMs === undefined ? {} : { catalogTtlMs: config.catalogTtlMs },
       streamIdleTimeoutMs: config.streamIdleTimeoutMs,
+      maxRequestImages: config.maxRequestImages,
+      imageOffloadCountQuantum: config.imageOffloadCountQuantum,
       maxRequestImageBytes: config.maxRequestImageBytes,
       requestImagePixelBudget: config.requestImagePixelBudget,
       requestImageMaxBytes: config.requestImageMaxBytes,
@@ -567,7 +577,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
   }
 
   function resolveInstance(id: string, config: VolatileSnapshot<OpenAICompatibleInstanceConfig>): ResolvedInstanceConfig {
-    const allowed = new Set(['displayName','enabled','provider','baseURL','apiKeyEnv','protocol','models','retryPolicy','catalogTtlMs','streamIdleTimeoutMs','maxRequestImageBytes','requestImagePixelBudget','requestImageMaxBytes'])
+    const allowed = new Set(['displayName','enabled','provider','baseURL','apiKeyEnv','protocol','models','retryPolicy','catalogTtlMs','streamIdleTimeoutMs','maxRequestImages', 'imageOffloadCountQuantum', 'maxRequestImages','imageOffloadCountQuantum','maxRequestImageBytes','requestImagePixelBudget','requestImageMaxBytes'])
     if (Object.keys(config).some(key => !allowed.has(key))) throw new LlmError('Unknown endpoint instance field', 'INVALID_CONFIG')
     if (config.provider !== undefined && typeof config.provider !== 'string') throw new LlmError('Invalid route identity', 'INVALID_CONFIG')
     if (id.length === 0) throw new LlmError('OpenAI-compatible instance id must be non-empty', 'INVALID_CONFIG')
@@ -588,6 +598,9 @@ export function createProfilePlugin(profile: ProfileSpec) {
     if (config.displayName !== undefined && typeof config.displayName !== 'string') throw new LlmError('Invalid display name', 'INVALID_CONFIG')
     const displayName = config.displayName?.trim() ?? profile.displayName
     if (displayName.length === 0 || displayName.length > 200) throw new LlmError(`OpenAI-compatible instance ${id} needs a display name`, 'INVALID_CONFIG')
+    const maxRequestImages = positive(config.maxRequestImages, 50, 'maxRequestImages')
+    const imageOffloadCountQuantum = positive(config.imageOffloadCountQuantum, Math.min(10, maxRequestImages), 'imageOffloadCountQuantum')
+    if (imageOffloadCountQuantum > maxRequestImages) throw new LlmError('imageOffloadCountQuantum must not exceed maxRequestImages', 'INVALID_CONFIG')
     return {
       displayName,
       enabled: config.enabled ?? false,
@@ -599,6 +612,8 @@ export function createProfilePlugin(profile: ProfileSpec) {
       retryPolicy: resolveRetryPolicy(detachRetryPolicy(config.retryPolicy), `provider-openai-compatible ${id} retryPolicy`),
       catalogTtlMs: config.catalogTtlMs === undefined && profile.defaultCatalogTtlMs === undefined ? undefined : positive(config.catalogTtlMs, profile.defaultCatalogTtlMs ?? 3600000, 'catalogTtlMs'),
       streamIdleTimeoutMs: positive(config.streamIdleTimeoutMs, 300_000, 'streamIdleTimeoutMs'),
+      maxRequestImages,
+      imageOffloadCountQuantum,
       maxRequestImageBytes: positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes'),
       requestImagePixelBudget: positive(config.requestImagePixelBudget, 2048 * 2048, 'requestImagePixelBudget'),
       requestImageMaxBytes: positive(config.requestImageMaxBytes, 1024 * 1024, 'requestImageMaxBytes'),

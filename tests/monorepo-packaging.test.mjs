@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { PRODUCT_PROVIDERS, productProviderRoots } from '../scripts/product-packages.mjs';
-import { stageCompanionPackages } from '../runtime/dsh/scripts/stage-companion.mjs';
+import { stageCompanionPackages, normalizeWorkspaceDependencies } from '../runtime/dsh/scripts/stage-companion.mjs';
+import { packageManifests } from '../runtime/dsh/scripts/compile-paired.mjs';
 import { runtimeTreeFingerprint } from '../runtime/dsh/scripts/fingerprint.mjs';
 import { loadUpstreamManifest } from '../runtime/dsh/scripts/manifest.mjs';
 
@@ -27,7 +28,7 @@ test('all product DSH peers match the exact managed runtime pin', async () => {
     }
   }
   const openrouter = JSON.parse(await readFile(join(packages, 'providers', 'openrouter', 'package.json'), 'utf8'));
-  assert.equal(openrouter.dependencies['@earendil-works/pi-ai'], '^0.87.1');
+  assert.equal(openrouter.dependencies['@earendil-works/pi-ai'], '1.3.0');
 });
 
 test('provider packages are optional workspace plugins at the same product revision', async () => {
@@ -56,6 +57,24 @@ test('runtime staging flattens all optional providers and preserves profile load
   try {
     await mkdir(join(prepared, 'apps', 'cli'), { recursive: true });
     await writeFile(join(prepared, 'apps', 'cli', 'package.json'), JSON.stringify({ dependencies: {} }));
+    // Model the prepared workspace explicitly; staging must not invent unknown workspace packages.
+    const targets = new Map();
+    for (const [, manifest] of (await packageManifests(root)).values()) {
+      for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+        for (const [name, version] of Object.entries(manifest[section] ?? {})) {
+          if (!name.startsWith('@deepseek-ai/')) continue;
+          const record = targets.get(name) ?? { version: '0.0.0', vendor: false };
+          if (/^\d+\.\d+\.\d+/u.test(version)) record.version = version;
+          if (version.includes('/vendor/')) record.vendor = true;
+          targets.set(name, record);
+        }
+      }
+    }
+    for (const [index, [name, target]] of [...targets].entries()) {
+      const directory = target.vendor ? join(prepared, 'vendor', String(index)) : join(prepared, 'packages', 'fixture', String(index));
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, 'package.json'), JSON.stringify({ name, version: target.version }));
+    }
     const profile = await stageCompanionPackages(prepared, root);
     assert.deepEqual(profile, ['@dsh-companion/bundle', ...PRODUCT_PROVIDERS.map(provider => provider.name)]);
     const destination = join(prepared, 'packages', 'dsh-companion');
@@ -72,7 +91,13 @@ test('runtime staging flattens all optional providers and preserves profile load
       assert.equal(manifest.devDependencies, undefined);
       assert.equal(manifest.scripts, undefined);
       assert.equal(manifest.dependencies['@dsh-companion/model-policy'], 'workspace:*');
-      assert.equal(manifest.dependencies['@deepseek-ai/schemastery'], 'workspace:*');
+      assert.equal(manifest.dependencies['@deepseek-ai/schemastery'], 'workspace:~');
+      assert.equal(manifest.peerDependencies['@deepseek-ai/cordis'], 'workspace:~');
+      for (const section of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+        for (const [name, range] of Object.entries(manifest[section] ?? {})) {
+          if (targets.has(name)) assert.ok(range.startsWith('workspace:'), `${name} must not resolve a registry instance`);
+        }
+      }
       await access(join(dir, manifest.main));
       await access(join(dir, 'cordis.patch.yml'));
       await assert.rejects(access(join(dir, 'src')), { code: 'ENOENT' });
@@ -87,6 +112,30 @@ test('runtime staging flattens all optional providers and preserves profile load
     assert.equal(cli.dependencies['@dsh-companion/provider-openrouter'], undefined, 'OpenRouter engine is a dependency, not a second loaded bundle');
   } finally {
     await rm(prepared, { recursive: true, force: true });
+  }
+});
+
+test('runtime workspace normalization binds vendor peers and rejects drift or invented local packages', () => {
+  const targets = new Map([
+    ['@deepseek-ai/cordis', { version: '4.1.0', vendor: true }],
+    ['@deepseek-ai/cordis-plugin-loader', { version: '1.1.0', vendor: true }],
+    ['@deepseek-ai/dsh-session', { version: '0.2.2-rc.3', vendor: false }],
+  ]);
+  const manifest = {
+    dependencies: { '@deepseek-ai/cordis': 'link:/target/vendor/cordis', 'external-package': '^3.0.0' },
+    peerDependencies: { '@deepseek-ai/cordis': '4.1.0', '@deepseek-ai/cordis-plugin-loader': '1.1.0' },
+    optionalDependencies: { '@deepseek-ai/dsh-session': '^0.2.2-rc.3', '@deepseek-ai/unrelated': '2.0.0' },
+  };
+  normalizeWorkspaceDependencies(manifest, targets);
+  assert.equal(manifest.dependencies['@deepseek-ai/cordis'], 'workspace:~');
+  assert.equal(manifest.peerDependencies['@deepseek-ai/cordis'], 'workspace:~');
+  assert.equal(manifest.peerDependencies['@deepseek-ai/cordis-plugin-loader'], 'workspace:~');
+  assert.equal(manifest.dependencies['external-package'], '^3.0.0');
+  assert.equal(manifest.optionalDependencies['@deepseek-ai/unrelated'], '2.0.0');
+  assert.equal(manifest.optionalDependencies['@deepseek-ai/dsh-session'], 'workspace:^0.2.2-rc.3');
+  assert.throws(() => normalizeWorkspaceDependencies({ peerDependencies: { '@deepseek-ai/cordis-plugin-loader': '1.0.5' } }, targets), /requires 1\.0\.5, target workspace has 1\.1\.0/);
+  for (const protocol of ['link:/absent', 'file:/absent', 'workspace:*']) {
+    assert.throws(() => normalizeWorkspaceDependencies({ dependencies: { '@deepseek-ai/missing': protocol } }, targets), /Unknown staged workspace dependency/);
   }
 });
 

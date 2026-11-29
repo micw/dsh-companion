@@ -7,7 +7,10 @@ import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import CompanionSessionTitle from '../lib/index.js'
 import remote from '../lib/typert.remote-client.js'
 // Exercise DSH's actual durable selection fold, not a Companion-owned substitute.
-import { installModelSelectionProjection } from '../../../../deepseek-harness/packages/api/session-controller/lib/types/model-selection-projection.js'
+import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
+
+const selectionHandles = new WeakMap()
+const selectionOf = (ctx, session) => selectionHandles.get(ctx).stateOf(session)
 
 test('generated Remote descriptor validates arguments, title, and cancellation', () => {
   assert.equal(remote.package, '@dsh-companion/session-title')
@@ -29,11 +32,12 @@ const config = { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 40 }
 
 async function fixture() {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjectionRegistry)
-  installModelSelectionProjection(ctx)
-  await ctx.plugin(SessionTitleService, config)
-  await ctx.plugin(CompanionSessionTitle)
+  await ctx.plugin(SessionStore).await()
+  await ctx.plugin(SessionProjectionRegistry).await()
+  await ctx.plugin(AgentRegistry).await()
+  selectionHandles.set(ctx, await ctx.sessionProjections.register(modelSelectionProjectionDefinition))
+  await ctx.plugin(SessionTitleService, config).await()
+  await ctx.plugin(CompanionSessionTitle).await()
   return ctx
 }
 
@@ -109,7 +113,7 @@ for (const restored of [false, true]) {
     const events = source.snapshotEvents()
     const ctx = restored ? await fixture() : original
     const session = restored ? ctx.sessions.create(source.id, { seed: events, meta: source.header }) : source
-    const before = ctx.sessionProjections.stateOf(session, 'modelSelection')
+    const before = selectionOf(ctx, session)
     const requestCount = session.snapshotEvents().filter(event => event.type === 'request/header').length
     const seen = []
     ctx.sessionTitle.register({
@@ -122,7 +126,7 @@ for (const restored of [false, true]) {
     try {
       assert.equal(await ctx.companionSessionTitle.refreshTitle(session.id, new AbortController().signal), 'Selected model title')
       assert.deepEqual(seen, [{ provider: 'selected-provider', model: 'selected-model' }])
-      assert.deepEqual(ctx.sessionProjections.stateOf(session, 'modelSelection'), before)
+      assert.deepEqual(selectionOf(ctx, session), before)
       assert.equal(session.snapshotEvents().filter(event => event.type === 'request/header').length, requestCount)
       assert.deepEqual(session.requestHeader().config, { provider: 'old-provider', model: 'old-model' })
     } finally {
@@ -149,10 +153,10 @@ test('a later mismatching request header does not consume pending intent after r
       route = request.route
       return { title: 'Pending intent title', messageSeqs: request.messages.map(message => message.seq) }
     } })
-    const before = restored.sessionProjections.stateOf(session, 'modelSelection')
+    const before = selectionOf(restored, session)
     await restored.companionSessionTitle.refreshTitle(session.id, new AbortController().signal)
     assert.deepEqual(route, { provider: 'selected-provider', model: 'selected-model' })
-    assert.deepEqual(restored.sessionProjections.stateOf(session, 'modelSelection'), before)
+    assert.deepEqual(selectionOf(restored, session), before)
     assert.deepEqual(before.pending, route)
     assert.deepEqual(before.lastUsed, { provider: 'in-flight-provider', model: 'in-flight-model' })
   } finally {
@@ -198,14 +202,27 @@ test('refresh retains the last-used model when there is no pending selection', a
   } finally { await ctx.fiber.dispose() }
 })
 
-test('refresh fails explicitly when the authoritative selection projection is absent', async () => {
+test('title reader shares the canonical projection and releases only its own registration on reload', async () => {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SessionTitleService, config)
-  await ctx.plugin(CompanionSessionTitle)
+  await ctx.plugin(SessionStore).await()
+  await ctx.plugin(SessionProjectionRegistry).await()
+  await ctx.plugin(AgentRegistry).await()
+  const owner = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
+  await ctx.plugin(SessionTitleService, config).await()
+  const first = ctx.plugin(CompanionSessionTitle)
+  await first.await()
   try {
-    ctx.sessions.create(SessionId('missing-projection'))
-    await assert.rejects(ctx.companionSessionTitle.refreshTitle('missing-projection', new AbortController().signal), /model-selection projection is unavailable/u)
+    const session = ctx.sessions.create(SessionId('shared-projection'))
+    session.append('model/selection', { provider: 'selected-provider', model: 'selected-model' })
+    const before = owner.stateOf(session)
+    await first.dispose()
+    assert.equal(owner.stateOf(session), before)
+    const replacement = ctx.plugin(CompanionSessionTitle)
+    await replacement.await()
+    assert.equal(owner.stateOf(session), before)
+    await replacement.dispose()
+    assert.equal(owner.stateOf(session), before)
+    await owner.dispose()
+    assert.equal(ctx.sessionProjections.snapshot(session).values.modelSelection, undefined)
   } finally { await ctx.fiber.dispose() }
 })

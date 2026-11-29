@@ -4,6 +4,10 @@
 
 DSH manual compaction normally summarizes through the latest durable routed request. A user can select a different Session provider/model after a provider-specific compaction failure, but that pending selection has not produced a new request header and therefore cannot be used for immediate recovery. Companion must not rewrite global compaction configuration or create a second compaction operation.
 
+## 0.2.2-rc.3 semantic port
+
+The explicit summary route is forwarded through the current maintenance reservation and replay-aware compaction engine without restoring retired model-selection APIs. The route is copied before maintenance begins, preserving the invocation's selection across caller mutation. Automatic compaction retains upstream routing and pressure behavior. Focused command and backend regression suites cover command parsing, admission, cancellation, durable markers, and summary execution.
+
 ## Scope
 
 The patch adds an optional `ManualCompactionTarget` to `CompactionEngine.compactNow()`. The `/compact` command accepts `--provider <id> --model <id>` and forwards that exact route for one manual summary call. The basic backend applies the explicit target ahead of configured and routed summary targets, including its exact-target policy. Automatic pressure and overflow compaction remain bound to the latest durable routed request. Existing compaction summary events continue to record the provider and model actually used.

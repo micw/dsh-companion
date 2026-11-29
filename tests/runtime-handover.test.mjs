@@ -10,6 +10,9 @@ test('guarded handover refuses direct restart and waits for all canonical Sessio
   assert.match(source, /browser\.snapshot\(\)\.sessions\.some\(session => session\.running\)/);
   assert.match(source, /Date\.now\(\) - idleSince >= 20_000/);
   assert.match(source, /await activatePayload\(/);
+  assert.doesNotMatch(source, /preflightRuntimeDataHome|compatibility gate/);
+  assert.match(source, /await exchangeLaunchUrl\(await control\.bootstrapUrl\(\), control\.origin\)/);
+  assert.doesNotMatch(source, /restores it if startup fails/);
   assert.match(source, /Current Session did not survive runtime replacement/);
   assert.doesNotMatch(source, /process\.kill|kill -9|console\.log\(.*(?:cookie|Token|launchUrl)/);
 });

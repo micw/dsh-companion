@@ -6,7 +6,7 @@ The project is an early proof of concept. It provides a restorable native chat e
 
 ## Development
 
-Requirements: Node.js 22 or newer, pnpm 11.7, and the pinned DSH development checkout at `../deepseek-harness`. This monorepo contains the extension, shared Companion plugins, and optional OpenRouter, Claude Wrapper Advanced, and Codex Wrapper Advanced provider packages under `packages/providers/`. DSH and the independently operated wrapper services remain external.
+Requirements: Node.js 24.9 or newer, pnpm 11.28.5, and the pinned DSH development checkout at `../deepseek-harness`. This monorepo contains the extension, shared Companion plugins, and optional OpenRouter, Claude Wrapper Advanced, and Codex Wrapper Advanced provider packages under `packages/providers/`. DSH and the independently operated wrapper services remain external.
 
 ```bash
 pnpm install
@@ -17,7 +17,7 @@ The opt-in remote gateway and mobile PWA are described in [the remote MVP refere
 
 VS Code and the PWA share a browser-only [chat presentation package](ui/chat/README.md) under `ui/chat`, separate from runtime plugins. `pnpm run test:ui` checks its Markdown, streaming, process/history, approval and diagram presentation.
 
-The extension entrypoint is `vscode/`. The parent development workspace ensures that the required independently supervised source Runtime is available at `http://127.0.0.1:3081` across Extension Host restarts. Launch the extension in a VS Code Extension Development Host and run **DSH: New Chat Editor**. **DSH: Open Web UI** opens the connected source or packaged Runtime in the default browser through a fresh authenticated launch URL.
+The extension entrypoint is `vscode/`. The parent development task safely reuses a qualified, authenticated managed Runtime without replacing it. Source startup requires an explicitly selected new, empty isolated development home; shared-home source takeover and existing isolated-home restart are refused until their compatibility is qualified. See [runtime data safety](docs/runtime-data-safety.md). Launch the extension in a VS Code Extension Development Host and run **DSH: New Chat Editor**. **DSH: Open Web UI** opens the connected source or packaged Runtime in the default browser through a fresh authenticated launch URL.
 
 ## Packaging and versioning
 

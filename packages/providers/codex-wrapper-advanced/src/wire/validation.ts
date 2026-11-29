@@ -337,5 +337,5 @@ function jsonValue(value: unknown, path: string): CodexWireJson {
 }
 
 function fail(message: string): never {
-  throw new LlmError(`Codex Wrapper Advanced protocol error: ${message}`, 'PROTOCOL')
+  throw LlmError.fromFailure({ message: `Codex Wrapper Advanced protocol error: ${message}`, code: 'PROTOCOL' })
 }

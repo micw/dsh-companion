@@ -147,9 +147,16 @@ test('creates, renames, and deletes isolated instances through the DSH family AP
     const first = await ctx.llm.saveProviderInstance(OPENROUTER_FAMILY_ID, {
       displayName: 'Work',
       enabled: true,
-      config: { baseURL: 'https://openrouter.example/api/v1' },
+      config: { baseURL: 'https://openrouter.example/api/v1', maxRequestImages: 3, imageOffloadCountQuantum: 2 },
       credential: { kind: 'replace', value: 'work-key' },
     }, signal)
+    assert.equal(settings.get().instances[first.id].maxRequestImages, 3)
+    assert.equal(settings.get().instances[first.id].imageOffloadCountQuantum, 2)
+    await assert.rejects(ctx.llm.saveProviderInstance(OPENROUTER_FAMILY_ID, {
+      instanceId: first.id, displayName: 'Invalid bounds', enabled: true,
+      config: { maxRequestImages: 2, imageOffloadCountQuantum: 3 },
+    }, signal), /imageOffloadCountQuantum must not exceed maxRequestImages/u)
+    assert.equal(settings.get().instances[first.id].imageOffloadCountQuantum, 2)
     const second = await ctx.llm.saveProviderInstance(OPENROUTER_FAMILY_ID, {
       displayName: 'Personal',
       enabled: true,

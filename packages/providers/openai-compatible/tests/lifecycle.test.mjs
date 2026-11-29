@@ -20,7 +20,7 @@ test('empty family, native CRUD, partial drafts, raw validation, rollback and di
         await fiber;
         assert.deepEqual(await ctx.llm.listProviderInstances(), []);
         assert.deepEqual(ctx.llm.listProviders(), []);
-        const base = { displayName: 'Local', enabled: true, config: { baseURL: 'http://127.0.0.1:9999/v1', protocol: 'openai-responses', models: [{ id: 'local', contextWindow: 32768, maxTokens: 4096 }] } };
+        const base = { displayName: 'Local', enabled: true, config: { baseURL: 'http://127.0.0.1:9999/v1', protocol: 'openai-responses', maxRequestImages: 4, imageOffloadCountQuantum: 2, models: [{ id: 'local', contextWindow: 32768, maxTokens: 4096 }] } };
         const first = await ctx.llm.saveProviderInstance(FAMILY, base);
         assert.equal(first.credential, 'not-required');
         const second = await ctx.llm.saveProviderInstance(FAMILY, { ...base, displayName: 'Keyed', credential: { kind: 'replace', value: 'secret-key' } });
@@ -30,7 +30,9 @@ test('empty family, native CRUD, partial drafts, raw validation, rollback and di
         assert.equal(renamed.provider, first.provider);
         assert.equal(settings.get().instances[first.id].protocol, 'openai-responses');
         assert.equal(settings.get().instances[first.id].models[0].id, 'local');
-        for (const config of [{ protocol: 'auto' }, { models: [{ id: 'bad' }] }, { retryPolicy: { mode: 'typo' } }, { headers: { Authorization: 'secret' } }, { baseURL: 'http://user:password@localhost/v1' }])
+        assert.equal(settings.get().instances[first.id].maxRequestImages, 4);
+        assert.equal(settings.get().instances[first.id].imageOffloadCountQuantum, 2);
+        for (const config of [{ maxRequestImages: 2, imageOffloadCountQuantum: 3 }, { maxRequestImages: 0 }, { imageOffloadCountQuantum: 0 }, { protocol: 'auto' }, { models: [{ id: 'bad' }] }, { retryPolicy: { mode: 'typo' } }, { headers: { Authorization: 'secret' } }, { baseURL: 'http://user:password@localhost/v1' }])
             await assert.rejects(ctx.llm.saveProviderInstance(FAMILY, { instanceId: first.id, displayName: 'Invalid', enabled: true, config }));
         settings.failNextReplace(new Error('write failed'));
         await assert.rejects(ctx.llm.saveProviderInstance(FAMILY, { ...base, credential: { kind: 'replace', value: 'rollback-secret' } }));

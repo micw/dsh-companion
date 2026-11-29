@@ -3,13 +3,15 @@ import test from 'node:test'
 import { zstdDecompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage, expandAssistantStream, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '../../../../../deepseek-harness/packages/core/session/lib/index.js'
-import SessionProjectionRegistry from '../../../../../deepseek-harness/packages/session/session-projection/lib/index.js'
-import SystemPrompt from '../../../../../deepseek-harness/packages/core/system-prompt/lib/index.js'
-import ToolRuntime, { defineContentToolFixture } from '../../../../../deepseek-harness/packages/core/tools/lib/index.js'
-import AgentRegistry from '../../../../../deepseek-harness/packages/core/agent/lib/index.js'
-import AgentLoop from '../../../../../deepseek-harness/packages/core/agent-loop/lib/index.js'
-import * as retry from '../../../../../deepseek-harness/packages/llm/llm-retry/lib/index.js'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import * as retry from '@deepseek-ai/dsh-llm-retry'
 import {
   CODEX_WRAPPER_ADVANCED_PROVIDER, CodexCatalogGeneration, CodexWireClient,
   CodexWrapperAdvancedAdapter, parseCodexWireCatalog,
@@ -56,7 +58,7 @@ async function harness(t, script, { maxRetries = 3, delayMs = 1 } = {}) {
   })
   const ctx = new Context()
   t.after(async () => { await ctx.fiber.dispose() })
-  for (const plugin of [LlmRuntime, SessionStore, SessionProjectionRegistry, SystemPrompt, ToolRuntime, AgentRegistry, retry]) {
+  for (const plugin of [LlmRuntime, SessionStore, SessionProjectionRegistry, SystemPrompt, ToolRuntime, NativeToolExecutor, AgentRegistry, retry]) {
     await ctx.plugin(plugin)
   }
   await ctx.plugin(AgentLoop, { agents: [] })

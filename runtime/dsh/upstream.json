@@ -2,16 +2,16 @@
   "formatVersion": 1,
   "upstream": {
     "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
-    "version": "0.2.0-rc.2",
-    "tag": "dsh-v0.2.0-rc.2",
-    "commit": "639ed015397290b3745d163aafe02ffee4aa3f84",
-    "tree": "ac66a6a3e77f6fa396509ddfecc7beacf0cf642a"
+    "version": "0.2.2-rc.3",
+    "tag": "dsh-v0.2.2-rc.3",
+    "commit": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
+    "tree": "77ab54bbce37988207baa603b1d39aa9db9aeaaa"
   },
   "patches": [
     {
       "id": "node-client-object-runtime",
       "file": "patches/0001-add-node-client-object-runtime.patch",
-      "sha256": "dc9e8df0a99cab8a573e7fb7726f68fe718e1476d3669123e94f9453fb919595",
+      "sha256": "5dbe5707cf71f8d6dfa941dab07a6baa54c7db2dbcab101b858c94b40be6933d",
       "assessment": "patches/node-client-object-runtime.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -22,7 +22,7 @@
     {
       "id": "companion-model-runtime-semantics",
       "file": "patches/0002-add-companion-model-runtime-semantics.patch",
-      "sha256": "86d32f1050a0284e9938cac2a66d7d388bc5054b971432cc095f6c962d870bbc",
+      "sha256": "cd55da9336359666fb299b7cfa7a4947fbdef978d0b6c7446463818be1a88585",
       "assessment": "patches/companion-model-runtime-semantics.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -33,13 +33,14 @@
         "@deepseek-ai/dsh-session",
         "@deepseek-ai/dsh-session-format-v3-to-v4",
         "@deepseek-ai/dsh-session-persistence-jsonl",
-        "@deepseek-ai/dsh-token-meter"
+        "@deepseek-ai/dsh-token-meter",
+        "@deepseek-ai/dsh-experimental-liveshare"
       ]
     },
     {
       "id": "explicit-manual-compaction-route",
       "file": "patches/0003-add-manual-compaction-route.patch",
-      "sha256": "87fbd947f9949e41d5fecf51e41d9b2c2bfe51da57a6a1cf044347b96bcad5d7",
+      "sha256": "982e1cd2722e47799842a57476329e0e8a4d44114f057d1719bd3706398e6cf9",
       "assessment": "patches/explicit-manual-compaction-route.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -51,7 +52,7 @@
     {
       "id": "agent-preset-fallbacks",
       "file": "patches/0004-add-agent-preset-fallback.patch",
-      "sha256": "38e75ae56df756fe17b0d34cd3fa84b51447fa3cd97b1cad79b5f373686a18a4",
+      "sha256": "7760da5f34a6f29ea2c1238100b3567e02b025ff6ac53d45e8bcd576b887d42b",
       "assessment": "patches/agent-preset-fallbacks.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -59,19 +60,9 @@
       ]
     },
     {
-      "id": "compress-enhanced-sea-assets",
-      "file": "patches/0005-compress-enhanced-sea-assets.patch",
-      "sha256": "90011a176fc7be22d4ac37cddf37b3de31b748f1bdacf9204d46d6a0cd50e4da",
-      "assessment": "patches/compress-enhanced-sea-assets.md",
-      "upstreamDiscussion": null,
-      "affectedModules": [
-        "scripts/build-exe-for-python-sdk"
-      ]
-    },
-    {
       "id": "agent-session-title-proposal",
       "file": "patches/0006-add-agent-session-title-proposal.patch",
-      "sha256": "2fadc2f8e8f1e936ee907d09a39e378805d82992d7bb08279a2dd9e512778980",
+      "sha256": "7ff35d89a07018aa17bdbc285711c36726ffc7aee4718fff51ffd12726a9a665",
       "assessment": "patches/agent-session-title-proposal.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -82,7 +73,7 @@
     {
       "id": "label-configured-user-global-instructions",
       "file": "patches/0007-label-configured-user-global-instructions.patch",
-      "sha256": "8d0b0da94515a2bc7b2da2dd8fdd6dadde509f06a66c6c2d8798fdfdc76186f3",
+      "sha256": "7d335c1af44fe5321ba3ba1a33f2a5e7773592be0efa4af6f3ae137c0ee20f03",
       "assessment": "patches/label-configured-user-global-instructions.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -90,19 +81,9 @@
       ]
     },
     {
-      "id": "fix-empty-sea-assets",
-      "file": "patches/0008-fix-empty-sea-assets.patch",
-      "sha256": "32d2e6d88a84dc096657cd41cdade18dee7a3248174191e84a4dc7ecfbab8360",
-      "assessment": "patches/fix-empty-sea-assets.md",
-      "upstreamDiscussion": null,
-      "affectedModules": [
-        "patches/@yao-pkg__pkg@6.21.0.patch"
-      ]
-    },
-    {
       "id": "reproducible-sea-bootstrap",
       "file": "patches/0009-reproducible-sea-bootstrap.patch",
-      "sha256": "e2c5defd00651b5b39313c4ce4ed48574efdccb3a16c62185af0672caa947343",
+      "sha256": "8de99d8d34a01cdba0f0e455ecc38168cb588aa5cbd19d0fbf3c667f352857ac",
       "assessment": "patches/reproducible-sea-bootstrap.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -114,7 +95,7 @@
     {
       "id": "reuse-unchanged-live-search-observations",
       "file": "patches/0010-reuse-unchanged-live-search-observations.patch",
-      "sha256": "34d0d5914ebbf326cf98071e733823ac018b82ac155ad70a07c753518de631a8",
+      "sha256": "bb31a2d55154e742cdbeea792478858999f99c3e82210ef74dd1a636c9dd33f7",
       "assessment": "patches/reuse-unchanged-live-search-observations.md",
       "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/9743",
       "affectedModules": [
@@ -124,7 +105,7 @@
     {
       "id": "search-api-lookahead",
       "file": "patches/0011-search-api-lookahead.patch",
-      "sha256": "617f9fdfd410735d483c7afb67465829cfed74a280f37700bac60615c5a478b5",
+      "sha256": "37d92a68ed98e779ecc59ee651ecb66221076fdb9827666e8cf50d3795b9a0af",
       "assessment": "patches/search-api-lookahead.md",
       "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/9743",
       "affectedModules": [
@@ -134,7 +115,7 @@
     {
       "id": "explicit-title-refresh-route",
       "file": "patches/0012-explicit-title-refresh-route.patch",
-      "sha256": "387b6f44c7646870e47b271a230be01506619489e26ab33b993f70adce8f3548",
+      "sha256": "1130fa0433dc828ad5e09629174505b1594589cd642e0dab40326e510761aa82",
       "assessment": "patches/explicit-title-refresh-route.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -145,7 +126,7 @@
     {
       "id": "bash-sandbox-context",
       "file": "patches/0013-bash-sandbox-context.patch",
-      "sha256": "eb0f121e0edd3d06f88c46c180aa559d2a2952cc0530d8769f973ece9ccf7c41",
+      "sha256": "9c9309005d8a3868b439406675de83488b893c502ccfbdc291f0ceab9af971be",
       "assessment": "patches/bash-sandbox-context.md",
       "upstreamDiscussion": null,
       "affectedModules": [

@@ -41,11 +41,11 @@ export async function* parseClaudeWireSse(
       try {
         decoded = JSON.parse(frame.data)
       } catch (error: unknown) {
-        throw new LlmError('Claude Wrapper Advanced SSE event is not valid JSON', 'PROTOCOL', { cause: error })
+        throw LlmError.fromFailure({ message: 'Claude Wrapper Advanced SSE event is not valid JSON', code: 'PROTOCOL', ...({ cause: error }) }, { cause: error })
       }
       const event = parseClaudeWireEvent(decoded)
       if (terminal !== undefined) {
-        throw new LlmError('Claude Wrapper Advanced SSE stream continued after its terminal event', 'PROTOCOL')
+        throw LlmError.fromFailure({ message: 'Claude Wrapper Advanced SSE stream continued after its terminal event', code: 'PROTOCOL' })
       }
       if (event.type === 'done' || event.type === 'failed') {
         terminal = event
@@ -107,10 +107,7 @@ function boundSseEvents(limit: number): TransformStream<BufferSource, BufferSour
       for (const byte of bytes) {
         eventBytes += 1
         if (eventBytes > limit) {
-          throw new LlmError(
-            `Claude Wrapper Advanced SSE event exceeds ${String(limit)} bytes`,
-            'RESPONSE_TOO_LARGE',
-          )
+          throw LlmError.fromFailure({ message: `Claude Wrapper Advanced SSE event exceeds ${String(limit)} bytes`, code: 'RESPONSE_TOO_LARGE' })
         }
         if (previousWasCarriageReturn) {
           previousWasCarriageReturn = false

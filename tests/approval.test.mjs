@@ -19,8 +19,8 @@ function createClient() {
   const catalog = { default: { provider: 'test', model: 'test' }, routableProviders: [], groups: [], failures: [] };
   const client = Reflect.construct(DshClient, [undefined, sink, catalog, {
     requestAliases: new Map(), disposers: [], disposeProviderRemotes: async () => {},
-    binding: { eventSource },
-    graph: { dispose: async () => {} },
+    binding: { eventSource, session: { getSnapshot: () => ({ openState: 'open' }) } },
+    graph: { dispose: async () => {}, connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } },
   }]);
   Reflect.set(client, 'currentTurn', 7);
   Reflect.set(client, 'openTurn', 7);

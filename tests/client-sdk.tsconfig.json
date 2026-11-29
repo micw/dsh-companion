@@ -1,0 +1,14 @@
+{
+  "extends": "../vscode/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "..",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "typeRoots": ["../vscode/node_modules/@types"],
+    "skipLibCheck": false,
+    "ignoreDeprecations": "6.0"
+  },
+  "include": ["client-sdk.type-test.ts"]
+}

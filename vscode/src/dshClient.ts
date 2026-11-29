@@ -127,6 +127,7 @@ export interface DshImageAttachment {
   readonly width: number;
   readonly height: number;
   readonly name?: string;
+  readonly originalDimensions?: { readonly width: number; readonly height: number };
 }
 
 export interface DshQueuedPrompt {
@@ -325,7 +326,27 @@ export type DshCompactionEvent =
   | { readonly type: 'end'; readonly id: string; readonly time: number; readonly error?: string }
   | { readonly type: 'interrupted'; readonly id: string };
 
+export interface BackendConnectionSnapshot {
+  readonly phase: 'connected' | 'connecting' | 'disconnected';
+  readonly ready: boolean;
+}
+
+/** Readiness is a projection of the existing native graph, never a second connection. */
+export function backendReadiness(connection: unknown, session?: unknown): BackendConnectionSnapshot {
+  const phase = connection === 'connected' || connection === 'connecting' ? connection : 'disconnected';
+  return { phase, ready: phase === 'connected' && (session === undefined
+    || (isRecord(session) && session.openState === 'open')) };
+}
+
+export class DshPromptSubmissionError extends Error {
+  constructor(readonly disposition: 'notSent' | 'unconfirmed', message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'DshPromptSubmissionError';
+  }
+}
+
 export interface DshOutputSink {
+  backendConnection?(snapshot: BackendConnectionSnapshot): void;
   sessionCreated(sessionId: string): void;
   sessionSummary(summary: DshSessionListEntry | undefined): void;
   branchTitle?(seq: number, title: string): void;
@@ -377,13 +398,15 @@ interface ObservableValue {
   subscribe(listener: () => void): () => void;
 }
 
+type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable';
+
 interface CanonicalSession extends ObservableValue {
   readonly sessionId: string;
   readonly projections: { faceOf(key: string): ObservableValue; seqOf?(key: string): number | undefined };
   beginSubmission(input: {
     mode: 'queue' | 'steer';
     text: string;
-    attachments: readonly unknown[];
+    attachments: readonly [];
     onRetire?: (retirement: { readonly reason: 'observed' | 'failed' }) => void;
   }): { requestId: string; abandon(): void };
   prompt(
@@ -392,10 +415,11 @@ interface CanonicalSession extends ObservableValue {
     signal?: AbortSignal,
     requestId?: string,
   ): Promise<unknown>;
-  readAttachment(attachmentId: string): Promise<unknown>;
+  readAttachment(attachment: DshImageAttachment): Promise<unknown>;
   updateQueue(itemId: string, action: { readonly kind: 'remove' | 'steer' }): Promise<unknown>;
   cancel(): Promise<unknown>;
   loadOlder(): Promise<void>;
+  loadThrough(seq: number): Promise<void>;
 }
 
 interface CanonicalBinding {
@@ -409,12 +433,12 @@ interface CanonicalSessionReference {
   release(): void;
 }
 
-interface CanonicalClientGraph {
+export interface CanonicalClientGraph {
   readonly sessions: {
     readonly list: ObservableValue;
     create(options?: { cwd?: string; sessionId?: string }): Promise<string>;
     fork(options: { sessionId: string; atSeq: number }): Promise<string>;
-    retain(sessionId: string, options: { source: string }): CanonicalSessionReference;
+    retain(sessionId: string, options: { source: 'controllerOperation' }): CanonicalSessionReference;
     binding(sessionId: string): CanonicalBinding | undefined;
     subagentAddress(sessionId: string): unknown;
     refresh(): Promise<void>;
@@ -422,7 +446,7 @@ interface CanonicalClientGraph {
     scopeOf(context: unknown): string | undefined;
   };
   readonly remote: Record<string, unknown> & {
-    $on(event: string, listener: (this: unknown, request: unknown, next: () => Promise<unknown>) => Promise<unknown>): () => void;
+    $on(event: 'approval/request', listener: (this: unknown, request: unknown, next: () => Promise<ApprovalOutcome>) => Promise<ApprovalOutcome>): () => void;
   };
   readonly connection: { readonly state: ObservableValue };
   dispose(): Promise<void>;
@@ -1015,7 +1039,8 @@ export class DshSessionBrowser {
     onDidChange: () => void,
     origin: string = DSH_ORIGIN,
   ): Promise<DshSessionBrowser> {
-    await rpc(cookie, 'session/list', { _request: {} }, origin);
+    // Validate authentication without enumerating Sessions; the native graph owns its list baseline.
+    await rpc(cookie, 'permissionPresets/catalog', {}, origin);
     const module = await importExternalModule(pathToFileURL(clientModule).href);
     const Client = isRecord(module)
       ? module.DshWebClient ?? (isRecord(module.default) ? module.default.DshWebClient : undefined)
@@ -1074,6 +1099,7 @@ export class DshSessionBrowser {
 
 /** Projects one canonical DSH Client Session supplied by the managed Runtime. */
 export class DshClient {
+  private readonly imageReferences = new Map<string, DshImageAttachment>();
   private sessionIdValue: string | undefined;
   private hasLiveAssistantText = false;
   private lastReportedError: string | undefined;
@@ -1082,8 +1108,12 @@ export class DshClient {
   private openTurn: number | undefined;
   private turnStats: TurnStats | undefined;
   private modelLabels: ReadonlyMap<string, string>;
-  private modelCatalogValue: DshModelCatalog;
-  private modelSelectionState: DshModelSelectionState;
+  private modelCatalogValue: DshModelCatalog | undefined;
+  private modelSelectionState: DshModelSelectionState | undefined;
+  private modelCatalogRequest = 0;
+  private modelCatalogFailed = false;
+  private modelProjectionValue: unknown;
+  private modelProjectionWatermark = -1;
   private contextPressureState: DshContextPressureState = { watermark: -1 };
   private readonly activeCompactions = new Set<string>();
   private readonly activeCompactionCommands = new Set<string>();
@@ -1091,12 +1121,15 @@ export class DshClient {
   private permissionSelectionValue: DshPermissionSelection | undefined;
   private providerAccountsRequest = 0;
   private connectionInterrupted = false;
+  private connectionPhase: BackendConnectionSnapshot['phase'] | undefined;
+  private connectionInterruption = 0;
   private sessionRunning = false;
   private sessionCreation: Promise<void> | undefined;
   private pendingModelSelection: DshModelSelection | undefined;
   private pendingPermissionPreset: string | undefined;
   private canonical: CanonicalState | undefined;
   private readonly approvalLifetime = new AbortController();
+  private readonly unconfirmedAliases = new Set<string>();
   private readonly pendingApprovals = new Map<string, {
     turn: number; toolName: string; callId?: string; reason?: string;
     resolve: (outcome: 'allowed-once' | 'rejected') => void;
@@ -1109,17 +1142,56 @@ export class DshClient {
   private constructor(
     private readonly cwd: string | undefined,
     private readonly sink: DshOutputSink,
-    modelCatalogValue: DshModelCatalog,
+    modelCatalogValue: DshModelCatalog | undefined,
     canonical: CanonicalState,
     permissionSelectionValue?: DshPermissionSelection,
     private readonly previewAtSeq?: number,
   ) {
     this.modelCatalogValue = modelCatalogValue;
-    this.modelLabels = modelLabelMap(modelCatalogValue);
-    this.modelSelectionState = { watermark: -1, current: { ...modelCatalogValue.default } };
+    this.modelLabels = modelCatalogValue === undefined ? new Map() : modelLabelMap(modelCatalogValue);
+    this.modelSelectionState = modelCatalogValue === undefined ? undefined
+      : { watermark: -1, current: { ...modelCatalogValue.default } };
     this.permissionOptions = permissionSelectionValue?.options ?? [];
     this.permissionSelectionValue = permissionSelectionValue;
     this.canonical = canonical;
+    canonical.disposers.push(canonical.graph.connection.state.subscribe(() => this.projectBackendConnection()));
+    this.projectBackendConnection();
+  }
+
+  private backendConnection(): BackendConnectionSnapshot {
+    const canonical = this.requireCanonical();
+    return backendReadiness(canonical.graph.connection.state.getSnapshot(),
+      canonical.binding === undefined ? undefined : canonical.binding.session.getSnapshot() ?? null);
+  }
+
+  private assertBackendReady(prompt = false): void {
+    if (!this.backendConnection().ready) {
+      if (prompt) throw new DshPromptSubmissionError('notSent', 'Reconnecting to DSH. This message was not sent.');
+      throw new Error('DSH is reconnecting. Try again once connected.');
+    }
+  }
+
+  private projectBackendConnection(): void {
+    if (this.canonical === undefined) return;
+    const snapshot = this.backendConnection();
+    if (this.connectionPhase === 'connected' && snapshot.phase !== 'connected') this.connectionInterruption++;
+    this.connectionPhase = snapshot.phase;
+    this.sink.backendConnection?.(snapshot);
+    if (snapshot.phase !== 'connected') {
+      this.connectionInterrupted = true;
+      for (const pending of this.pendingApprovals.values()) {
+        if (pending.state !== 'closed') pending.onAbort();
+      }
+      this.sink.status(snapshot.phase === 'connecting' ? 'Reconnecting to DSH…' : 'Disconnected; retrying…');
+    } else {
+      this.sink.status(this.modelCatalogFailed ? 'Model catalog unavailable; refresh models to retry.' : 'Connected');
+      if (this.connectionInterrupted) {
+        this.connectionInterrupted = false;
+        void this.publishProviderAccounts().catch(() => {
+          if (this.canonical !== undefined && this.backendConnection().ready) this.sink.status('Provider usage update failed');
+        });
+      }
+    }
   }
 
   /** DSH identity after the first prompt creates this tab's Session. */
@@ -1127,7 +1199,7 @@ export class DshClient {
     return this.sessionIdValue;
   }
 
-  /** Prepares a new lazy chat or restores a Session and opens its live event stream. */
+  /** Prepares a lazy chat with its catalog, or opens restored history while model discovery continues separately. */
   static async connect(
     cookie: string,
     cwd: string | undefined,
@@ -1138,7 +1210,8 @@ export class DshClient {
     previewAtSeq?: number,
   ): Promise<DshClient> {
     sink.status('Connecting to DSH…');
-    await rpc(cookie, 'session/list', { _request: {} }, origin);
+    // Validate authentication without enumerating Sessions; the native graph owns its list baseline.
+    await rpc(cookie, 'permissionPresets/catalog', {}, origin);
     return DshClient.connectCanonical(cookie, cwd, sink, restoredSessionId, clientModule, origin, previewAtSeq);
   }
 
@@ -1165,16 +1238,20 @@ export class DshClient {
     if (!isCanonicalClientGraph(graphValue)) throw new Error('Managed DSH Client returned an invalid object graph');
     const graph = graphValue;
     let disposeProviderRemotes: (() => Promise<void>) | undefined;
+    let connectingClient: DshClient | undefined;
     try {
       const mountedProviderRemotes = await mountCompanionProviderRemotes(
         graph.remote as unknown as Parameters<typeof mountCompanionProviderRemotes>[0],
       );
       disposeProviderRemotes = mountedProviderRemotes;
       const [catalogResult, permissionCatalogResult] = await Promise.all([
-        callCanonicalRemote(graph, 'session', 'modelCatalog'),
+        restoredSessionId === undefined
+          ? callCanonicalRemote(graph, 'session', 'modelCatalog')
+          : Promise.resolve(undefined),
         callCanonicalRemote(graph, 'permissionPresets', 'catalog'),
       ]);
-      const modelCatalog = parseModelCatalog(unwrapCanonicalResult(catalogResult, 'session.modelCatalog'));
+      const modelCatalog = catalogResult === undefined ? undefined
+        : parseModelCatalog(unwrapCanonicalResult(catalogResult, 'session.modelCatalog'));
       const permissionSelection = parsePermissionCatalog(
         unwrapCanonicalResult(permissionCatalogResult, 'permissionPresets.catalog'),
       );
@@ -1184,8 +1261,20 @@ export class DshClient {
         disposeProviderRemotes: mountedProviderRemotes,
         requestAliases: new Map(),
       }, permissionSelection, previewAtSeq);
-      sink.modelCatalog(modelCatalog);
-      sink.modelSelection(modelCatalog.default);
+      connectingClient = client;
+      if (modelCatalog !== undefined) {
+        sink.modelCatalog(modelCatalog);
+        sink.modelSelection(modelCatalog.default);
+      } else {
+        // Restored history and its durable selection do not depend on provider discovery.
+        const loading = client.refreshModelCatalog();
+        const request = client.modelCatalogRequest;
+        void loading.catch(() => {
+          if (client.canonical?.graph !== graph || request !== client.modelCatalogRequest) return;
+          client.modelCatalogFailed = true;
+          if (client.backendConnection().ready) sink.status('Model catalog unavailable; refresh models to retry.');
+        });
+      }
       sink.compactAvailable(false);
       sink.permissionSelection(permissionSelection);
       const publishSummary = () => {
@@ -1212,9 +1301,10 @@ export class DshClient {
         console.warn('DSH provider usage is unavailable', error);
         sink.providerAccounts([]);
       }
-      sink.status('Connected');
+      sink.status(client.modelCatalogFailed ? 'Model catalog unavailable; refresh models to retry.' : 'Connected');
       return client;
     } catch (error) {
+      if (connectingClient !== undefined) connectingClient.canonical = undefined;
       try {
         await disposeProviderRemotes?.();
       } finally {
@@ -1242,17 +1332,26 @@ export class DshClient {
   }
 
   /** Clears only a fresh child's inherited pending work before the caller admits its first prompt.
-   * Persist the child returned by forkAt before calling this method, so a failed preparation can be retried.
+   * The caller supplies the child from a trusted SDK fork receipt or restored host-owned activation intent,
+   * never a Webview-supplied child id. Persist that intent before calling so failed preparation can retry.
+   * Ordinary forks have no durable parent link: canonical seed equivalence validates the requested cut,
+   * but cannot distinguish sibling forks of that same cut. The host intent selects the authorized child.
    */
   async prepareForkChild(childId: string, atSeq: number): Promise<void> {
     if (!isForkChildId(childId) || !Number.isSafeInteger(atSeq) || atSeq < 0) throw new Error('Invalid fork preparation target');
     const graph = this.requireCanonical().graph;
     const sourceId = this.requireSessionId();
     await graph.sessions.refresh();
-    assertForkChild(graph.sessions.list.getSnapshot(), sourceId, childId);
-    const reference = graph.sessions.retain(childId, { source: 'companion-fork-inbox' });
+    if (childId === sourceId) throw new Error('Fork child must differ from the source Session');
+    const reference = graph.sessions.retain(childId, { source: 'controllerOperation' });
     try {
       const binding = await reference.ready;
+      const sourceBinding = this.requireBinding();
+      // Ordinary forks have no parent lineage in the target SDK. Load the full
+      // canonical prefixes and prove their identity before considering any edit.
+      await Promise.all([sourceBinding.session.loadThrough(0), binding.session.loadThrough(0)]);
+      assertForkChild(graph.sessions.list.getSnapshot(), sourceId, childId,
+        sourceBinding.eventSource.getSnapshot(), binding.eventSource.getSnapshot(), atSeq);
       const inbox = binding.session.projections.faceOf('inbox');
       const pending = () => forkInboxIds(binding.session.getSnapshot(), binding.eventSource.getSnapshot(), inbox.getSnapshot(), atSeq,
         binding.session.projections.seqOf?.('inbox'));
@@ -1301,38 +1400,71 @@ export class DshClient {
   async prompt(text: string, requestId: string, mode: 'queue' | 'steer' = 'queue',
     images: readonly UserImageUpload[] = []): Promise<void> {
     if (this.previewAtSeq !== undefined) throw new Error('A fork preview cannot submit to its source Session');
+    this.assertBackendReady(true);
+    if (this.modelCatalogValue === undefined) {
+      throw new DshPromptSubmissionError('notSent', 'Models are still loading. This message was not sent.');
+    }
+    const interruption = this.connectionInterruption;
     this.lastReportedError = undefined;
     await this.ensureSession();
+    this.assertBackendReady(true);
+    if (interruption !== this.connectionInterruption) {
+      throw new DshPromptSubmissionError('notSent', 'Reconnecting to DSH. This message was not sent.');
+    }
     const canonical = this.requireCanonical();
     const binding = this.requireBinding();
+    let observed = false;
+    let ambiguous = true;
     const submission = binding.session.beginSubmission({
       mode,
       text,
       attachments: [],
       onRetire: (retirement) => {
-        if (retirement.reason === 'observed') this.sink.submissionObserved(requestId);
+        if (retirement.reason === 'observed') { observed = true; this.sink.submissionObserved(requestId); }
       },
     });
     canonical.requestAliases.set(submission.requestId, requestId);
     try {
-      unwrapCanonicalResult(await binding.session.prompt(
+      const result = await binding.session.prompt(
         [...images.map(image => ({ type: 'image' as const, ...image })),
           ...(text === '' ? [] : [{ type: 'text' as const, text }])], mode, undefined, submission.requestId,
-      ), 'session.prompt');
+      );
+      if (isRecord(result) && result.ok === false && isRecord(result.error)
+        && typeof result.error.code === 'string' && typeof result.error.message === 'string') {
+        ambiguous = result.error.code === 'gateway/internal' || result.error.code === 'gateway/cancelled';
+      }
+      unwrapCanonicalResult(result, 'session.prompt');
     } catch (error) {
-      canonical.requestAliases.delete(submission.requestId);
+      if (observed || (this.canonical === canonical && !canonical.requestAliases.has(submission.requestId))) return;
+      if (!ambiguous) canonical.requestAliases.delete(submission.requestId);
       submission.abandon();
+      if (ambiguous) {
+        // Keep only the correlation identity, not SDK optimistic work or a retry intent.
+        for (const id of this.unconfirmedAliases) {
+          if (!canonical.requestAliases.has(id)) this.unconfirmedAliases.delete(id);
+        }
+        this.unconfirmedAliases.add(submission.requestId);
+        while (this.unconfirmedAliases.size > 64) {
+          const id = this.unconfirmedAliases.values().next().value!;
+          this.unconfirmedAliases.delete(id);
+          canonical.requestAliases.delete(id);
+        }
+        throw new DshPromptSubmissionError('unconfirmed',
+          'DSH did not confirm this message. It may have been sent; check the conversation before sending again.', { cause: error });
+      }
       throw error;
     }
   }
 
   /** Cancels the active turn while retaining pending DSH inbox work. */
   async cancel(): Promise<void> {
+    this.assertBackendReady();
     unwrapCanonicalResult(await this.requireBinding().session.cancel(), 'session.cancel');
   }
 
   /** Removes one pending occurrence; take-back reads every image before returning its last queued message. */
   async removeQueued(itemId: string, takeBack: boolean): Promise<DshQueuedPrompt & { restoredImages?: UserImageUpload[] }> {
+    this.assertBackendReady();
     const pending = this.pendingQueue();
     const item = pending.find(candidate => candidate.id === itemId);
     if (item === undefined) throw new Error('Queued message is no longer pending');
@@ -1350,7 +1482,12 @@ export class DshClient {
 
   /** Reads one Session-authorized durable image for Webview display or queue take-back. */
   async readImage(attachmentId: string): Promise<UserImageUpload> {
-    const value = unwrapCanonicalResult(await this.requireBinding().session.readAttachment(attachmentId),
+    // IDs from the UI are not attachment capabilities. Resolve only references
+    // actually received from the canonical history or current inbox.
+    const reference = this.imageReferences.get(attachmentId)
+      ?? this.pendingQueue().flatMap(item => item.images).find(image => image.attachmentId === attachmentId);
+    if (reference === undefined) throw new Error('Image reference is not available in this Session');
+    const value = unwrapCanonicalResult(await this.requireBinding().session.readAttachment(reference),
       'session.readAttachment');
     if (!isRecord(value) || !(value.data instanceof Uint8Array)) {
       throw new Error('DSH returned an invalid image attachment');
@@ -1369,6 +1506,7 @@ export class DshClient {
 
   /** Moves one pending next-Turn occurrence into the running Turn without changing its identity. */
   async steerQueued(itemId: string): Promise<void> {
+    this.assertBackendReady();
     const item = this.pendingQueue().find(candidate => candidate.id === itemId);
     if (item?.placement !== 'queued' || item.sourceKind !== 'user' || !this.sessionRunning) {
       throw new Error('Queued message can only steer while a Turn is running');
@@ -1378,6 +1516,7 @@ export class DshClient {
 
   /** Cancels active work, then best-effort removes the pending occurrences observed at Stop time. */
   async stopAndClearQueue(): Promise<{ removed: DshQueuedPrompt[]; failed: number; cancelFailed: boolean }> {
+    this.assertBackendReady();
     const binding = this.requireBinding();
     const pending = this.pendingQueue();
     let cancelFailed = false;
@@ -1400,6 +1539,11 @@ export class DshClient {
       }
     }
     return { removed, failed, cancelFailed };
+  }
+
+  private rememberImages(images: DshImageAttachment[]): DshImageAttachment[] {
+    for (const image of images) this.imageReferences.set(image.attachmentId, image);
+    return images;
   }
 
   private pendingQueue(): DshQueuedPrompt[] {
@@ -1697,6 +1841,7 @@ export class DshClient {
   }
 
   private async selectPermissionForSession(preset: string): Promise<void> {
+    this.assertBackendReady();
     const result = await callCanonicalRemote(
       this.requireCanonical().graph, 'commands', 'execute', this.requireSessionId(), `/permission ${preset}`, [],
     );
@@ -1725,7 +1870,8 @@ export class DshClient {
 
   /** Runs DSH's canonical `/compact` command with this Session's selected model route. */
   async compact(): Promise<DshCompactResult> {
-    const selection = this.modelSelectionState.current;
+    const selection = this.modelSelectionState?.current;
+    if (selection === undefined || this.modelCatalogValue === undefined) throw new Error('Models are still loading');
     if (/\s/u.test(selection.provider) || /\s/u.test(selection.model)) {
       throw new Error('The selected provider or model cannot be passed to manual compaction');
     }
@@ -1745,7 +1891,7 @@ export class DshClient {
   canAnswerApproval(token: string): boolean {
     const pending = this.pendingApprovals.get(token);
     return pending !== undefined && pending.state === 'answerable' && !pending.signal.aborted
-      && this.canonical !== undefined;
+      && this.canonical !== undefined && this.backendConnection().ready;
   }
 
   /** Accept one still-live, session-scoped approval decision. */
@@ -1768,7 +1914,7 @@ export class DshClient {
       ...(pending.reason === undefined ? {} : { reason: pending.reason }) });
   }
 
-  private async receiveApprovalRequest(request: unknown, next: () => Promise<unknown>): Promise<unknown> {
+  private async receiveApprovalRequest(request: unknown, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome> {
     if (!isRecord(request) || typeof request.toolName !== 'string' || request.toolName.length === 0
       || (request.callId !== undefined && typeof request.callId !== 'string')
       || (request.reason !== undefined && typeof request.reason !== 'string')
@@ -1880,6 +2026,8 @@ export class DshClient {
     const canonical = this.canonical;
     if (canonical === undefined) return;
     this.approvalLifetime.abort();
+    this.unconfirmedAliases.clear();
+    canonical.requestAliases.clear();
     for (const pending of this.pendingApprovals.values()) pending.reject(new Error('Approval view closed'));
     for (const dispose of canonical.disposers.splice(0)) dispose();
     void (async () => {
@@ -1935,7 +2083,7 @@ export class DshClient {
 
   private async attachSession(sessionId: string): Promise<void> {
     const canonical = this.requireCanonical();
-    const reference = canonical.graph.sessions.retain(sessionId, { source: 'companionEditor' });
+    const reference = canonical.graph.sessions.retain(sessionId, { source: 'controllerOperation' });
     let binding: CanonicalBinding;
     try {
       binding = await reference.ready;
@@ -1977,6 +2125,7 @@ export class DshClient {
   }
 
   private validateModelSelection(selection: DshModelSelection): void {
+    if (this.modelCatalogValue === undefined) throw new Error('Models are still loading');
     const group = this.modelCatalogValue.groups.find(candidate => candidate.id === selection.provider);
     const model = group?.models.find(candidate => candidate.id === selection.model);
     if (group === undefined || model === undefined
@@ -1988,6 +2137,7 @@ export class DshClient {
   }
 
   private async selectModelForSession(sessionId: string, selection: DshModelSelection): Promise<void> {
+    this.assertBackendReady();
     const result = await callCanonicalRemote(this.requireCanonical().graph, 'session', 'selectModel', {
       sessionId,
       ...selection,
@@ -1999,13 +2149,24 @@ export class DshClient {
     parseModelSelection(value.selected);
   }
 
-  /** Refresh this Client's model presentation after canonical settings change in another editor. */
+  /** Publishes only the latest live catalog request, preserving any restored Session selection. */
   async refreshModelCatalog(): Promise<void> {
-    const result = await callCanonicalRemote(this.requireCanonical().graph, 'session', 'modelCatalog');
+    const canonical = this.requireCanonical();
+    const request = ++this.modelCatalogRequest;
+    const load = () => callCanonicalRemote(canonical.graph, 'session', 'modelCatalog');
+    const result = await load();
+    if (this.canonical !== canonical || request !== this.modelCatalogRequest) return;
     const catalog = parseModelCatalog(unwrapCanonicalResult(result, 'session.modelCatalog'));
+    const recovering = this.modelCatalogFailed;
+    this.modelCatalogFailed = false;
     this.modelCatalogValue = catalog;
     this.modelLabels = modelLabelMap(catalog);
     this.sink.modelCatalog(catalog);
+    if (this.modelSelectionState === undefined && this.modelProjectionWatermark >= 0) {
+      this.acceptModelSelection(this.modelProjectionValue, this.modelProjectionWatermark);
+    }
+    this.publishContextPressure();
+    if (recovering && this.backendConnection().ready) this.sink.status('Connected');
   }
 
   private async publishProviderAccounts(settleRefreshing = true): Promise<void> {
@@ -2046,12 +2207,15 @@ export class DshClient {
         this.sink.queue([]);
         return;
       }
-      this.sink.queue(parseInboxQueue(
+      const queue = parseInboxQueue(
         inboxProjection.getSnapshot(), this.sessionRunning, canonical.requestAliases,
-      ));
+      );
+      this.rememberImages(queue.flatMap(item => item.images));
+      this.sink.queue(queue);
     };
     let lastSessionTrace: string | undefined;
     const projectSession = (): void => {
+      this.projectBackendConnection();
       const snapshot = session.getSnapshot();
       if (!isRecord(snapshot) || typeof snapshot.running !== 'boolean'
         || typeof snapshot.hasMore !== 'boolean' || typeof snapshot.openState !== 'string') {
@@ -2084,7 +2248,7 @@ export class DshClient {
     const costProjection = session.projections.faceOf('modelCost');
     const permissionProjection = session.projections.faceOf('permissions');
     const projectModel = (): void => {
-      this.acceptModelSelection(modelProjection.getSnapshot(), this.modelSelectionState.watermark + 1);
+      this.acceptModelSelection(modelProjection.getSnapshot(), this.modelProjectionWatermark + 1);
     };
     const projectContext = (): void => {
       this.acceptContextPressure(contextProjection.getSnapshot(), this.contextPressureState.watermark + 1);
@@ -2096,31 +2260,6 @@ export class DshClient {
     const projectPermission = (): void => {
       this.acceptPermissionProjection(permissionProjection.getSnapshot(), canonical.graph.connection.state.getSnapshot());
     };
-    let lastConnectionTrace: string | undefined;
-    const projectConnection = (): void => {
-      const state = canonical.graph.connection.state.getSnapshot();
-      const phase = state === 'connected' || state === 'connecting' || state === 'disconnected'
-        ? state : 'other';
-      if (phase !== lastConnectionTrace) {
-        lastConnectionTrace = phase;
-        restoreTrace(this.sessionIdValue, 'connection', { state: phase });
-      }
-      if (state === 'connecting') {
-        this.connectionInterrupted = true;
-        this.sink.status('Reconnecting to DSH…');
-      }
-      if (state === 'disconnected') {
-        this.connectionInterrupted = true;
-        this.sink.status('Disconnected; retrying…');
-      }
-      if (state === 'connected') {
-        this.sink.status('Connected');
-        if (this.connectionInterrupted) {
-          this.connectionInterrupted = false;
-          void this.publishProviderAccounts().catch(() => this.sink.status('Provider usage update failed'));
-        }
-      }
-    };
     canonical.disposers.push(
       session.subscribe(projectSession),
       binding.eventSource.subscribe(projectEvents),
@@ -2129,7 +2268,6 @@ export class DshClient {
       contextProjection.subscribe(projectContext),
       costProjection.subscribe(projectCost),
       permissionProjection.subscribe(projectPermission),
-      canonical.graph.connection.state.subscribe(projectConnection),
     );
     projectSession();
     projectEvents();
@@ -2137,7 +2275,6 @@ export class DshClient {
     projectContext();
     projectCost();
     projectPermission();
-    projectConnection();
     await waitForCanonicalSession(session);
     restoreTrace(this.sessionIdValue, 'ready', {});
   }
@@ -2286,7 +2423,7 @@ export class DshClient {
         typeof event.time === 'number' ? event.time : Date.now(),
         turn,
         step,
-        contentImages(data.content),
+        this.rememberImages(contentImages(data.content)),
       );
     }
   }
@@ -2322,11 +2459,24 @@ export class DshClient {
   }
 
   private acceptModelSelection(projection: unknown, watermark: number): void {
+    if (watermark < this.modelProjectionWatermark) return;
+    let fallback = this.modelCatalogValue?.default;
+    if (fallback === undefined && projection !== undefined) {
+      if (!isRecord(projection) || !Object.hasOwn(projection, 'lastUsed') || !Object.hasOwn(projection, 'next')) {
+        throw new Error('DSH returned an invalid model-selection projection');
+      }
+      const lastUsed = projection.lastUsed === null ? undefined : parseModelSelection(projection.lastUsed);
+      const next = projection.next === null ? undefined : parseModelSelection(projection.next);
+      fallback = next ?? lastUsed;
+    }
+    this.modelProjectionValue = projection;
+    this.modelProjectionWatermark = watermark;
+    if (fallback === undefined) return;
     const next = advanceModelSelection(
-      this.modelSelectionState,
+      this.modelSelectionState ?? { watermark: -1, current: fallback },
       projection,
       watermark,
-      this.modelCatalogValue.default,
+      fallback,
     );
     if (next === this.modelSelectionState) return;
     this.modelSelectionState = next;
@@ -2342,6 +2492,10 @@ export class DshClient {
   }
 
   private publishContextPressure(): void {
+    if (this.modelSelectionState === undefined || this.modelCatalogValue === undefined) {
+      this.sink.contextPressure(this.contextPressureState.current);
+      return;
+    }
     this.sink.contextPressure(contextPressureForModel(
       this.contextPressureState.current,
       this.modelSelectionState.current,
@@ -2565,7 +2719,7 @@ export class DshClient {
         });
       } else if (fromSnapshot) {
         const text = contentText(event.data.content);
-        const images = contentImages(event.data.content);
+        const images = this.rememberImages(contentImages(event.data.content));
         if (text.length > 0 || images.length > 0) this.sink.history('user', text,
           typeof event.time === 'number' ? event.time : undefined, this.currentTurn, this.currentStep, images);
       } else {
@@ -2582,7 +2736,7 @@ export class DshClient {
           typeof event.time === 'number' ? event.time : Date.now(),
           this.currentTurn,
           this.currentStep,
-          contentImages(event.data.content),
+          this.rememberImages(contentImages(event.data.content)),
         );
       }
       return;
@@ -2660,12 +2814,15 @@ export class DshClient {
     if (event.type === 'tool/result' && isRecord(event.data.message)
       && isRecord(event.data.message.source) && typeof event.data.message.source.callId === 'string') {
       const first = Array.isArray(event.data.message.content) ? event.data.message.content[0] : undefined;
+      const legacy = isRecord(first) && first.type === 'tool-result' ? first : undefined;
+      const content = legacy === undefined ? event.data.message.content : legacy.content;
+      this.rememberImages(contentImages(content));
       this.sink.process({
         type: 'tool-result',
         turn: typeof event.data.turn === 'number' ? event.data.turn : this.currentTurn,
         callId: event.data.message.source.callId,
-        detail: isRecord(first) ? contentText(first.content) : '',
-        isError: isRecord(first) && first.isError === true,
+        detail: contentText(content),
+        isError: legacy === undefined ? event.data.message.isError === true : legacy.isError === true,
       });
       return;
     }
@@ -2821,7 +2978,7 @@ function isCanonicalBinding(value: unknown): value is CanonicalBinding {
     && isRecord(value.session.projections) && typeof value.session.projections.faceOf === 'function'
     && typeof value.session.beginSubmission === 'function' && typeof value.session.prompt === 'function'
     && typeof value.session.updateQueue === 'function' && typeof value.session.cancel === 'function'
-    && typeof value.session.loadOlder === 'function';
+    && typeof value.session.loadOlder === 'function' && typeof value.session.loadThrough === 'function';
 }
 
 async function callCanonicalRemote(
@@ -3565,7 +3722,10 @@ function parseImageAttachment(value: unknown): DshImageAttachment {
     || !Number.isSafeInteger(value.bytes) || Number(value.bytes) <= 0
     || !Number.isSafeInteger(value.width) || Number(value.width) <= 0
     || !Number.isSafeInteger(value.height) || Number(value.height) <= 0
-    || (value.name !== undefined && typeof value.name !== 'string')) {
+    || (value.name !== undefined && typeof value.name !== 'string')
+    || (value.originalDimensions !== undefined && (!isRecord(value.originalDimensions)
+      || !isCount(value.originalDimensions.width) || value.originalDimensions.width === 0
+      || !isCount(value.originalDimensions.height) || value.originalDimensions.height === 0))) {
     throw new Error('DSH returned an invalid image reference');
   }
   return {
@@ -3573,6 +3733,10 @@ function parseImageAttachment(value: unknown): DshImageAttachment {
     mediaType: value.mediaType as UserImageUpload['mediaType'],
     bytes: Number(value.bytes), width: Number(value.width), height: Number(value.height),
     ...(value.name === undefined ? {} : { name: value.name as string }),
+    ...(value.originalDimensions === undefined ? {} : { originalDimensions: {
+      width: Number((value.originalDimensions as Record<string, unknown>).width),
+      height: Number((value.originalDimensions as Record<string, unknown>).height),
+    } }),
   };
 }
 

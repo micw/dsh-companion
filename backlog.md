@@ -46,14 +46,6 @@ Entries under **Companion work** belong to this repository. Entries under **DSH 
 
 **Completion:** DSH Web users can configure and retry the same search accesses as the native editor without editing a profile file or exposing credentials; changes remain consistent across both surfaces and Runtime restarts.
 
-### COMP-009 — Show Session fork lineage in the browser
-
-**Current behavior:** DSH records each ordinary fork's parent Session and inherited prefix, but Companion's Session browser presents child and source as separate flat entries.
-
-**Deferred work:** Expose DSH's parent Session identity in the validated browser projection and present a clear, restorable source–fork relationship without creating a second lineage registry.
-
-**Completion:** The browser distinguishes a fork from its source after live updates and restart, including when the source is no longer available.
-
 ## DSH dependencies
 
 ### DSH-001 — Separate Session model selection from the global default
@@ -85,3 +77,11 @@ Entries under **Companion work** belong to this repository. Entries under **DSH 
 **Needed capability:** DSH publishes one authoritative, change-observable runtime lifecycle status that distinguishes quiescent shutdown eligibility from active or time-dependent work without exposing secrets or requiring Companion to combine subsystem internals.
 
 **Completion:** The managed supervisor starts its idle deadline only after the last Companion client leaves, cancels that deadline when a client returns or DSH becomes non-quiescent, and stops DSH plus itself after the deadline expires while DSH remains shutdown-eligible.
+
+### DSH-004 — Publish durable ordinary-fork lineage
+
+**Current behavior:** Current DSH ordinary forks retain the inherited canonical event prefix but omit a durable parent Session reference. Older forks can still carry their historical parent field. Companion keeps the child identity from its host-owned activation intent and verifies the exact inherited prefix before preparing that child; it does not infer a persistent lineage graph from matching history.
+
+**Needed capability:** DSH publishes an authoritative ordinary-fork source identity and cut that remain distinguishable from subagent ownership and survive restoration. The browser can then project source–fork relationships without a second Companion lineage registry.
+
+**Completion:** The browser distinguishes a fork from its source after live updates and restart, including when the source is no longer available.

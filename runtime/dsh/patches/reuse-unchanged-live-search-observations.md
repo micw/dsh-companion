@@ -6,7 +6,7 @@ Warm session searches must not clone, project and hash every attached Session's 
 
 ## Scope
 
-Pinned to DSH 0.2.0-rc.2 commit `639ed015397290b3745d163aafe02ffee4aa3f84`, after the preceding Companion patch series. The SQLite provider retains one derived observation per live Session in a service-owned WeakMap, keyed by object identity and next-log-offset `seq`. Immutable headers/inherited cuts and append-only deeply frozen events make this an exact source revision, not a timed freshness window. Every append rebuilds the observation through the original surface projection path. Cached source observations do not certify a successful database commit; transaction retry still compares actual indexed rows.
+Pinned to published DSH 0.2.2-rc.3 commit `38a6a5c965aa99ab525161efb7cc5cf1fe62fced`, after the preceding Companion patch series. The SQLite provider retains one derived observation per live Session in a service-owned WeakMap, keyed by object identity and next-log-offset `seq`. Immutable headers/inherited cuts and append-only deeply frozen events make this an exact source revision, not a timed freshness window. Every append rebuilds the observation through the original surface projection path. Cached source observations do not certify a successful database commit; transaction retry still compares actual indexed rows.
 
 ## Alternatives
 
@@ -17,6 +17,8 @@ A TTL risks stale searches and does not tie invalidation to committed data. A ma
 Search eligibility, filters, ranking, excerpts, error behavior, source reads, cursor generations and index transactions remain unchanged. The cache retains derived search text that the engine already processes; weak keys do not keep detached owners alive. It stores no credentials, new Session events or canonical state. No source log is written. Recreated same-id owners and appended replacement events invalidate safely.
 
 ## Verification
+
+Target upgrade: the ported focused SQLite and Host search suites pass. The cache still keys the supported `Session.seq` append-only offset; the existing synchronous observation helper remains unchanged rather than adding another deprecated snapshot reader. New Host tests await asynchronous Remote initialization. No target real-corpus performance or live-profile claim is made. The following timing evidence belongs to the prior base, not a fresh target benchmark.
 
 The focused SQLite suite passes 64 tests including unchanged-owner reuse, append/replacement surfaces, same-id/same-seq recreated owners, restored fork cuts and retry after failed transaction. A real Loader-path test also passes. Paired read-only real-corpus benchmarks use identical private SQLite copies and nine attached surrogate Sessions (about 52,500 events), compare complete ordered result digests, and demonstrate zero repeated snapshots after warmup. Through the actual API search class, selective warm requests fell from about 1.75–1.84 seconds to 0.66–0.73 seconds when combined with the separate API lookahead patch. These are isolated-process observations, not deployed p95 guarantees.
 

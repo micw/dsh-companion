@@ -1,209 +1,41 @@
-diff --git a/packages/api/README.i18n.yaml b/packages/api/README.i18n.yaml
-index 7c3e86cc1c..b4b427757e 100644
---- a/packages/api/README.i18n.yaml
-+++ b/packages/api/README.i18n.yaml
-@@ -15,8 +15,8 @@
-   en: 1eb35b015a6c423f
-   zh: a8a3dceee2c9e943
- /api-remote-api-layers/packages:
--  en: 9bf51a5550fd4853
--  zh: 4d13dd77d86f7f97
-+  en: 8cf91916f36d1c7f
-+  zh: 01b32d24e24d61e5
- /api-remote-api-layers/related-documentation:
-   en: 507116ae09161df1
-   zh: f5e538ac5fdaf454
-diff --git a/packages/api/README.md b/packages/api/README.md
-index 691a56856d..eff2b2e712 100644
---- a/packages/api/README.md
-+++ b/packages/api/README.md
-@@ -26,6 +26,7 @@ The packages below provide the Remote layer; the package READMEs own the exhaust
- 
- | Package | Role | ctx key |
- |---|---|---|
-+| [`client-runtime/`](client-runtime/README.md) | Assembles the canonical React-free Client graph for authenticated Node product shells. | Client `ctx.connection`, `ctx.remote`, `ctx.sessions` |
- | [`remotes/`](remotes/README.md) | Chooses which Host capabilities and events the Client can consume. | — |
- | [`gateway/`](gateway/README.md) | Carries typed unary calls, multiplexed streams with their Client uplinks, and forwarded Host events. | `ctx.typertGateway` / `ctx.remote` |
- | [`job-controller/`](job-controller/README.md) | Streams one background job's observation record to the Client. | `ctx.jobController` / `ctx.remote.job` |
-diff --git a/packages/api/README.zh.md b/packages/api/README.zh.md
-index 9303fbaae7..4df56991f8 100644
---- a/packages/api/README.zh.md
-+++ b/packages/api/README.zh.md
-@@ -26,6 +26,7 @@ kind: "package-group"
- 
- | 包 | 职责 | ctx key |
- |---|---|---|
-+| [`client-runtime/`](client-runtime/README.zh.md) | 为经过身份验证的 Node 产品外壳装配规范的无 React Client 对象图。 | Client `ctx.connection`、`ctx.remote`、`ctx.sessions` |
- | [`remotes/`](remotes/README.zh.md) | 决定 Client 可以消费哪些 Host 能力与事件。 | — |
- | [`gateway/`](gateway/README.zh.md) | 承载类型化一元调用、带 Client 上行的多路复用流，以及转发的 Host 事件。 | `ctx.typertGateway` / `ctx.remote` |
- | [`job-controller/`](job-controller/README.zh.md) | 把一个后台任务的观测 record 流式送到 Client。 | `ctx.jobController` / `ctx.remote.job` |
-diff --git a/packages/api/gateway/src/client/index.ts b/packages/api/gateway/src/client/index.ts
-index 9a6cb07d16..be99a61336 100644
---- a/packages/api/gateway/src/client/index.ts
-+++ b/packages/api/gateway/src/client/index.ts
-@@ -34,7 +34,9 @@ import {
-   type RemoteStreamOptions,
- } from './remote-stream.ts'
- 
--export { RemoteStreamCarrierError } from './stream-client.ts'
-+export { RemoteStreamCarrierError, RemoteStreamMuxClient } from './stream-client.ts'
-+export type { RemoteStreamMuxClientOptions } from './stream-client.ts'
-+export { REMOTE_STREAM_MUX_PATH } from '../stream-protocol.ts'
- export { RemoteJournalStream } from './journal-stream.ts'
- export type {
-   RemoteJournalChange,
-diff --git a/packages/api/gateway/src/client/stream-client.ts b/packages/api/gateway/src/client/stream-client.ts
-index 92255a10ee..38ab683930 100644
---- a/packages/api/gateway/src/client/stream-client.ts
-+++ b/packages/api/gateway/src/client/stream-client.ts
-@@ -28,6 +28,14 @@ interface SocketWaiter {
-   reject(error: unknown): void
- }
- 
-+/** Physical socket inputs for a shell-owned Remote stream carrier. */
-+export interface RemoteStreamMuxClientOptions {
-+  /** Exact WebSocket URL; omitted, the browser page authority supplies it. */
-+  readonly url?: string
-+  /** WebSocket factory; omitted, the browser global constructor is used. */
-+  readonly createSocket?: (url: string) => WebSocket
-+}
-+
- interface UplinkPump {
-   /** Settles once the pump has stopped sending. */
-   readonly done: Promise<void>
-@@ -58,11 +66,16 @@ export class RemoteStreamMuxClient {
-   private running = false
-   private disposed = false
- 
-+  /**
-+   * @param options - optional shell-owned URL and authenticated socket factory.
-+   */
-+  constructor(private readonly options: RemoteStreamMuxClientOptions = {}) {}
-+
-   /** Ensure a physical attempt exists, following the current attempt once if needed. */
-   start(): void {
-     if (this.disposed) return
-     this.running = true
--    if (this.socket?.readyState === WebSocket.OPEN) return
-+    if (this.socket !== undefined && socketIsOpen(this.socket)) return
-     const pending = this.keepAlive
-     if (pending === undefined) this.maintain()
-     else void pending.then(() => { this.maintain() })
-@@ -136,7 +149,7 @@ export class RemoteStreamMuxClient {
-       signal.removeEventListener('abort', abort)
-       this.streams.delete(streamId)
-       stream.pump?.stop()
--      if (opened && !terminal && carrier?.readyState === WebSocket.OPEN) {
-+      if (opened && !terminal && carrier !== undefined && socketIsOpen(carrier)) {
-         this.send(carrier, { type: 'cancel', streamId })
-       }
-       // The old generation's pump has stopped before a supervisor reopens the next one.
-@@ -224,7 +237,8 @@ export class RemoteStreamMuxClient {
-   }
- 
-   private connect(): Promise<WebSocket> {
--    const socket = new WebSocket(remoteStreamUrl())
-+    const url = this.options.url ?? remoteStreamUrl()
-+    const socket = this.options.createSocket?.(url) ?? new WebSocket(url)
-     const connecting = new Promise<WebSocket>((resolve, reject) => {
-       let settled = false
-       const rejectCandidate = (error: Error): void => {
-@@ -276,7 +290,7 @@ export class RemoteStreamMuxClient {
- 
-   private waitForSocket(signal: AbortSignal): Promise<WebSocket> {
-     signal.throwIfAborted()
--    if (this.socket?.readyState === WebSocket.OPEN) return Promise.resolve(this.socket)
-+    if (this.socket !== undefined && socketIsOpen(this.socket)) return Promise.resolve(this.socket)
-     if (this.disposed) return Promise.reject(new Error('api gateway: Remote stream client disposed'))
-     if (!this.running) return Promise.reject(new Error('api gateway: Remote stream client not started'))
-     return new Promise((resolve, reject) => {
-@@ -334,7 +348,7 @@ export class RemoteStreamMuxClient {
- 
-   private maintain(): void {
-     if (!this.running || this.disposed) return
--    if (this.socket?.readyState === WebSocket.OPEN || this.keepAlive !== undefined) return
-+    if ((this.socket !== undefined && socketIsOpen(this.socket)) || this.keepAlive !== undefined) return
-     const revision = this.revision
-     const task = this.connect().then(
-       () => undefined,
-@@ -478,3 +492,8 @@ function remoteStreamUrl(): string {
-   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-   return url.href
- }
-+
-+/** WHATWG and `ws` both define OPEN as ready-state value 1. */
-+function socketIsOpen(socket: WebSocket): boolean {
-+  return socket.readyState === 1
-+}
-diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index 36dc0506d3..68ea3d0ab6 100644
---- a/pnpm-lock.yaml
-+++ b/pnpm-lock.yaml
-@@ -1043,6 +1043,37 @@ importers:
-         specifier: workspace:*
-         version: link:../../typert/protocol
- 
-+  packages/api/client-runtime:
-+    dependencies:
-+      '@deepseek-ai/dsh-api-gateway':
-+        specifier: workspace:*
-+        version: link:../gateway
-+      '@deepseek-ai/dsh-api-remotes':
-+        specifier: workspace:*
-+        version: link:../remotes
-+      '@deepseek-ai/dsh-api-session-controller':
-+        specifier: workspace:*
-+        version: link:../session-controller
-+      '@deepseek-ai/dsh-client-connection':
-+        specifier: workspace:*
-+        version: link:../../client/connection
-+      '@deepseek-ai/dsh-client-file-upload':
-+        specifier: workspace:*
-+        version: link:../../client/file-upload
-+      '@deepseek-ai/dsh-typert-registry':
-+        specifier: workspace:*
-+        version: link:../../typert/registry
-+      ws:
-+        specifier: ^8.21.0
-+        version: 8.21.0
-+    devDependencies:
-+      '@deepseek-ai/cordis':
-+        specifier: workspace:~
-+        version: link:../../../vendor/cordis
-+      '@types/ws':
-+        specifier: ^8.18.1
-+        version: 8.18.1
-+
-   packages/api/gateway:
-     dependencies:
-       '@deepseek-ai/dsh-deque':
-diff --git a/scripts/verify-package-readme-model-experience.ts b/scripts/verify-package-readme-model-experience.ts
-index 842708cc12..3427d0dd4a 100644
---- a/scripts/verify-package-readme-model-experience.ts
-+++ b/scripts/verify-package-readme-model-experience.ts
-@@ -206,6 +206,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
-   'packages/test-support/llm-mock-server': { kind: 'none', reason: 'The test server substitutes provider wire behavior without invoking a real model.' },
-   'packages/test-support/llm-replay': { kind: 'none', reason: 'The keyless adapter invokes no provider model.' },
-   'packages/test-support/remote-mock': { kind: 'none', reason: 'Browser-side test infrastructure (Remote endpoint mock); registers nothing model-facing.' },
-+  'packages/api/client-runtime': { kind: 'none', reason: 'Node Client assembly; invoked Host services own any model-visible effect.' },
-   'packages/api/gateway': { kind: 'none', reason: 'Remote dispatch infrastructure; invoked business methods own any model-visible effect.' },
-   'packages/api/job-controller': { kind: 'none', reason: 'Job observation is browser and Host control state; it registers no prompt, tool, or session event.' },
-   'packages/api/session-controller': { kind: 'none', reason: 'Session API and transport owner; invoked Agent commands own any model-visible effect.' },
-diff --git a/tsconfig.client.json b/tsconfig.client.json
-index 0471bfa13b..9016e9f489 100644
---- a/tsconfig.client.json
-+++ b/tsconfig.client.json
-@@ -71,6 +71,7 @@
-     { "path": "./packages/client/file-upload/tsconfig.client.json" },
-     { "path": "./packages/typert/registry" },
-     { "path": "./packages/api/gateway/tsconfig.client.json" },
-+    { "path": "./packages/api/client-runtime" },
-     { "path": "./packages/api/session-controller/tsconfig.client.json" },
-     { "path": "./packages/api/workspace-controller/tsconfig.client.json" },
-     { "path": "./packages/api/remotes/tsconfig.client.json" },
+diff --git a/packages/api/client-runtime/README.i18n.yaml b/packages/api/client-runtime/README.i18n.yaml
+new file mode 100644
+--- /dev/null
++++ b/packages/api/client-runtime/README.i18n.yaml
+@@ -0,0 +1,31 @@
++# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
++# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
++# After editing either side, bring the other along and re-record with:
++#   pnpm run verify-translation-pairing --write packages/api/client-runtime/README.md
++/:
++  en: 60f7de1fef3844c8
++  zh: 9f6f48f4c91a708e
++/deepseek-ai-dsh-api-client-runtime:
++  en: 9c0f56f3df4fbee1
++  zh: 8f4098cbf49e61cc
++/deepseek-ai-dsh-api-client-runtime/summary:
++  en: abe82a0f5d4f8b84
++  zh: c640375b6aa5ee13
++/deepseek-ai-dsh-api-client-runtime/table-of-contents:
++  en: cc82388c0008148c
++  zh: 3d7c08390b175432
++/deepseek-ai-dsh-api-client-runtime/use-this-package:
++  en: f91907aaa9671e43
++  zh: f12ea193af1d244e
++/deepseek-ai-dsh-api-client-runtime/dev-note:
++  en: b75c8458928b72b9
++  zh: eaac63c14c20b932
++/deepseek-ai-dsh-api-client-runtime/model-experience:
++  en: be29b2b20ce9608a
++  zh: 99eb7431958b5332
++/deepseek-ai-dsh-api-client-runtime/model-experience/kv-cache-effect:
++  en: 845e0eec43deee16
++  zh: 52b3178516f5f4e2
++/deepseek-ai-dsh-api-client-runtime/known-limitations-and-deferred-work:
++  en: 9a8d836ba271b409
++  zh: 56b4248325f0e783
 diff --git a/packages/api/client-runtime/README.md b/packages/api/client-runtime/README.md
 new file mode 100644
-index 0000000000..1cf0d3e43b
 --- /dev/null
 +++ b/packages/api/client-runtime/README.md
 @@ -0,0 +1,42 @@
@@ -231,7 +63,7 @@ index 0000000000..1cf0d3e43b
 +
 +Call `DshWebClient.connect()` with an HTTP IPv4-loopback origin and the authority-bound Web cookie. The runtime mounts Connection, Gateway, generated Remotes, and the Session Controller Client, then waits for the first connection generation and Session-list refresh. Consumers retain Sessions through `client.sessions.retain()` and release every reference independently. `dispose()` tears down the complete graph and multiplexed WebSocket carrier.
 +
-+The Node carrier sends the cookie and origin on HTTP and WebSocket requests. It rejects non-loopback origins and multiline or empty cookies. File upload is unavailable; consumers must not call `fileUpload.upload()`.
++The Node carrier uses the published Node Client faces and Connection-owned authenticated WebSocket factory with `interactions: 'answer'`. It sends the cookie and origin on HTTP and WebSocket requests, rejects non-loopback or credential-bearing origins and multiline or empty cookies, and refuses HTTP redirects. File and image uploads are unavailable; `fileUpload.upload()` and `fileUpload.uploadImage()` fail explicitly.
 +
 +## Dev Note
 +
@@ -251,7 +83,6 @@ index 0000000000..1cf0d3e43b
 +- The runtime has no Node file-upload body carrier.
 diff --git a/packages/api/client-runtime/README.zh.md b/packages/api/client-runtime/README.zh.md
 new file mode 100644
-index 0000000000..fceb7ae2e5
 --- /dev/null
 +++ b/packages/api/client-runtime/README.zh.md
 @@ -0,0 +1,46 @@
@@ -280,7 +111,7 @@ index 0000000000..fceb7ae2e5
 +
 +以 HTTP IPv4 loopback origin 和 authority 绑定的 Web cookie 调用 `DshWebClient.connect()`。runtime 会挂载 Connection、Gateway、生成的 Remote 以及 Session Controller Client，然后等待第一个连接 generation 和 Session 清单刷新。消费方通过 `client.sessions.retain()` 保留 Session，并独立释放每个引用。`dispose()` 会拆除完整对象图和复用的 WebSocket 载体。
 +
-+Node 载体会在 HTTP 与 WebSocket 请求中发送 cookie 和 origin。它拒绝非 loopback origin 以及多行或空 cookie。文件上传不可用；消费方不得调用 `fileUpload.upload()`。
++Node 载体使用已发布的 Node Client 入口和 Connection 持有的认证 WebSocket 工厂，并设置 `interactions: 'answer'`。它在 HTTP 与 WebSocket 请求中发送 cookie 和 origin，拒绝非 loopback 或携带凭据的 origin、多行或空 cookie，并拒绝 HTTP 重定向。文件和图片上传不可用；`fileUpload.upload()` 与 `fileUpload.uploadImage()` 会明确失败。
 +
 +<a id="dev-note"></a>
 +## 开发备注
@@ -301,53 +132,15 @@ index 0000000000..fceb7ae2e5
 +
 +- 仅支持经过身份验证的 loopback HTTP Host。
 +- runtime 没有 Node 文件上传 body 载体。
-diff --git a/packages/api/client-runtime/README.i18n.yaml b/packages/api/client-runtime/README.i18n.yaml
-new file mode 100644
-index 0000000000..60aabb19dd
---- /dev/null
-+++ b/packages/api/client-runtime/README.i18n.yaml
-@@ -0,0 +1,31 @@
-+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
-+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
-+# After editing either side, bring the other along and re-record with:
-+#   pnpm run verify-translation-pairing --write packages/api/client-runtime/README.md
-+/:
-+  en: 60f7de1fef3844c8
-+  zh: 9f6f48f4c91a708e
-+/deepseek-ai-dsh-api-client-runtime:
-+  en: 9c0f56f3df4fbee1
-+  zh: 8f4098cbf49e61cc
-+/deepseek-ai-dsh-api-client-runtime/summary:
-+  en: abe82a0f5d4f8b84
-+  zh: c640375b6aa5ee13
-+/deepseek-ai-dsh-api-client-runtime/table-of-contents:
-+  en: cc82388c0008148c
-+  zh: 3d7c08390b175432
-+/deepseek-ai-dsh-api-client-runtime/use-this-package:
-+  en: 59f0945f8b8e85a6
-+  zh: 74cfeb48f3b668a1
-+/deepseek-ai-dsh-api-client-runtime/dev-note:
-+  en: b75c8458928b72b9
-+  zh: eaac63c14c20b932
-+/deepseek-ai-dsh-api-client-runtime/model-experience:
-+  en: be29b2b20ce9608a
-+  zh: 99eb7431958b5332
-+/deepseek-ai-dsh-api-client-runtime/model-experience/kv-cache-effect:
-+  en: 845e0eec43deee16
-+  zh: 52b3178516f5f4e2
-+/deepseek-ai-dsh-api-client-runtime/known-limitations-and-deferred-work:
-+  en: 9a8d836ba271b409
-+  zh: 56b4248325f0e783
 diff --git a/packages/api/client-runtime/package.json b/packages/api/client-runtime/package.json
 new file mode 100644
-index 0000000000..91994e6fdd
 --- /dev/null
 +++ b/packages/api/client-runtime/package.json
 @@ -0,0 +1,53 @@
 +{
 +  "name": "@deepseek-ai/dsh-api-client-runtime",
 +  "description": "React-free DSH Web Client object graph for non-browser product shells",
-+  "version": "0.1.7-rc.2",
++  "version": "0.2.2-rc.3",
 +  "publishConfig": {
 +    "access": "public"
 +  },
@@ -399,10 +192,9 @@ index 0000000000..91994e6fdd
 +}
 diff --git a/packages/api/client-runtime/src/index.ts b/packages/api/client-runtime/src/index.ts
 new file mode 100644
-index 0000000000..4750202a4a
 --- /dev/null
 +++ b/packages/api/client-runtime/src/index.ts
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,178 @@
 +/**
 + * React-free DSH Web Client runtime for non-browser product shells. It composes
 + * generated Remotes and the canonical Session object layer over an authenticated
@@ -421,8 +213,6 @@ index 0000000000..4750202a4a
 +import {
 +  apply as applyGateway,
 +  inject as gatewayInject,
-+  REMOTE_STREAM_MUX_PATH,
-+  RemoteStreamMuxClient,
 +} from '@deepseek-ai/dsh-api-gateway/client'
 +import { apply as applyRemotes, inject as remotesInject, type ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 +import { apply as applySessions, inject as sessionsInject, type ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -462,11 +252,10 @@ index 0000000000..4750202a4a
 +
 +/** Independently disposable canonical Client graph for one product-shell consumer. */
 +export class DshWebClient {
-+  private disposed = false
++  private disposal: Promise<void> | undefined
 +
 +  private constructor(
 +    private readonly ctx: Context,
-+    private readonly streamMux: RemoteStreamMuxClient,
 +    /** Canonical Session list and Session object owner. */
 +    readonly sessions: ISessions,
 +    /** Generated Remote namespaces for capabilities outside SessionFace. */
@@ -489,39 +278,31 @@ index 0000000000..4750202a4a
 +    }
 +    options.signal?.throwIfAborted()
 +
-+    const streamUrl = new URL(REMOTE_STREAM_MUX_PATH, origin)
-+    streamUrl.protocol = 'ws:'
-+    const streamMux = new RemoteStreamMuxClient({
-+      url: streamUrl.href,
-+      createSocket: url => new WebSocket(url, {
++    const transport: ClientTransportHooks = {
++      streamBaseUrl: origin,
++      createWebSocket: url => new WebSocket(url, {
 +        headers: { cookie: options.cookie },
 +        origin,
-+      }) as never,
-+    })
-+    const transport: ClientTransportHooks = {
-+      ownsHost: true,
++      }),
 +      fetch: async (input, init) => {
 +        const source = new URL(input.toString(), origin)
 +        const target = new URL(`${source.pathname}${source.search}`, origin)
 +        const headers = new Headers(init.headers)
 +        headers.set('cookie', options.cookie)
 +        headers.set('origin', origin)
-+        return fetch(target, { ...init, headers })
-+      },
-+      openStream: (endpoint, payload, signal, uplink) => {
-+        streamMux.start()
-+        return streamMux.open(endpoint, payload, signal, uplink)
++        return fetch(target, { ...init, headers, redirect: 'error' })
 +      },
 +    }
 +
 +    const ctx = new Context()
 +    try {
 +      await mount(ctx, typertInject, applyTypert)
-+      installConnection(ctx, { transport })
++      installConnection(ctx, { interactions: 'answer', transport })
 +      await mount(ctx, gatewayInject, applyGateway)
 +      await mount(ctx, remotesInject, applyRemotes)
 +      const unavailableUpload: FileUploadService = {
 +        upload: () => Promise.reject(new Error('File upload is not available in this Client runtime')),
++        uploadImage: () => Promise.reject(new Error('Image upload is not available in this Client runtime')),
 +      }
 +      await mount(ctx, [], uploadCtx => { uploadCtx.provide('fileUpload', unavailableUpload) })
 +      await mount(ctx, sessionsInject, applySessions)
@@ -531,24 +312,23 @@ index 0000000000..4750202a4a
 +      await sessions.refresh()
 +      return new DshWebClient(
 +        ctx,
-+        streamMux,
 +        sessions,
 +        ctx.get('remote') as ClientRemote,
 +        connection,
 +        unavailableUpload,
 +      )
 +    } catch (error) {
-+      await Promise.allSettled([ctx.fiber.dispose(), streamMux.close()])
++      await ctx.fiber.dispose().catch((cleanupError: unknown) => {
++        throw new AggregateError([error, cleanupError], 'DSH Client connection and cleanup failed')
++      })
 +      throw error
 +    }
 +  }
 +
 +  /** Release every Session reference, Remote generation, and physical carrier. */
-+  async dispose(): Promise<void> {
-+    if (this.disposed) return
-+    this.disposed = true
-+    await this.ctx.fiber.dispose()
-+    await this.streamMux.close()
++  dispose(): Promise<void> {
++    this.disposal ??= this.ctx.fiber.dispose()
++    return this.disposal
 +  }
 +}
 +
@@ -564,7 +344,7 @@ index 0000000000..4750202a4a
 +function requireLoopbackOrigin(value: string): string {
 +  const url = new URL(value)
 +  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/'
-+    || url.search !== '' || url.hash !== '') {
++    || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
 +    throw new Error('DSH Web Client origin must be an HTTP IPv4 loopback origin')
 +  }
 +  return url.origin
@@ -593,9 +373,104 @@ index 0000000000..4750202a4a
 +    connected()
 +  })
 +}
+diff --git a/packages/api/client-runtime/tests/node-graph.client.spec.ts b/packages/api/client-runtime/tests/node-graph.client.spec.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/api/client-runtime/tests/node-graph.client.spec.ts
+@@ -0,0 +1,91 @@
++/** Authenticated Node composition through the public graph and published Client plugins. */
++import { once } from 'node:events'
++import { createServer } from 'node:http'
++import { WebSocketServer } from 'ws'
++import { describe, expect, it, vi } from 'vitest'
++import { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
++import { DshWebClient } from '../src/index.ts'
++
++const id = SessionId('restored-node')
++const summary = { sessionId: id, agentAvailable: true, updatedAt: 1, running: false, blank: false }
++
++describe('Node Client graph', () => {
++  it('authenticates list and follow, restores one shared binding, reconnects, and closes every carrier', async () => {
++    const credentials: Array<{ cookie: string | undefined; origin: string | undefined }> = []
++    const endpoints: string[] = []
++    const mux = new WebSocketServer({ noServer: true })
++    const server = createServer((request, response) => {
++      credentials.push({ cookie: request.headers.cookie, origin: request.headers.origin })
++      void (async () => {
++        let body = ''
++        for await (const chunk of request) body += String(chunk)
++        const envelope = JSON.parse(body) as { rpcId: string; method: string }
++        const value = envelope.method === 'session/list' ? { items: [summary] }
++          : envelope.method === 'session/search' ? { items: [], hasMore: false }
++            : { kind: 'sequenced', asOfSeq: -1, values: {} }
++        response.setHeader('content-type', 'application/json')
++        response.end(JSON.stringify({ type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value } }))
++      })().catch((error: unknown) => { response.destroy(error instanceof Error ? error : undefined) })
++    })
++    server.on('upgrade', (request, socket, head) => {
++      credentials.push({ cookie: request.headers.cookie, origin: request.headers.origin })
++      mux.handleUpgrade(request, socket, head, peer => {
++        peer.on('error', () => { peer.terminate() })
++        peer.on('message', bytes => {
++          const frame = JSON.parse(String(bytes)) as { type: string; endpoint: string; streamId: string }
++          if (frame.type !== 'open') return
++          endpoints.push(frame.endpoint)
++          const value = frame.endpoint === '$events'
++            ? { type: 'ready', clientId: 'node-graph', host: { home: '/fixture' } }
++            : frame.endpoint === 'session/control'
++              ? { type: 'baseline', value: { projections: {} } }
++              : { type: 'snapshot', header: { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false }, cursor: -1, records: [], hasMore: false, projections: { asOfSeq: -1, values: {} }, assistantStream: { revision: 0 } }
++          peer.send(JSON.stringify({ type: 'item', streamId: frame.streamId, value }))
++        })
++      })
++    })
++    server.listen(0, '127.0.0.1')
++    await once(server, 'listening')
++    const address = server.address()
++    if (address === null || typeof address === 'string') throw new Error('missing fixture port')
++    const origin = `http://127.0.0.1:${address.port}`
++    let client: DshWebClient | undefined
++    try {
++      client = await DshWebClient.connect({ origin, cookie: 'fixture=synthetic', signal: AbortSignal.timeout(10_000) })
++      expect(typeof document).toBe('undefined')
++      const stopApproval = client.remote.$on('approval/request', async (_request, next) => next())
++      stopApproval()
++      expect(client.sessions.list.getSnapshot().byId[id]).toMatchObject({ id, updatedAt: 1, running: false, blank: false })
++      const first = client.sessions.retain(id, { source: 'gateway' })
++      const second = client.sessions.retain(id, { source: 'gateway' })
++      expect(await first.ready).toBe(await second.ready)
++      expect(client.sessions.retainInfo(id).getSnapshot().referenceCount).toBe(2)
++      first.release()
++      expect(client.sessions.retainInfo(id).getSnapshot().referenceCount).toBe(1)
++      const generation = client.connection.generation.getSnapshot()!.id
++      client.connection.reconnect()
++      await vi.waitFor(() => { expect(client!.connection.generation.getSnapshot()!.id).toBeGreaterThan(generation) })
++      await vi.waitFor(() => { expect(endpoints.filter(value => value === 'session/follow')).toHaveLength(2) })
++      second.release()
++      expect(client.sessions.retainInfo(id).getSnapshot().referenceCount).toBe(0)
++      expect(credentials.length).toBeGreaterThanOrEqual(3)
++      expect(credentials.every(value => value.cookie === 'fixture=synthetic' && value.origin === origin)).toBe(true)
++      await Promise.all([client.dispose(), client.dispose()])
++      await vi.waitFor(() => { expect(mux.clients.size).toBe(0) })
++    } finally {
++      await client?.dispose()
++      for (const peer of mux.clients) peer.terminate()
++      await new Promise<void>(resolve => { mux.close(() => { resolve() }) })
++      server.closeAllConnections()
++      await new Promise<void>(resolve => { server.close(() => { resolve() }) })
++    }
++  }, 20_000)
++
++  it.each(['https://127.0.0.1', 'http://localhost', 'http://user@127.0.0.1', 'http://127.0.0.1/path'])('rejects unbound authority %s', async origin => {
++    await expect(DshWebClient.connect({ origin, cookie: 'fixture=synthetic' })).rejects.toThrow('HTTP IPv4 loopback origin')
++  })
++
++  it.each(['', 'fixture=synthetic\r\nx-injected: value'])('rejects invalid cookies before creating a carrier', async cookie => {
++    await expect(DshWebClient.connect({ origin: 'http://127.0.0.1', cookie })).rejects.toThrow('single-line cookie')
++  })
++})
 diff --git a/packages/api/client-runtime/tsconfig.json b/packages/api/client-runtime/tsconfig.json
 new file mode 100644
-index 0000000000..73a2065ad0
 --- /dev/null
 +++ b/packages/api/client-runtime/tsconfig.json
 @@ -0,0 +1,33 @@
@@ -634,11 +509,9 @@ index 0000000000..73a2065ad0
 +}
 diff --git a/packages/api/client-runtime/tsdown.config.ts b/packages/api/client-runtime/tsdown.config.ts
 new file mode 100644
-index 0000000000..12f64e6f2a
 --- /dev/null
 +++ b/packages/api/client-runtime/tsdown.config.ts
-@@ -0,0 +1,25 @@
-+import { isBuiltin } from 'node:module'
+@@ -0,0 +1,19 @@
 +import type { UserConfig } from 'tsdown'
 +import { clientOnly } from '../../client/tsdown.client.ts'
 +
@@ -653,13 +526,71 @@ index 0000000000..12f64e6f2a
 +  dts: false,
 +  clean: false,
 +  deps: {
-+    neverBundle: specifier => isBuiltin(specifier)
-+      || specifier === '@deepseek-ai/cordis'
-+      || specifier === 'ws',
-+    alwaysBundle: specifier => !isBuiltin(specifier)
-+      && specifier !== '@deepseek-ai/cordis'
-+      && specifier !== 'ws',
++    neverBundle: [/.*/],
 +  },
 +}
 +
 +export default clientOnly([config])
+diff --git a/tsconfig.client.json b/tsconfig.client.json
+--- a/tsconfig.client.json
++++ b/tsconfig.client.json
+@@ -100,6 +100,7 @@
+     { "path": "./packages/typert/registry" },
+     { "path": "./packages/api/gateway/tsconfig.client.json" },
+     { "path": "./packages/api/session-controller/tsconfig.client.json" },
++    { "path": "./packages/api/client-runtime" },
+     { "path": "./packages/api/remote-access/tsconfig.client.json" },
+     { "path": "./packages/api/workspace-controller/tsconfig.client.json" },
+     { "path": "./packages/api/remotes/tsconfig.client.json" },
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -1311,6 +1311,37 @@
+         specifier: workspace:*
+         version: link:../../interaction/user-approval
+ 
++  packages/api/client-runtime:
++    dependencies:
++      '@deepseek-ai/dsh-api-gateway':
++        specifier: workspace:*
++        version: link:../gateway
++      '@deepseek-ai/dsh-api-remotes':
++        specifier: workspace:*
++        version: link:../remotes
++      '@deepseek-ai/dsh-api-session-controller':
++        specifier: workspace:*
++        version: link:../session-controller
++      '@deepseek-ai/dsh-client-connection':
++        specifier: workspace:*
++        version: link:../../client/connection
++      '@deepseek-ai/dsh-client-file-upload':
++        specifier: workspace:*
++        version: link:../../client/file-upload
++      '@deepseek-ai/dsh-typert-registry':
++        specifier: workspace:*
++        version: link:../../typert/registry
++      ws:
++        specifier: ^8.21.0
++        version: 8.21.3
++    devDependencies:
++      '@deepseek-ai/cordis':
++        specifier: workspace:~
++        version: link:../../../vendor/cordis
++      '@types/ws':
++        specifier: ^8.18.1
++        version: 8.18.1
++
+   packages/api/gateway:
+     dependencies:
+       '@deepseek-ai/dsh-deque':
+diff --git a/tsconfig.base.json b/tsconfig.base.json
+--- a/tsconfig.base.json
++++ b/tsconfig.base.json
+@@ -142,6 +142,7 @@
+       "@deepseek-ai/dsh-api-gateway": ["./packages/api/gateway/src/index.ts"],
+       "@deepseek-ai/dsh-api-gateway/client": ["./packages/api/gateway/src/client/index.ts"],
+       "@deepseek-ai/dsh-api-gateway/types": ["./packages/api/gateway/src/types.ts"],
++      "@deepseek-ai/dsh-api-client-runtime": ["./packages/api/client-runtime/src/index.ts"],
+       "@deepseek-ai/dsh-api-job-controller": ["./packages/api/job-controller/src/index.ts"],
+       "@deepseek-ai/dsh-api-job-controller/client": ["./packages/api/job-controller/src/client/index.ts"],
+       "@deepseek-ai/dsh-api-job-controller/types": ["./packages/api/job-controller/src/types.ts"],

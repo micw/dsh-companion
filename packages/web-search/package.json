@@ -12,19 +12,19 @@
     "./remote": { "types": "./lib/typert.remote-client.d.ts", "default": "./lib/typert.remote-client.js" },
     "./package.json": "./package.json"
   },
-  "files": ["lib/**/*.js", "lib/**/*.d.ts", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts"],
+  "files": ["lib/**/*.js", "lib/**/*.d.ts", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map"],
   "scripts": { "build": "tsc -p tsconfig.json && tsdown", "test": "pnpm run build && node --test tests/*.test.mjs", "typecheck": "tsc -p tsconfig.json --noEmit" },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.2",
-    "@deepseek-ai/cordis-plugin-loader": "1.0.5",
-    "@deepseek-ai/dsh-web": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-credentials": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-config-editor": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-settings": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-storage-domain": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.0-rc.2"
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/cordis-plugin-loader": "1.1.0",
+    "@deepseek-ai/dsh-web": "0.2.2-rc.3",
+    "@deepseek-ai/dsh-credentials": "0.2.2-rc.3",
+    "@deepseek-ai/dsh-config-editor": "0.2.2-rc.3",
+    "@deepseek-ai/dsh-settings": "0.2.2-rc.3",
+    "@deepseek-ai/dsh-storage-domain": "0.2.2-rc.3",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.3"
   },
-  "dependencies": { "@deepseek-ai/schemastery": "link:../../../deepseek-harness/vendor/schemastery", "zod": "4.4.3" },
+  "dependencies": { "@deepseek-ai/schemastery": "link:../../../deepseek-harness/vendor/schemastery", "zod": "4.6.6" },
   "devDependencies": {
     "@deepseek-ai/cordis": "link:../../../deepseek-harness/vendor/cordis",
     "@deepseek-ai/cordis-plugin-loader": "link:../../../deepseek-harness/vendor/loader",
@@ -37,7 +37,7 @@
     "@deepseek-ai/dsh-typert-generator": "link:../../../deepseek-harness/packages/typert/generator",
     "@deepseek-ai/dsh-typert-protocol": "link:../../../deepseek-harness/packages/typert/protocol",
     "@types/node": "^22.0.0",
-    "tsdown": "^0.22.2", "typescript": "^5.9.2"
+    "tsdown": "^0.22.2", "typescript": "~6.0.3"
   },
-  "engines": { "node": ">=22" }
+  "engines": { "node": ">=24.9.0" }
 }

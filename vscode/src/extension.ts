@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
 import {
-  DSH_ORIGIN, DshClient, DshHttpError, DshSessionBrowser, PACKAGED_DSH_ORIGIN, exchangeLaunchUrl,
+  DSH_ORIGIN, DshClient, DshHttpError, DshPromptSubmissionError, DshSessionBrowser, PACKAGED_DSH_ORIGIN, exchangeLaunchUrl,
 } from './dshClient';
 import { renderPortableMarkdown } from './markdown';
 import { isOpenFileMessage, resolveLocalFilePath, uriForLocalFile } from './fileLinks';
@@ -462,6 +462,12 @@ function configureChatEditor(
     },
     initialForkDraft?.atSeq,
   ).then((connected) => {
+    // A closed panel must release a late graph without publishing readiness or sending its draft.
+    if (disposed) {
+      connected.cancelRender();
+      connected.client.dispose();
+      return connected.client;
+    }
     client = connected.client;
     cancelCurrentRender = connected.cancelRender;
     acknowledge();
@@ -802,6 +808,7 @@ async function connect(
       post(panel, { type: 'running', value });
       onSessionListChange?.();
     },
+    backendConnection: (snapshot: import('./dshClient').BackendConnectionSnapshot) => post(panel, { type: 'backendConnection', ...snapshot }),
     status: (text: string) => post(panel, { type: 'status', text }),
     submissionObserved: (requestId: string) => post(panel, { type: 'submissionObserved', requestId }),
     userCommitted: (requestId: string | undefined, text: string, time: number, turn: number, step: number,
@@ -943,7 +950,8 @@ async function submit(
     post(panel, { type: 'submissionAccepted', requestId: message.requestId });
     return true;
   } catch (error) {
-    post(panel, { type: 'submissionFailed', requestId: message.requestId });
+    post(panel, { type: 'submissionFailed', requestId: message.requestId,
+      disposition: error instanceof DshPromptSubmissionError ? error.disposition : 'rejected' });
     post(panel, {
       type: 'error',
       text: error instanceof Error ? error.message : String(error),

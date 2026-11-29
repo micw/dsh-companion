@@ -26,6 +26,8 @@ import { OPENAI_COMPATIBLE_PROVIDER, OpenAICompatibleCatalogGeneration } from '.
 /** Adapter-owned request bounds required by PiAiAdapter's resolved profile. */
 export interface OpenAICompatiblePiAiLimits {
   readonly streamIdleTimeoutMs: number
+  readonly maxRequestImages: number
+  readonly imageOffloadCountQuantum: number
   readonly maxRequestImageBytes: number
   readonly requestImagePixelBudget: number
   readonly requestImageMaxBytes: number
@@ -153,6 +155,8 @@ export class OpenAICompatibleAdapter extends LlmAdapter {
       provider: this.provider,
       displayName: this.displayName,
       streamIdleTimeoutMs: limits.streamIdleTimeoutMs,
+      maxRequestImages: limits.maxRequestImages,
+      imageOffloadCountQuantum: limits.imageOffloadCountQuantum,
       maxRequestImageBytes: limits.maxRequestImageBytes,
       requestImagePixelBudget: limits.requestImagePixelBudget,
       requestImageMaxBytes: limits.requestImageMaxBytes,
@@ -197,7 +201,7 @@ export class OpenAICompatibleAdapter extends LlmAdapter {
 
   private allowed(provider: string, model: string): void {
     if(!this.enabled(provider, model)) {
-      throw new LlmError(`Provider ${provider} model ${model} is disabled`, 'MODEL_DISABLED')
+      throw LlmError.fromFailure({ message: `Provider ${provider} model ${model} is disabled`, code: 'MODEL_DISABLED' })
     }
   }
 }

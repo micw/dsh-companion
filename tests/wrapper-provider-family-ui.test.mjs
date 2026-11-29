@@ -43,7 +43,7 @@ test('provider settings use canonical families only and saving a wrapper instanc
   };
   // Family projection above exercises the real parser-facing row shape. The save
   // test injects that canonical snapshot, retaining the real mutation operation.
-  const client = Reflect.construct(DshClient, [undefined, {}, { default: { provider: 'test', model: 'test' }, groups: [], routableProviders: [], failures: [] }, { graph: { remote }, requestAliases: new Map() }]);
+  const client = Reflect.construct(DshClient, [undefined, { status() {} }, { default: { provider: 'test', model: 'test' }, groups: [], routableProviders: [], failures: [] }, { graph: { remote, connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } }, disposers: [], requestAliases: new Map() }]);
   client.providerSettings = async () => ({ writable: true, families: f.families.map(family => ({ id: family.id, name: family.displayName, maxInstances: null, instanceCount: 2 })), providers: providerFamilyRows(f.settings, f.catalogs, f.families, f.instances) });
   client.refreshModelCatalog = async () => {}; client.publishProviderAccounts = async () => {};
   await client.updateProviderSettings({ provider: 'claude-wrapper-advanced', enabled: true, revision: 3 });

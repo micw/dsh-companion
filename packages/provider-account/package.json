@@ -32,7 +32,7 @@
     "lib/typert.host.js",
     "lib/typert.host.d.ts",
     "lib/typert.remote-client.js",
-    "lib/typert.remote-client.d.ts"
+    "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsdown",
@@ -40,8 +40,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.2",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.0-rc.2",
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.3",
     "@dsh-companion/provider-catalog": "0.0.0"
   },
   "devDependencies": {
@@ -50,12 +50,12 @@
     "@deepseek-ai/dsh-typert-protocol": "link:../../../deepseek-harness/packages/typert/protocol",
     "@dsh-companion/provider-catalog": "workspace:*",
     "tsdown": "^0.22.2",
-    "typescript": "^5.9.2"
+    "typescript": "~6.0.3"
   },
   "dependencies": {
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24.9.0"
   }
 }

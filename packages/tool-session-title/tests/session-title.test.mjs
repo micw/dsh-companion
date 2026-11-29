@@ -7,7 +7,6 @@ function fixture() {
   const agent = { id: 'root', status: 'running', session }
   let current = agent
   let live = agent
-  let roots = [agent]
   let title
   let registered
   let context
@@ -16,7 +15,6 @@ function fixture() {
     agents: {
       get: () => live,
       currentInitiator: () => current,
-      roots: () => roots,
     },
     sessionTitle: {
       get: () => title,
@@ -36,7 +34,7 @@ function fixture() {
     setTitle(value) { title = value },
     setCurrent(value) { current = value },
     setLive(value) { live = value },
-    setRoots(value) { roots = value },
+    setOrigin(value) { session.header.origin = value },
   }
 }
 
@@ -51,7 +49,7 @@ test('live title context follows canonical revisions and restored sessions', () 
   state.setTitle({ title: 'My chosen title', source: { kind: 'user' } })
   assert.equal(state.context.text({ agent: state.agent }),
     'Current session title (set by the user; do not change it): My chosen title')
-  state.setRoots([])
+  state.setOrigin('subagent')
   assert.equal(state.context.text({ agent: state.agent }), '')
 })
 
@@ -87,7 +85,7 @@ test('tool rejects absent, stale, idle, detached, and child callers at execution
   state.setCurrent(other)
   assert.throws(() => requireTitleAgent(state.ctx, { agent: state.agent, signal }), /exact live/)
   state.setCurrent(state.agent)
-  state.setRoots([])
+  state.setOrigin('subagent')
   assert.throws(() => requireTitleAgent(state.ctx, { agent: state.agent, signal }), /top-level/)
   assert.equal(state.proposals.length, 0)
 })

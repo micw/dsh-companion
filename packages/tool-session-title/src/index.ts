@@ -19,7 +19,7 @@ export function requireTitleAgent(ctx: Context, exec: ToolRunContext): Agent {
     throw new HarnessError('set_session_title requires a calling agent', 'SESSION_TITLE_AGENT_REQUIRED')
   }
   if (ctx.agents.get(agent.id) !== agent || agent.status !== 'running'
-    || ctx.agents.currentInitiator() !== agent || !ctx.agents.roots().includes(agent)) {
+    || ctx.agents.currentInitiator() !== agent || agent.session.header.origin === 'subagent') {
     throw new HarnessError(
       'set_session_title requires the exact live top-level calling agent inside its active driver',
       'SESSION_TITLE_DRIVER_REQUIRED',
@@ -34,7 +34,7 @@ export function apply(ctx: Context): void {
     name: 'dsh-companion:session-title',
     order: 125,
     text: ({ agent }) => {
-      if (agent === undefined || ctx.agents.get(agent.id) !== agent || !ctx.agents.roots().includes(agent)) return ''
+      if (agent === undefined || ctx.agents.get(agent.id) !== agent || agent.session.header.origin === 'subagent') return ''
       const title = ctx.sessionTitle.get(agent.session)
       const fork = agent.session.header.isSeeded && agent.session.header.origin !== 'subagent'
       const childTitle = title?.source.kind === 'user' && agent.session.isOwnSeq(title.eventSeq)

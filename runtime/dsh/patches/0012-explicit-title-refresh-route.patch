@@ -1,77 +1,8 @@
-diff --git a/docs/subsystems/session-title.md b/docs/subsystems/session-title.md
-index d5a454cfdf..af4903061e 100644
---- a/docs/subsystems/session-title.md
-+++ b/docs/subsystems/session-title.md
-@@ -110,7 +110,7 @@ interface SessionTitleProviderRequest {
-   readonly session: Session
-   /** All eligible human messages through this generation revision. */
-   readonly messages: readonly SessionTitleUserMessage[]
--  /** Exact current logged main-request route, when one has been recorded. */
-+  /** Explicit refresh route, otherwise the logged main-request route when available. */
-   readonly route?: SessionTitleModelIdentity
-   /** Cancellation for supersession, disposal, timeout composition, or the explicit caller. */
-   readonly signal: AbortSignal
-@@ -197,9 +197,11 @@ proposeFromAgent( session: Session, title: string, providerId: SessionTitleProvi
-  * fallback when no provider is registered.
-  * @param session - exact live session to refresh.
-  * @param signal - optional caller cancellation.
-+ * @param route - optional route overriding the logged main-request route; provider/model are copied
-+ * at invocation, and the title provider's configured model override remains authoritative.
-  * @returns latest accepted title, or `undefined` when no eligible text exists.
-  */
--async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>
-+async refresh( session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity, ): Promise<SessionTitleSnapshot | undefined>
- 
- /**
-  * Register the sole optional title provider. Disposal aborts its pending and
-diff --git a/docs/subsystems/session-title.zh.md b/docs/subsystems/session-title.zh.md
-index d7ce98ab6b..e7ca952ebb 100644
---- a/docs/subsystems/session-title.zh.md
-+++ b/docs/subsystems/session-title.zh.md
-@@ -110,7 +110,7 @@ interface SessionTitleProviderRequest {
-   readonly session: Session
-   /** All eligible human messages through this generation revision. */
-   readonly messages: readonly SessionTitleUserMessage[]
--  /** Exact current logged main-request route, when one has been recorded. */
-+  /** Explicit refresh route, otherwise the logged main-request route when available. */
-   readonly route?: SessionTitleModelIdentity
-   /** Cancellation for supersession, disposal, timeout composition, or the explicit caller. */
-   readonly signal: AbortSignal
-@@ -197,9 +197,11 @@ proposeFromAgent( session: Session, title: string, providerId: SessionTitleProvi
-  * fallback when no provider is registered.
-  * @param session - exact live session to refresh.
-  * @param signal - optional caller cancellation.
-+ * @param route - optional route overriding the logged main-request route; provider/model are copied
-+ * at invocation, and the title provider's configured model override remains authoritative.
-  * @returns latest accepted title, or `undefined` when no eligible text exists.
-  */
--async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>
-+async refresh( session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity, ): Promise<SessionTitleSnapshot | undefined>
- 
- /**
-  * Register the sole optional title provider. Disposal aborts its pending and
-diff --git a/packages/extensions/tool-cordis/src/api-catalog.ts b/packages/extensions/tool-cordis/src/api-catalog.ts
-index e887ba2626..ab0846a6a8 100644
---- a/packages/extensions/tool-cordis/src/api-catalog.ts
-+++ b/packages/extensions/tool-cordis/src/api-catalog.ts
-@@ -2513,9 +2513,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
-         throws: ['{SessionTitleInvalidError} when proposed text normalizes to empty.'],
-       },
-       {
--        signature: 'async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>',
-+        signature: 'async refresh( session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity, ): Promise<SessionTitleSnapshot | undefined>',
-         description: 'Explicitly retry the registered provider, or materialize the built-in fallback when no provider is registered.',
--        parameters: [{ name: 'session', description: 'exact live session to refresh.' }, { name: 'signal', description: 'optional caller cancellation.' }],
-+        parameters: [{ name: 'session', description: 'exact live session to refresh.' }, { name: 'signal', description: 'optional caller cancellation.' }, { name: 'route', description: 'optional route overriding the logged main-request route; provider/model are copied at invocation, and the title provider\'s configured model override remains authoritative.' }],
-         returns: 'latest accepted title, or `undefined` when no eligible text exists.',
-       },
-       {
 diff --git a/packages/session/session-title-first-prompt-llm/tests/loader-composition.spec.ts b/packages/session/session-title-first-prompt-llm/tests/loader-composition.spec.ts
-index 7d003ecb73..5eef646d2e 100644
 --- a/packages/session/session-title-first-prompt-llm/tests/loader-composition.spec.ts
 +++ b/packages/session/session-title-first-prompt-llm/tests/loader-composition.spec.ts
-@@ -109,6 +109,9 @@ describe('session-title Loader composition', () => {
-     await new Promise(resolve => setTimeout(resolve, 0))
+@@ -151,6 +151,9 @@
+     })
  
      expect(adapter.requests[0]).toMatchObject({ provider: 'title-route', model: 'title-model' })
 +    await ctx.sessionTitle.refresh(session, undefined, { provider: 'selected-route', model: 'selected-model' })
@@ -79,103 +10,24 @@ index 7d003ecb73..5eef646d2e 100644
 +    expect(adapter.requests[1]).toMatchObject({ provider: 'title-route', model: 'title-model' })
      expect(ctx.sessionTitle.get(session)).toMatchObject({
        title: 'Loader composed title',
-       messageSeqs: [message.seq],
-diff --git a/packages/session/session-title/README.i18n.yaml b/packages/session/session-title/README.i18n.yaml
-index b1de0743f3..afde421cad 100644
---- a/packages/session/session-title/README.i18n.yaml
-+++ b/packages/session/session-title/README.i18n.yaml
-@@ -18,17 +18,17 @@
-   en: ea340b8dc55a6792
-   zh: 8db3a4e92a46e8fd
- /deepseek-ai-dsh-session-title/use-this-package/choosing-a-title-source:
--  en: ce4d31ea1dad6afc
--  zh: baf718edb594bfe2
-+  en: cdec619d74c055b7
-+  zh: 450427ef7aa00df9
- /deepseek-ai-dsh-session-title/use-this-package/minimal-configuration:
-   en: f72239b38a91783b
-   zh: 07e22375c09906a6
- /deepseek-ai-dsh-session-title/use-this-package/adding-a-provider:
--  en: 2e1e7b56a1f26478
--  zh: 750800b2d9e73595
-+  en: 99117194a05cfa8a
-+  zh: d922988ea4c78d67
- /deepseek-ai-dsh-session-title/use-this-package/reading-titles:
--  en: 34148c23c20ee6f4
--  zh: b0d10677722f3f63
-+  en: 7c8baa6dcc7cb411
-+  zh: 25fc342152294043
- /deepseek-ai-dsh-session-title/use-this-package/failures-and-recovery:
-   en: 9acca330c1f36a5a
-   zh: 453fe66a6aee042a
-diff --git a/packages/session/session-title/README.md b/packages/session/session-title/README.md
-index f7227b857c..4003b81117 100644
---- a/packages/session/session-title/README.md
-+++ b/packages/session/session-title/README.md
-@@ -54,11 +54,11 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
- 
- ### Adding a provider
- 
--One optional asynchronous provider may be registered through `ctx.sessionTitle.register(provider)`; a second registration throws. The shipped model-backed providers are [first-prompt](../session-title-first-prompt-llm/README.md) and [all-prompts](../session-title-all-prompts-llm/README.md), both using the shared [LLM generation policy](../session-title-llm/README.md). A provider starts only after a marked loop-built request's exact route matches the logged `request/header`, and a newer revision supersedes and aborts older work.
-+One optional asynchronous provider may be registered through `ctx.sessionTitle.register(provider)`; a second registration throws. The shipped model-backed providers are [first-prompt](../session-title-first-prompt-llm/README.md) and [all-prompts](../session-title-all-prompts-llm/README.md), both using the shared [LLM generation policy](../session-title-llm/README.md). Automatic generation starts only after a marked loop-built request's exact route matches the logged `request/header`, and a newer revision supersedes and aborts older work.
- 
- ### Reading titles
- 
--`get(session)` reads the latest folded title from one live or replayed session, and `foldSessionTitle(events)` is the pure fold over a log. The service requires `ctx.sessionProjections` and registers two units: the client-visible `title` unit (the accepted title string for client list rows) and the host-only `titleInput` unit, which folds the first and latest eligible messages plus their count so scheduling and fallback reads are O(1) through `stateOf()`; the full eligible prefix for one provider generation is scanned from the session log at execution time. An explicit `refresh(session)` materializes the fallback when needed, then explicitly runs the registered provider over the current eligible messages.
-+`get(session)` reads the latest folded title from one live or replayed session, and `foldSessionTitle(events)` is the pure fold over a log. The service requires `ctx.sessionProjections` and registers two units: the client-visible `title` unit (the accepted title string for client list rows) and the host-only `titleInput` unit, which folds the first and latest eligible messages plus their count so scheduling and fallback reads are O(1) through `stateOf()`; the full eligible prefix for one provider generation is scanned from the session log at execution time. An explicit `refresh(session, signal?, route?)` materializes the fallback when needed, then runs the registered provider over the current eligible messages. An explicit route takes precedence over the last logged main-request route, including before any header exists; omitting it preserves the logged route or `undefined`. The service copies the explicit provider/model at invocation, so caller mutation cannot reroute queued work. This does not change automatic routing or the shared LLM provider's configured provider/model override; without a registered provider, refresh still uses the deterministic fallback.
- 
- ### Failures and recovery
- 
-diff --git a/packages/session/session-title/README.zh.md b/packages/session/session-title/README.zh.md
-index 898771166f..cd7b7e80e8 100644
---- a/packages/session/session-title/README.zh.md
-+++ b/packages/session/session-title/README.zh.md
-@@ -54,11 +54,11 @@ kind: "package-reference"
- 
- ### 添加提供方
- 
--可选异步提供方可通过 `ctx.sessionTitle.register(provider)` 注册一个；第二次注册会立即抛出。随附的模型支持提供方是[首消息](../session-title-first-prompt-llm/README.zh.md)与[全消息](../session-title-all-prompts-llm/README.zh.md)，两者都使用共享的 [LLM（大语言模型）生成策略](../session-title-llm/README.zh.md)。提供方只有在带标记、由循环构建的请求的确切路由与已记录 `request/header` 匹配时才启动，较新的修订会取代并中止旧工作。
-+可选异步提供方可通过 `ctx.sessionTitle.register(provider)` 注册一个；第二次注册会立即抛出。随附的模型支持提供方是[首消息](../session-title-first-prompt-llm/README.zh.md)与[全消息](../session-title-all-prompts-llm/README.zh.md)，两者都使用共享的 [LLM（大语言模型）生成策略](../session-title-llm/README.zh.md)。自动生成只有在带标记、由循环构建的请求的确切路由与已记录 `request/header` 匹配时才启动，较新的修订会取代并中止旧工作。
- 
- ### 读取标题
- 
--`get(session)` 从活跃或回放会话读取折叠出的最新标题，`foldSessionTitle(events)` 是对日志的纯折叠。服务要求 `ctx.sessionProjections` 并注册两个单元：客户端可见的 `title` 单元（供客户端列表行使用的已接受标题字符串）和仅供 host 使用的 `titleInput` 单元——后者折叠第一条与最新一条合格消息及其计数，使调度与回退读取通过 `stateOf()` 达到 O(1)；某次提供方生成所需的完整合格前缀，则会在执行时从会话日志中扫描取得。显式 `refresh(session)` 在需要时物化回退，然后对当前符合条件的消息显式运行已注册提供方。
-+`get(session)` 从活跃或回放会话读取折叠出的最新标题，`foldSessionTitle(events)` 是对日志的纯折叠。服务要求 `ctx.sessionProjections` 并注册两个单元：客户端可见的 `title` 单元（供客户端列表行使用的已接受标题字符串）和仅供 host 使用的 `titleInput` 单元——后者折叠第一条与最新一条合格消息及其计数，使调度与回退读取通过 `stateOf()` 达到 O(1)；某次提供方生成所需的完整合格前缀，则会在执行时从会话日志中扫描取得。显式 `refresh(session, signal?, route?)` 在需要时物化回退，然后对当前符合条件的消息运行已注册提供方。显式路由优先于最后记录的主请求路由，即使尚无请求头也可使用；省略时保留已记录路由或 `undefined`。服务在调用时复制显式 provider/model，因此调用方修改对象无法改变排队工作的路由。这不会改变自动路由，也不会覆盖共享 LLM 提供方配置的 provider/model；没有已注册提供方时，刷新仍使用确定性回退。
- 
- ### 失败与恢复
- 
+       messageSeqs: [messageSeq],
 diff --git a/packages/session/session-title/src/index.ts b/packages/session/session-title/src/index.ts
-index 1e10e698c7..9dceab3f37 100644
 --- a/packages/session/session-title/src/index.ts
 +++ b/packages/session/session-title/src/index.ts
-@@ -97,7 +97,7 @@ export interface SessionTitleProviderRequest {
-   readonly session: Session
-   /** All eligible human messages through this generation revision. */
-   readonly messages: readonly SessionTitleUserMessage[]
--  /** Exact current logged main-request route, when one has been recorded. */
-+  /** Explicit refresh route, otherwise the logged main-request route when available. */
-   readonly route?: SessionTitleModelIdentity
-   /** Cancellation for supersession, disposal, timeout composition, or the explicit caller. */
-   readonly signal: AbortSignal
-@@ -473,9 +473,16 @@ export class SessionTitleService extends Service {
+@@ -483,9 +483,11 @@
     * fallback when no provider is registered.
     * @param session - exact live session to refresh.
     * @param signal - optional caller cancellation.
-+   * @param route - optional route overriding the logged main-request route; provider/model are copied
-+   * at invocation, and the title provider's configured model override remains authoritative.
++   * @param route - optional exact auxiliary route, copied at invocation; configured provider overrides still apply.
     * @returns latest accepted title, or `undefined` when no eligible text exists.
     */
 -  async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined> {
-+  async refresh(
-+    session: Session,
-+    signal?: AbortSignal,
-+    route?: SessionTitleModelIdentity,
-+  ): Promise<SessionTitleSnapshot | undefined> {
++  async refresh(session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity): Promise<SessionTitleSnapshot | undefined> {
 +    const explicitRoute = route === undefined ? undefined : { provider: route.provider, model: route.model }
      signal?.throwIfAborted()
      this.assertServiceActive()
      if (this.ctx.sessions.get(session.id) !== session) {
-@@ -505,9 +512,9 @@ export class SessionTitleService extends Service {
+@@ -515,9 +517,9 @@
        revision,
        throughSeq: input.lastSeq,
      }, state, signal)
@@ -189,10 +41,9 @@ index 1e10e698c7..9dceab3f37 100644
  
    /**
 diff --git a/packages/session/session-title/tests/provider.spec.ts b/packages/session/session-title/tests/provider.spec.ts
-index d9632ea3b6..06d504b6ee 100644
 --- a/packages/session/session-title/tests/provider.spec.ts
 +++ b/packages/session/session-title/tests/provider.spec.ts
-@@ -51,6 +51,53 @@ function appendRoute(session: ReturnType<Context['sessions']['create']>, reason:
+@@ -52,6 +52,48 @@
  }
  
  describe('SessionTitleService Provider lifecycle', () => {
@@ -205,6 +56,7 @@ index d9632ea3b6..06d504b6ee 100644
 +    const ctx = new Context()
 +    await ctx.plugin(SessionStore)
 +    await ctx.plugin(SessionProjectionRegistry)
++    await ctx.plugin(AgentRegistry)
 +    await ctx.plugin(SessionTitleService, CONFIG)
 +    try {
 +      const session = ctx.sessions.create(SessionId('refresh-route'))
@@ -232,29 +84,345 @@ index d9632ea3b6..06d504b6ee 100644
 +        ? { provider: 'selected-route', model: 'selected-model' }
 +        : header ? { provider: 'main-route', model: 'chat-model' } : undefined)
 +
-+      // Explicit refresh routing must not change later automatic routing.
-+      appendHumanPrompt(session, 'Automatic title after explicit refresh')
-+      appendRoute(session, header ? 'change' : 'initial')
-+      await settle()
-+      expect(generate).toHaveBeenCalledTimes(2)
-+      expect(generate.mock.calls[1]?.[0].route).toEqual({ provider: 'main-route', model: 'chat-model' })
 +    } finally {
 +      await ctx.fiber.dispose()
 +    }
 +  })
 +
-   it('inherits title events across forks, skips first-prompt retitling, and lets all-messages update later', async () => {
+   it.each(['fork', 'subagent'] as const)('does not schedule first-prompt generation for an empty %s', async (kind) => {
      const ctx = new Context()
-     await ctx.plugin(SessionStore)
+     onTestFinished(() => ctx.fiber.dispose())
+diff --git a/docs/subsystems/session-title.md b/docs/subsystems/session-title.md
+--- a/docs/subsystems/session-title.md
++++ b/docs/subsystems/session-title.md
+@@ -189,13 +189,26 @@
+ rename(session: Session, title: string): SessionTitleSnapshot
+ 
+ /**
++ * Accept a title proposed by the session's main model agent without another model call.
++ * Only committed human text messages are cited; a manual user title remains pinned.
++ * @param session - exact live session whose agent proposed the title.
++ * @param title - untrusted proposed text, normalized to the configured byte limit.
++ * @param providerId - stable trusted plugin identity distinguishing this agent tool from auxiliary title providers.
++ * @param signal - optional cancellation checked at the commit point.
++ * @returns accepted snapshot, or undefined when pinned or without eligible human input.
++ * @throws {SessionTitleInvalidError} when proposed text normalizes to empty.
++ */
++proposeFromAgent( session: Session, title: string, providerId: SessionTitleProviderId, signal?: AbortSignal, ): SessionTitleSnapshot | undefined
++
++/**
+  * Explicitly retry the registered provider, or materialize the built-in
+  * fallback when no provider is registered.
+  * @param session - exact live session to refresh.
+  * @param signal - optional caller cancellation.
++ * @param route - optional exact auxiliary route, copied at invocation; configured provider overrides still apply.
+  * @returns latest accepted title, or `undefined` when no eligible text exists.
+  */
+-async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>
++async refresh(session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity): Promise<SessionTitleSnapshot | undefined>
+ 
+ /**
+  * Register the sole optional title provider. Disposal aborts its pending and
+diff --git a/docs/subsystems/session-title.zh.md b/docs/subsystems/session-title.zh.md
+--- a/docs/subsystems/session-title.zh.md
++++ b/docs/subsystems/session-title.zh.md
+@@ -189,13 +189,26 @@
+ rename(session: Session, title: string): SessionTitleSnapshot
+ 
+ /**
++ * Accept a title proposed by the session's main model agent without another model call.
++ * Only committed human text messages are cited; a manual user title remains pinned.
++ * @param session - exact live session whose agent proposed the title.
++ * @param title - untrusted proposed text, normalized to the configured byte limit.
++ * @param providerId - stable trusted plugin identity distinguishing this agent tool from auxiliary title providers.
++ * @param signal - optional cancellation checked at the commit point.
++ * @returns accepted snapshot, or undefined when pinned or without eligible human input.
++ * @throws {SessionTitleInvalidError} when proposed text normalizes to empty.
++ */
++proposeFromAgent( session: Session, title: string, providerId: SessionTitleProviderId, signal?: AbortSignal, ): SessionTitleSnapshot | undefined
++
++/**
+  * Explicitly retry the registered provider, or materialize the built-in
+  * fallback when no provider is registered.
+  * @param session - exact live session to refresh.
+  * @param signal - optional caller cancellation.
++ * @param route - optional exact auxiliary route, copied at invocation; configured provider overrides still apply.
+  * @returns latest accepted title, or `undefined` when no eligible text exists.
+  */
+-async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>
++async refresh(session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity): Promise<SessionTitleSnapshot | undefined>
+ 
+ /**
+  * Register the sole optional title provider. Disposal aborts its pending and
+diff --git a/packages/extensions/tool-cordis/src/api-catalog.ts b/packages/extensions/tool-cordis/src/api-catalog.ts
+--- a/packages/extensions/tool-cordis/src/api-catalog.ts
++++ b/packages/extensions/tool-cordis/src/api-catalog.ts
+@@ -690,9 +690,9 @@
+         returns: 'the compaction result, or `null` if no compaction was needed.',
+       },
+       {
+-        signature: 'abstract compactNow( agent: ManualCompactAgentContext, signal: AbortSignal, sourceCommandId?: CommandId, ): Promise<CompactionResult | null>',
++        signature: 'abstract compactNow( agent: ManualCompactAgentContext, signal: AbortSignal, sourceCommandId?: CommandId, target?: ManualCompactionTarget, ): Promise<CompactionResult | null>',
+         description: 'Explicitly compact useful history even below automatic pressure thresholds. Implementations synchronously start an idle task before any asynchronous work, select a useful range without writing on a no-op, then append a standalone `compaction/start` before summarization. That durable marker is the compaction lock until one `compaction/end` attempt. Later waking prompts remain accepted in FIFO order and start only after the optional durability checkpoint and idle-task settlement. Context injected while the summary runs may sit between the marker pair; only the selected span must remain stable.',
+-        parameters: [{ name: 'agent', description: 'idle agent whose durable history should be compacted.' }, { name: 'signal', description: 'cancellation scoped to this compaction request.' }, { name: 'sourceCommandId', description: 'initiating command identity for a manual compaction.' }],
++        parameters: [{ name: 'agent', description: 'idle agent whose durable history should be compacted.' }, { name: 'signal', description: 'cancellation scoped to this compaction request.' }, { name: 'sourceCommandId', description: 'initiating command identity for a manual compaction.' }, { name: 'target', description: 'optional exact route for this manual summary only.' }],
+         returns: 'the compaction result, or `null` when no safe useful range exists.',
+         throws: ['{@link ManualCompactionError} for expected busy, agent-cancellation, changed-span, summarization/shrink, commit-stage, or persistence failures; an aborted request preserves its exact abort reason. Failed attempts remain visible in the log.'],
+       },
+@@ -2132,6 +2132,35 @@
+         returns: 'detached directory entries in declaration order.',
+       },
+       {
++        signature: 'registerProviderFamily( family: LlmProviderFamily, controller: LlmProviderFamilyController, ): ProviderFamilyRegistrationHandle',
++        description: 'Register one installed provider family and its authoritative instance controller.',
++        parameters: [{ name: 'family', description: 'Installed family metadata.' }, { name: 'controller', description: 'Family-owned persistence and connectivity operations.' }],
++        returns: 'effect-scoped registration with an external-change notification operation.',
++      },
++      {
++        signature: '@Remote listProviderFamilies(): LlmProviderFamily[]',
++        description: 'List installed provider families independently from routes.',
++        parameters: [],
++        returns: 'detached family metadata in registration order.',
++      },
++      {
++        signature: '@Remote listProviderInstances(): Promise<LlmProviderInstance[]>',
++        description: 'List configured provider instances independently from active routes.',
++        parameters: [],
++        returns: 'validated detached instance projections in family order.',
++      },
++      {
++        signature: '@Remote saveProviderInstance( familyId: string, draft: LlmProviderInstanceDraft, signal: AbortSignal, ): Promise<LlmProviderInstance>',
++        description: 'Save and test one provider instance through its owning family.',
++        parameters: [{ name: 'familyId', description: 'Installed family identity.' }, { name: 'draft', description: 'Complete write-only credential action and JSON configuration.' }, { name: 'signal', description: 'Cancellation for validation and connection testing.' }],
++        returns: 'the committed redacted instance projection.',
++      },
++      {
++        signature: '@Remote deleteProviderInstance(familyId: string, instanceId: string, signal: AbortSignal): Promise<void>',
++        description: 'Delete one provider instance through its owning family.',
++        parameters: [{ name: 'familyId', description: 'Installed family identity.' }, { name: 'instanceId', description: 'Existing instance identity.' }, { name: 'signal', description: 'Cancellation for family-owned cleanup.' }],
++      },
++      {
+         signature: 'registerModelDiscovery( settingsNs: string, discover: ( request: LlmModelDiscoveryRequest, signal?: AbortSignal, ) => Promise<readonly LlmDiscoveredModel[]>, ): () => void',
+         description: 'Offer to interrogate provider endpoints on behalf of the settings namespace this plugin owns. The namespace is the key because that is what a configuration surface already holds from the configurable-provider directory, and because a provider being *added* has no route to name yet. Disposed with the fiber.',
+         parameters: [{ name: 'settingsNs', description: 'the namespace whose profiles this discovery serves.' }, { name: 'discover', description: 'interrogates one endpoint and must honor the supplied signal.' }],
+@@ -3514,9 +3543,16 @@
+         throws: ['{SessionTitleInvalidError} when the title normalizes to empty.', '{Error} when the session is not live or the service is disposed.'],
+       },
+       {
+-        signature: 'async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>',
++        signature: 'proposeFromAgent( session: Session, title: string, providerId: SessionTitleProviderId, signal?: AbortSignal, ): SessionTitleSnapshot | undefined',
++        description: 'Accept a title proposed by the session\'s main model agent without another model call. Only committed human text messages are cited; a manual user title remains pinned.',
++        parameters: [{ name: 'session', description: 'exact live session whose agent proposed the title.' }, { name: 'title', description: 'untrusted proposed text, normalized to the configured byte limit.' }, { name: 'providerId', description: 'stable trusted plugin identity distinguishing this agent tool from auxiliary title providers.' }, { name: 'signal', description: 'optional cancellation checked at the commit point.' }],
++        returns: 'accepted snapshot, or undefined when pinned or without eligible human input.',
++        throws: ['{SessionTitleInvalidError} when proposed text normalizes to empty.'],
++      },
++      {
++        signature: 'async refresh(session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity): Promise<SessionTitleSnapshot | undefined>',
+         description: 'Explicitly retry the registered provider, or materialize the built-in fallback when no provider is registered.',
+-        parameters: [{ name: 'session', description: 'exact live session to refresh.' }, { name: 'signal', description: 'optional caller cancellation.' }],
++        parameters: [{ name: 'session', description: 'exact live session to refresh.' }, { name: 'signal', description: 'optional caller cancellation.' }, { name: 'route', description: 'optional exact auxiliary route, copied at invocation; configured provider overrides still apply.' }],
+         returns: 'latest accepted title, or `undefined` when no eligible text exists.',
+       },
+       {
+@@ -7054,7 +7090,7 @@
+   },
+   {
+     name: 'GenerateOptions',
+-    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n}',
++    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    turnId?: LlmTurnId;\n    purpose?: Purpose;\n}',
+   },
+   {
+     name: 'GenericCallView',
+@@ -7449,10 +7485,46 @@
+     declaration: 'export interface LlmNativeAuth {\n    env: readonly string[];\n    oauth: boolean;\n}',
+   },
+   {
++    name: 'LlmProviderCredentialState',
++    declaration: 'export type LlmProviderCredentialState = \'configured\' | \'missing\' | \'not-required\';',
++  },
++  {
++    name: 'LlmProviderCredentialWrite',
++    declaration: 'export type LlmProviderCredentialWrite = {\n    readonly kind: \'keep\';\n} | {\n    readonly kind: \'replace\';\n    readonly value: string;\n} | {\n    readonly kind: \'remove\';\n};',
++  },
++  {
++    name: 'LlmProviderFamily',
++    declaration: 'export interface LlmProviderFamily {\n    readonly id: LlmProviderFamilyId;\n    readonly displayName: string;\n    readonly maxInstances: number | null;\n    readonly settingsNs: string;\n    readonly instancesPath: readonly string[];\n}',
++  },
++  {
++    name: 'LlmProviderFamilyController',
++    declaration: 'export interface LlmProviderFamilyController {\n    listInstances(): readonly LlmProviderInstance[] | Promise<readonly LlmProviderInstance[]>;\n    saveAndTest(save: LlmProviderInstanceSave, signal?: AbortSignal): Promise<LlmProviderInstance>;\n    deleteInstance(instanceId: LlmProviderInstanceId, signal?: AbortSignal): Promise<void>;\n}',
++  },
++  {
++    name: 'LlmProviderFamilyId',
++    declaration: 'export type LlmProviderFamilyId = Branded<\'LlmProviderFamilyId\'>;',
++  },
++  {
+     name: 'LlmProviderInfo',
+     declaration: 'export interface LlmProviderInfo {\n    id: string;\n    name: string;\n}',
+   },
+   {
++    name: 'LlmProviderInstance',
++    declaration: 'export interface LlmProviderInstance {\n    readonly id: LlmProviderInstanceId;\n    readonly familyId: LlmProviderFamilyId;\n    readonly provider: string;\n    readonly displayName: string;\n    readonly enabled: boolean;\n    readonly active: boolean;\n    readonly settingsNs: string;\n    readonly settingsPath: readonly string[];\n    readonly credential: LlmProviderCredentialState;\n    readonly error?: string;\n}',
++  },
++  {
++    name: 'LlmProviderInstanceDraft',
++    declaration: 'export interface LlmProviderInstanceDraft {\n    readonly instanceId?: LlmProviderInstanceId;\n    readonly displayName: string;\n    readonly enabled: boolean;\n    readonly config: Readonly<Record<string, JsonValue>>;\n    readonly credential?: LlmProviderCredentialWrite;\n}',
++  },
++  {
++    name: 'LlmProviderInstanceId',
++    declaration: 'export type LlmProviderInstanceId = Branded<\'LlmProviderInstanceId\'>;',
++  },
++  {
++    name: 'LlmProviderInstanceSave',
++    declaration: 'export interface LlmProviderInstanceSave {\n    readonly instanceId: LlmProviderInstanceId;\n    readonly create: boolean;\n    readonly draft: LlmProviderInstanceDraft;\n}',
++  },
++  {
+     name: 'LlmReasoningEffortInfo',
+     declaration: 'export interface LlmReasoningEffortInfo {\n    id: ReasoningEffortId;\n    name: string;\n    description?: string;\n}',
+   },
+@@ -7470,7 +7542,11 @@
+   },
+   {
+     name: 'LlmRuntime',
+-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(conf /* …truncated — full shape in source */',
++    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerProviderFamily(family: LlmProviderFamily, controller: LlmProviderFamilyController): ProviderFamilyRegistrationHandle;\n    @Remote\n    listProviderFamilies(): LlmProviderFamily[];\n    @Remote\n    listProviderInstances(): Promise<LlmProviderInstance[]>;\n    @Remote\n    saveProviderInstance(familyId: string, draft: LlmProviderInstanceDraft, signal: AbortSignal): Promise<LlmProviderInstance>;\n    @Remote\n    deleteProviderInstance(familyId: string, instanceId: string, signal: AbortSignal): Promise<void>;\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: st /* …truncated — full shape in source */',
++  },
++  {
++    name: 'LlmTurnId',
++    declaration: 'export type LlmTurnId = Branded<\'LlmTurnId\'>;',
+   },
+   {
+     name: 'LocalAtInput',
+@@ -7533,6 +7609,10 @@
+     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
+   },
+   {
++    name: 'ManualCompactionTarget',
++    declaration: 'export interface ManualCompactionTarget {\n    readonly provider: string;\n    readonly model: string;\n}',
++  },
++  {
+     name: 'MarketCompatibility',
+     declaration: 'export type MarketCompatibility = {\n    readonly compatible: true;\n} | {\n    readonly compatible: false;\n    readonly runtimeVersion: string;\n    readonly requirements: Readonly<Record<string, string>>;\n    readonly exempted: boolean;\n};',
+   },
+@@ -7769,6 +7849,14 @@
+     declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
+   },
+   {
++    name: 'ModelCallAccounting',
++    declaration: 'export interface ModelCallAccounting {\n    readonly scope: \'call\' | \'turn\';\n    readonly costs: readonly ModelCallCost[];\n}',
++  },
++  {
++    name: 'ModelCallCost',
++    declaration: 'export interface ModelCallCost {\n    readonly kind: ModelCostKind;\n    readonly amount: MonetaryAmount;\n    readonly source: string;\n    readonly tariffVersion?: string;\n    readonly breakdown?: ModelCostBreakdown;\n}',
++  },
++  {
+     name: 'ModelCatalog',
+     declaration: 'export interface ModelCatalog {\n    readonly default: ModelSelection;\n    readonly routableProviders: readonly string[];\n    readonly groups: readonly ModelProviderGroup[];\n    readonly failures: readonly ModelCatalogFailure[];\n}',
+   },
+@@ -7778,7 +7866,15 @@
+   },
+   {
+     name: 'ModelCatalogModel',
+-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
++    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly inputModalities?: readonly ModelModality[];\n    readonly context?: {\n        readonly contextWindow: number;\n    };\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
++  },
++  {
++    name: 'ModelCostBreakdown',
++    declaration: 'export interface ModelCostBreakdown {\n    readonly inputNanos?: number;\n    readonly outputNanos?: number;\n    readonly cacheReadNanos?: number;\n    readonly cacheWriteNanos?: number;\n}',
++  },
++  {
++    name: 'ModelCostKind',
++    declaration: 'export type ModelCostKind = \'reported\' | \'estimated\' | \'virtual\';',
+   },
+   {
+     name: 'ModelMessageSource',
+@@ -7805,6 +7901,14 @@
+     declaration: 'export interface ModelReasoningEffort {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
+   },
+   {
++    name: 'ModelStatus',
++    declaration: 'export type ModelStatus = {\n    [K in keyof ModelStatusMap]: {\n        readonly kind: K;\n    } & ModelStatusMap[K];\n}[keyof ModelStatusMap];',
++  },
++  {
++    name: 'ModelStatusMap',
++    declaration: 'export interface ModelStatusMap {\n    \'reasoning-token-progress\': {\n        readonly deltaTokens: number;\n        readonly basis: \'reported\' | \'estimated\';\n    };\n}',
++  },
++  {
+     name: 'ModEvents',
+     declaration: 'export interface ModEvents {\n    \'session.start\': {\n        input: SessionStartInput;\n        result: SessionStartResult;\n    };\n    \'session.end\': {\n        input: SessionEndInput;\n        result: SessionEndResult;\n    };\n    \'prompt.submit\': {\n        input: PromptSubmitInput;\n        result: PromptSubmitResult;\n    };\n    \'turn.start\': {\n        input: TurnStartInput;\n        result: TurnStartResult;\n    };\n    \'turn.complete\': {\n        input: TurnCompleteInput;\n        result: TurnCompleteResult;\n    };\n    \'tool.call\': {\n        input: ToolCallInput;\n        result: ToolCallResult;\n    };\n    \'command.run\': {\n        input: CommandRunInput;\n        result: CommandRunResult;\n    };\n    \'ui.render\': {\n        input: UiRenderInput;\n        result: UiRenderResult;\n    };\n}',
+   },
+@@ -7829,6 +7933,10 @@
+     declaration: 'export type ModTier = \'prepend\' | \'user\' | \'append\' | \'builtin\' | \'core\';',
+   },
+   {
++    name: 'MonetaryAmount',
++    declaration: 'export interface MonetaryAmount {\n    readonly currency: string;\n    readonly nanos: number;\n}',
++  },
++  {
+     name: 'NativeFileApplication',
+     declaration: 'export interface NativeFileApplication {\n    readonly id: string;\n    readonly name: string;\n    readonly default: boolean;\n    readonly icon: string | null;\n}',
+   },
+@@ -8277,6 +8385,10 @@
+     declaration: 'export type PromptSubmitResult = {\n    text: string;\n    context?: readonly string[];\n    drop?: undefined;\n} | {\n    drop: string;\n    text?: undefined;\n    context?: undefined;\n};',
+   },
+   {
++    name: 'ProviderFamilyRegistrationHandle',
++    declaration: 'export interface ProviderFamilyRegistrationHandle {\n    (): void;\n    changed(): void;\n}',
++  },
++  {
+     name: 'ProviderRequestId',
+     declaration: 'export type ProviderRequestId = Branded<\'ProviderRequestId\'>;',
+   },
+@@ -8485,10 +8597,6 @@
+     declaration: 'export type RequestErrorAction = {\n    kind: \'retry\';\n} | undefined;',
+   },
+   {
+-    name: 'RequestHeaderReason',
+-    declaration: 'export type RequestHeaderReason = \'initial\' | \'resume\' | \'change\' | \'series\';',
+-  },
+-  {
+     name: 'RequestImageAttachment',
+     declaration: 'export interface RequestImageAttachment {\n    variantId: ImageVariantId;\n    attachment: ImageAttachmentRef;\n    data: Uint8Array;\n    mediaType: ImageMediaType;\n    bytes: number;\n    width: number;\n    height: number;\n    depth: \'uchar\';\n    space: \'srgb\';\n    hasAlpha: boolean;\n}',
+   },
+@@ -8874,7 +8982,7 @@
+   },
+   {
+     name: 'SessionEventMap',
+-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'developer/message\': {\n        turn: number;\n        step: number;\n        message: DeveloperMessage;\n        headerSeq?: SessionSeq;\n    };\n    \'system/message\': {\n        turn: number;\n        step: number;\n        message: SystemMessage;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        stream: AssistantStreamRecord[];\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'assistant/attempt\': {\n        turn: number;\n        step: number;\n        stream: AssistantStreamRecord[];\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n            reason?: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n        startsSeries?: true;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': {\n   /* …truncated — full shape in source */',
++    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'developer/message\': {\n        turn: number;\n        step: number;\n        message: DeveloperMessage;\n        headerSeq?: SessionSeq;\n    };\n    \'system/message\': {\n        turn: number;\n        step: number;\n        message: SystemMessage;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        stream: AssistantStreamRecord[];\n        usage?: TokenUsage;\n        accounting?: ModelCallAccounting;\n        statuses?: readonly TimedModelStatus[];\n        interrupted?: true;\n    };\n    \'assistant/attempt\': {\n        turn: number;\n        step: number;\n        stream: AssistantStreamRecord[];\n        accounting?: ModelCallAccounting;\n        statuses?: readonly TimedModelStatus[];\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n            reason?: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/ /* …truncated — full shape in source */',
+   },
+   {
+     name: 'SessionEventMetadataFilter',
+@@ -9718,7 +9826,7 @@
+   },
+   {
+     name: 'StreamChunk',
+-    declaration: 'export type StreamChunk = {\n    type: \'block-start\';\n    index: number;\n    blockType: ContentBlockType;\n} | {\n    type: \'text-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'reasoning-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'tool-call-delta\';\n    index: number;\n    id: ToolCallId;\n    name?: string;\n    argumentsDelta: string;\n} | {\n    type: \'block-end\';\n    index: number;\n    block: ContentBlock;\n} | {\n    type: \'usage\';\n    usage: TokenUsage;\n} | {\n    type: \'finish\';\n    reason: FinishReason;\n    replayState?: ReplayEnvelope;\n};',
++    declaration: 'export type StreamChunk = {\n    type: \'block-start\';\n    index: number;\n    blockType: ContentBlockType;\n} | {\n    type: \'text-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'reasoning-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'tool-call-delta\';\n    index: number;\n    id: ToolCallId;\n    name?: string;\n    argumentsDelta: string;\n} | {\n    type: \'block-end\';\n    index: number;\n    block: ContentBlock;\n} | {\n    type: \'usage\';\n    usage: TokenUsage;\n    accounting?: ModelCallAccounting;\n    statuses?: readonly ModelStatus[];\n} | {\n    type: \'finish\';\n    reason: FinishReason;\n    accounting?: ModelCallAccounting;\n    statuses?: readonly ModelStatus[];\n    replayState?: ReplayEnvelope;\n};',
+   },
+   {
+     name: 'SubagentActivation',
+@@ -10071,6 +10179,10 @@
+   {
+     name: 'TextProps',
+     declaration: 'export interface TextProps {\n    readonly color?: string | undefined;\n    readonly bold?: boolean | undefined;\n    readonly dimColor?: boolean | undefined;\n    readonly italic?: boolean | undefined;\n    readonly underline?: boolean | undefined;\n    readonly children?: UiNode | undefined;\n}',
++  },
++  {
++    name: 'TimedModelStatus',
++    declaration: 'export interface TimedModelStatus {\n    readonly time: number;\n    readonly status: ModelStatus;\n}',
+   },
+   {
+     name: 'TimedUserQuestionResult',
 diff --git a/scripts/gen-cordis-catalog.ts b/scripts/gen-cordis-catalog.ts
-index 83cf4f932a..00d5fa1f2c 100644
 --- a/scripts/gen-cordis-catalog.ts
 +++ b/scripts/gen-cordis-catalog.ts
-@@ -590,6 +590,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
-   SessionSearchHit: 'session-query.md',
-   SessionSearchPage: 'session-query.md',
+@@ -754,6 +754,9 @@
    SessionSearchRequest: 'session-query.md',
-+  SessionTitleModelIdentity: 'session-title.md',
    SessionTitleObservation: 'session-query.md',
    SessionTitleObservationResult: 'session-query.md',
++  ManualCompactionTarget: 'compaction.md',
++  SessionTitleProviderId: 'session-title.md',
++  SessionTitleModelIdentity: 'session-title.md',
    SessionTitleProvider: 'session-title.md',
+   SessionTitleSnapshot: 'session-title.md',
+   SkillCatalogSnapshot: 'skills.md',

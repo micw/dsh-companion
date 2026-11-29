@@ -106,7 +106,7 @@ try {
   await bounded(source.selectModel({ provider: provider.id, model: 'fork-smoke' }));
   await bounded(source.prompt(FIRST, 'initial'));
   await until(() => typeof releaseFirst === 'function');
-  const sourceReference = graph.sessions.retain(source.sessionId, { source: 'fork-inbox-smoke' }); references.push(sourceReference);
+  const sourceReference = graph.sessions.retain(source.sessionId, { source: 'controllerOperation' }); references.push(sourceReference);
   const sourceBinding = await bounded(sourceReference.ready);
   await bounded(source.prompt(ZIP, 'queued'));
   await until(() => sourceBinding.session.projections.faceOf('inbox').getSnapshot()['next-turn'].length === 1);
@@ -116,7 +116,9 @@ try {
   // The parent's automatic second request remains gated while the child is exercised.
   await until(() => requests.some(request => request.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(ZIP))));
   const childId = await bounded(source.forkAt(cut));
-  const childReference = graph.sessions.retain(childId, { source: 'fork-inbox-smoke' }); references.push(childReference);
+  // The fork was created by another SDK graph; refresh this observer's canonical roster before retaining it.
+  await bounded(graph.sessions.refresh());
+  const childReference = graph.sessions.retain(childId, { source: 'controllerOperation' }); references.push(childReference);
   const childBinding = await bounded(childReference.ready);
   const inbox = () => childBinding.session.projections.faceOf('inbox').getSnapshot();
   await until(() => inbox()['next-turn'].length === 1);

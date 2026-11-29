@@ -1,10 +1,9 @@
 diff --git a/packages/session-query/session-query-sqlite/README.i18n.yaml b/packages/session-query/session-query-sqlite/README.i18n.yaml
-index 0661de6e19..db8db75671 100644
 --- a/packages/session-query/session-query-sqlite/README.i18n.yaml
 +++ b/packages/session-query/session-query-sqlite/README.i18n.yaml
 @@ -42,8 +42,8 @@
-   en: 49f5cc363a886430
-   zh: f0e035cc2dc8d513
+   en: b3815ff8f97ba2c2
+   zh: 2955152a8f33b40a
  /deepseek-ai-dsh-session-query-sqlite/understand-the-implementation/index-lifecycle:
 -  en: 3a99cf9f8f64ec0e
 -  zh: 40585b4764282881
@@ -14,10 +13,9 @@ index 0661de6e19..db8db75671 100644
    en: cb1e6861a47a618c
    zh: 18863cdd4986f4b7
 diff --git a/packages/session-query/session-query-sqlite/README.md b/packages/session-query/session-query-sqlite/README.md
-index da99dc20ee..13f383d566 100644
 --- a/packages/session-query/session-query-sqlite/README.md
 +++ b/packages/session-query/session-query-sqlite/README.md
-@@ -104,6 +104,8 @@ The design history lives in the [SQLite FTS5 session search note](../../../.agen
+@@ -103,6 +103,8 @@
  
  Persisted FTS rows live in a dedicated derived database and survive restarts; live sessions use connection-local TEMP tables that shadow the durable base for the same session and reveal it again when the live owner detaches. Both tables retain the exact inherited cut in numeric `seed_length`; reconstructed headers expose only `isSeeded`, while the cut participates in live fingerprints and persisted source revisions. Each search runs one serialized observation: list persistence snapshots, compare per-session revisions with the indexed rows, read only new or changed logs through a read handle (balancing an interrupted final turn in memory, never writing back), extract semantic documents, and commit the reconciliation in one transaction before running the query. Repeated queries and unchanged reopens read nothing; switching stores or observing new, changed, deleted, or externally repaired sources reconciles on the next stable observation. Source or transaction failure commits nothing and the next search retries.
  
@@ -27,10 +25,9 @@ index da99dc20ee..13f383d566 100644
  
  The database carries an application id and schema version 8. Opening refuses a file owned by another application or a canonical database, rejects unknown user tables, and only a recognized incompatible derived schema resets in place — so an unrelated or session-persistence database is never touched. On POSIX filesystems, missing directories and database files are created owner-only (`0700` and `0600` before the process umask). Exactly one service in one process owns a derived-index path; generations and TEMP shadow state are connection-owned.
 diff --git a/packages/session-query/session-query-sqlite/README.zh.md b/packages/session-query/session-query-sqlite/README.zh.md
-index 4ba088fc0d..86dd67075f 100644
 --- a/packages/session-query/session-query-sqlite/README.zh.md
 +++ b/packages/session-query/session-query-sqlite/README.zh.md
-@@ -104,6 +104,8 @@ kind: "package-reference"
+@@ -103,6 +103,8 @@
  
  持久化 FTS 行存放在专用派生数据库中并跨重启保留；实时会话使用连接本地 TEMP 表，遮蔽同一会话的持久化基库，并在实时所有者脱离后再次显示基库。两类表都在数字 `seed_length` 中保留精确继承切点；重建的 header 只公开 `isSeeded`，而切点参与实时指纹与持久来源修订。每次搜索执行一次串行化观察：列出持久化快照、把逐会话修订与已索引行比较、只通过读取句柄读取新增或已更改日志（在内存中补齐被中断的末尾轮次，从不写回）、提取语义文档，并在运行查询前于一个事务中提交对账。重复查询与不变的重新打开不读取任何内容；切换存储或观察到新增、已更改、已删除或经外部修复的来源时，会在下次稳定观察时对账。来源或事务失败不提交任何内容，下一次搜索重试。
  
@@ -40,10 +37,9 @@ index 4ba088fc0d..86dd67075f 100644
  
  数据库携带 application id 与 schema 版本 8。打开时拒绝其他应用程序拥有的文件或规范数据库，拒绝未知用户表；只有已识别的不兼容派生 schema 才会原地重置——因此不相关或 session-persistence 数据库绝不会被触碰。在 POSIX 文件系统上，缺失的目录与数据库文件以仅所有者可访问的方式创建（进程 umask 前为 `0700` 与 `0600`）。每个派生索引路径在一个进程中只能由一个服务拥有；世代与 TEMP 遮蔽状态由连接持有。
 diff --git a/packages/session-query/session-query-sqlite/src/index.ts b/packages/session-query/session-query-sqlite/src/index.ts
-index 7c95afa28d..5507e43c52 100644
 --- a/packages/session-query/session-query-sqlite/src/index.ts
 +++ b/packages/session-query/session-query-sqlite/src/index.ts
-@@ -226,6 +226,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
+@@ -226,6 +226,12 @@
    /** Validated and defaulted backend configuration. */
    readonly config: ResolvedConfig
  
@@ -56,7 +52,7 @@ index 7c95afa28d..5507e43c52 100644
    private readonly _instance = randomUUID()
    private _ready: Promise<void> | undefined
    private _db: DatabaseSync | undefined
-@@ -547,7 +553,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
+@@ -547,7 +553,12 @@
        }
        const live = new Map<SessionId, ObservedSession>()
        for (const session of this.ctx.sessions.list()) {
@@ -71,10 +67,9 @@ index 7c95afa28d..5507e43c52 100644
          if (durable !== undefined) assertSessionHeadersCompatible(observed.header, durable.header)
          live.set(session.id, observed)
 diff --git a/packages/session-query/session-query-sqlite/tests/sqlite.spec.ts b/packages/session-query/session-query-sqlite/tests/sqlite.spec.ts
-index dd1fb10489..564d17580d 100644
 --- a/packages/session-query/session-query-sqlite/tests/sqlite.spec.ts
 +++ b/packages/session-query/session-query-sqlite/tests/sqlite.spec.ts
-@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
+@@ -6,7 +6,7 @@
  import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
  import { tmpdir } from 'node:os'
  import { dirname, join } from 'node:path'
@@ -83,7 +78,7 @@ index dd1fb10489..564d17580d 100644
  import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
  import type { SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
  import SessionPersistence, {
-@@ -769,6 +769,89 @@ describe('SQLite session search', () => {
+@@ -769,6 +769,89 @@
  })
  
  describe('SQLite reconciliation and source lifecycle', () => {
@@ -173,7 +168,7 @@ index dd1fb10489..564d17580d 100644
    it('owns queued request and filter values before waiting for the serializer', async () => {
      const durable = header('owned')
      TestPersistence.reset([{ meta: durable, events: messageEvents('durable needle') }])
-@@ -1244,6 +1327,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
+@@ -1244,6 +1327,7 @@
  
      const live = ctx.sessions.create(SessionId('live'), { seed: messageEvents('base') })
      await ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'base' })
@@ -181,7 +176,7 @@ index dd1fb10489..564d17580d 100644
      const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
      db.exec('PRAGMA query_only = ON')
      live.append('user/message', createUserMessage({
-@@ -1255,6 +1339,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
+@@ -1255,6 +1339,7 @@
      // seq 2: one-event seed, end-seed, then the live message.
      await expect(ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'needle' }))
        .resolves.toMatchObject({ items: [{ seq: SessionSeq(2) }] })

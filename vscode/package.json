@@ -174,7 +174,7 @@
     "watch": "tsc --watch -p ./"
   },
   "dependencies": {
-    "fast-xml-parser": "5.11.2",
+    "fast-xml-parser": "5.12.1",
     "markdown-it": "^14.1.0"
   },
   "devDependencies": {
@@ -190,6 +190,6 @@
     "esbuild": "^0.25.10",
     "mermaid": "^11.17.2",
     "typescript": "^5.4.0",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   }
 }

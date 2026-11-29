@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { runtimeHostFingerprint, runtimeTreeFingerprint } from '../runtime/dsh/scripts/fingerprint.mjs';
+import { runtimeHostFingerprint, runtimeSourceTreeFingerprint, runtimeTreeFingerprint, sourceInputAllowed } from '../runtime/dsh/scripts/fingerprint.mjs';
+import { pairedInputAllowed } from '../runtime/dsh/scripts/compile-paired.mjs';
 import { reuseOrBuildRuntime } from '../scripts/runtime-cache.mjs';
 import { assertRuntimeCacheIdentity } from '../scripts/runtime-cache-identity.mjs';
 
@@ -44,6 +45,39 @@ test('runtime input hashing tracks staged bytes but ignores fetched and private 
   assert.notEqual(await runtimeTreeFingerprint(root), first);
 });
 
+test('runtime source identity excludes cached products but includes source, config and manifest bytes', async () => {
+  assert.equal(pairedInputAllowed, sourceInputAllowed, 'copying and fingerprinting must share one source policy');
+  const root = await temporaryRoot();
+  const inputs = new Map([
+    ['src/index.ts', 'export const value = 1;\n'],
+    ['tsconfig.json', '{"compilerOptions":{"strict":true}}\n'],
+    ['package.json', '{"name":"fixture","version":"0.0.0"}\n'],
+    ['providers/fixture/src/index.ts', 'export const provider = 1;\n'],
+  ]);
+  for (const [path, contents] of inputs) {
+    await mkdir(join(root, path, '..'), { recursive: true });
+    await writeFile(join(root, path), contents);
+  }
+  const first = await runtimeSourceTreeFingerprint(root);
+  for (const path of ['lib/index.js', 'out/index.js', 'tsconfig.tsbuildinfo', 'providers/fixture/lib/generated.js', 'providers/fixture/tsconfig.tsbuildinfo']) {
+    await mkdir(join(root, path, '..'), { recursive: true });
+    await writeFile(join(root, path), 'old DSH compilation output\n');
+    assert.equal(await runtimeSourceTreeFingerprint(root), first, path);
+    await writeFile(join(root, path), 'new DSH compilation output\n');
+    assert.equal(await runtimeSourceTreeFingerprint(root), first, path);
+  }
+  for (const [path, contents] of inputs) {
+    await writeFile(join(root, path), `${contents}changed input\n`);
+    assert.notEqual(await runtimeSourceTreeFingerprint(root), first, path);
+    await writeFile(join(root, path), contents);
+    assert.equal(await runtimeSourceTreeFingerprint(root), first);
+  }
+  const publication = await runtimeTreeFingerprint(root);
+  await writeFile(join(root, 'lib/index.js'), 'changed publication bytes\n');
+  assert.notEqual(await runtimeTreeFingerprint(root), publication, 'publication integrity must still include compiled files');
+  assert.equal(await runtimeSourceTreeFingerprint(root), first);
+});
+
 test('pure Extension presentation changes preserve identity while the connector client closure changes it', async () => {
   const root = await temporaryRoot();
   await mkdir(join(root, 'vscode', 'runtime'), { recursive: true });
@@ -53,6 +87,9 @@ test('pure Extension presentation changes preserve identity while the connector 
   await writeFile(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
   await writeFile(join(root, 'package.json'), '{"name":"workspace"}\n');
   await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: [packages/*, packages/providers/*]\n');
+  for (const name of ['tsconfig.base.json', 'tsconfig.host.json', 'typert-protocol.d.ts']) {
+    await writeFile(join(root, name), 'fixture compilation input\n');
+  }
   await mkdir(join(root, 'scripts'));
   await writeFile(join(root, 'scripts', 'product-packages.mjs'), 'export const providers = [];\n');
   await writeFile(join(root, 'vscode', 'src', 'dshClient.ts'), 'export const transcript = 1;\n');
@@ -60,6 +97,12 @@ test('pure Extension presentation changes preserve identity while the connector 
     await writeFile(join(root, 'vscode', 'src', name), 'export const version = 1;\n');
   }
   const first = await runtimeHostFingerprint(root);
+  for (const name of ['tsconfig.base.json', 'tsconfig.host.json', 'typert-protocol.d.ts']) {
+    await writeFile(join(root, name), 'changed compilation input\n');
+    assert.notEqual(await runtimeHostFingerprint(root), first, `${name} is a paired compilation input`);
+    await writeFile(join(root, name), 'fixture compilation input\n');
+    assert.equal(await runtimeHostFingerprint(root), first);
+  }
   await mkdir(join(root, 'ui', 'chat', 'src'), { recursive: true });
   await writeFile(join(root, 'ui', 'chat', 'src', 'transcript.ts'), 'export const renderer = 1;\n');
   assert.equal(await runtimeHostFingerprint(root), first, 'browser-only shared UI is not a backend host input');

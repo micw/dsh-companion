@@ -2,26 +2,30 @@
 
 ## Requirement
 
-DSH Companion runs in a Node.js VS Code Extension Host and must consume DSH-owned Connection, Gateway, Remote, Session, queue, paging, projection, and recovery behavior without loading the DSH Web presentation. Published DSH `/client` entries are browser module-table bundles and cannot be imported as Node.js ESM.
+DSH Companion runs in a Node.js VS Code Extension Host and consumes DSH-owned Connection, Gateway, Remote, Session, queue, paging, projection, and recovery behavior without the Web presentation. DSH 0.2.2-rc.3 publishes Node-compatible `/client` entries and authenticated socket construction, but no complete product-shell assembly.
 
-## Scope
+## Scope and reduction
 
-The patch adds `@deepseek-ai/dsh-api-client-runtime`, a React-free Node.js assembly of existing DSH Client services, and lets `RemoteStreamMuxClient` accept a shell-owned URL and authenticated WebSocket factory. It does not change Agent Loop, Session persistence, Queue semantics, Host Remote methods, tools, model behavior, or the Session format.
+Pinned to published `dsh-v0.2.2-rc.3`, commit `38a6a5c965aa99ab525161efb7cc5cf1fe62fced`. Retain only `@deepseek-ai/dsh-api-client-runtime`, a small composition wrapper with the existing `DshWebClient.connect({ origin, cookie, signal })` API and public type re-exports. The earlier Gateway exports, custom `RemoteStreamMuxClient` carrier modifications, readiness-state workaround, and inlining of Client implementations are removed. Runtime imports now select upstream's published Node faces. Connection owns the physical carrier and its disposal; explicit `interactions: 'answer'` enables forwarded events and reconnecting Session streams in the non-browser environment.
+
+The wrapper installs the existing Typert registry, Connection, Gateway, generated Remotes, unavailable file/image-upload service, and Session Controller. It changes no Host methods, Agent loop, Session data, queue, paging or projection semantics. Concurrent `dispose()` calls await the same complete teardown.
 
 ## Alternatives
 
-- Extending Companion's handwritten Wire client duplicates DSH synchronization and recovery behavior.
-- Copying the existing Client implementation would create a substantially larger hidden fork.
-- Loading the browser bundles would require DSH's browser module loader and presentation environment inside the Extension Host.
+Handwritten Wire clients duplicate synchronization and restoration. Copying Client implementations creates a larger hidden fork. A supported upstream complete Node graph could replace this wrapper; individual published Node faces alone do not establish graph composition.
 
 ## Security assessment
 
-The Node carrier accepts only an IPv4 loopback HTTP origin, requires a non-empty single-line authority-bound cookie, supplies matching Cookie and Origin headers on HTTP and WebSocket requests, and retains DSH's generated codecs and Remote validation. The patch adds no network listener, credential store, provider secret path, or model-visible input. Companion keeps the cookie in VS Code Secret Storage.
+Only IPv4-loopback HTTP origins without credentials, path, query, or fragment are admitted. A non-empty single-line authority-bound cookie is sent together with the matching Origin on HTTP and WebSocket requests; HTTP redirects fail rather than forwarding authority. Cookies stay in process memory and are not logged. No listener, credential store, provider secret path, or model-visible input is added. File and image uploads fail explicitly rather than invoking a browser-only carrier.
+
+## Verification
+
+The keyless Node graph suite uses the actual public composition wrapper and real HTTP/WebSocket transports with synthetic credentials. It checks list decoding, restored Session binding identity, independent retain/release, reconnect and follow reopening, authentication on both carriers, concurrent disposal and physical socket closure, and invalid authorities/cookies (7 tests). The existing upstream authenticated Node Gateway suite passes independently. A candidate-module compile fixture in Companion qualifies additional consumer APIs; source and built-package checks are separate gates, not implied by this source test. No live profile was opened.
 
 ## Compatibility and maintenance
 
-The assembly closes over DSH's generated Remote and Client object graph, so it must be rebuilt from the exact pinned DSH source. Every DSH upgrade re-runs Client typechecking, focused 100% coverage, Gateway tests, the real `dsh web` authentication smoke, and built-package checks. The patch is removed or reduced when DSH publishes a supported Node-compatible assembly with equivalent ownership.
+Rebuild against the exact pinned generated Remotes and published Node faces at each upgrade. The extension still requires a real Loader/authenticated packaged-runtime smoke before rollout.
 
 ## Upstream discussion
 
-Before a public Companion release, discuss the need for a supported non-browser Node.js Client assembly with DSH upstream. The discussion should cover the product-shell consumer, authenticated socket construction, package ownership, file-upload exclusion, multi-Session bindings, and whether DSH prefers this package or another public entry point. Record the resulting Discussion or PR URL in `runtime/dsh/upstream.json`. Internal builds retain `null` to show that this action remains open.
+No upstream discussion has been opened for the remaining complete-graph assembly; `upstreamDiscussion: null` is intentionally retained and remains a public-release gate.

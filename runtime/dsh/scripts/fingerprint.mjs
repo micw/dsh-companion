@@ -13,6 +13,19 @@ export function stageInputAllowed(path, root) {
   return !parts.some(part => EXCLUDED_NAMES.has(part) || part === '.env' || part.startsWith('.env.'));
 }
 
+/** Source-only paired inputs: cached compilation products never qualify the target build. */
+export function sourceInputAllowed(path, root) {
+  return stageInputAllowed(path, root) && !relative(root, path).split(sep).some(part =>
+    part === 'lib' || part === 'out' || part.endsWith('.tsbuildinfo'));
+}
+
+/** Hashes precisely the package source closure copied into the paired compile workspace. */
+export async function runtimeSourceTreeFingerprint(root) {
+  const hash = createHash('sha256');
+  await addTree(hash, 'source', root, path => sourceInputAllowed(path, root));
+  return hash.digest('hex');
+}
+
 /** Hashes the staged file content of one package tree in stable path order. */
 export async function runtimeTreeFingerprint(root) {
   const hash = createHash('sha256');
@@ -28,6 +41,9 @@ export async function runtimeHostFingerprint(root) {
   await addFile(hash, 'pnpm-lock.yaml', join(root, 'pnpm-lock.yaml'));
   await addFile(hash, 'package.json', join(root, 'package.json'));
   await addFile(hash, 'pnpm-workspace.yaml', join(root, 'pnpm-workspace.yaml'));
+  for (const name of ['tsconfig.base.json', 'tsconfig.host.json', 'typert-protocol.d.ts']) {
+    await addFile(hash, name, join(root, name));
+  }
   await addFile(hash, 'scripts/product-packages.mjs', join(root, 'scripts', 'product-packages.mjs'));
   // The remote connector currently bundles this platform-neutral client facade and its source closure.
   // Other Extension presentation files and gateway/PWA sources are not runtime inputs.
@@ -51,7 +67,7 @@ export async function runtimeFingerprint(dshSource, options = {}) {
     if (observed !== expected) throw new Error('Runtime fingerprint DSH upstream identity mismatch');
   }
   const hash = createHash('sha256');
-  hash.update('dsh-companion-runtime-input-v2\0');
+  hash.update('dsh-companion-runtime-input-v3\0');
   hash.update(`target\0linux-x64\0node\0${options.nodeVersion ?? process.version}\0`);
   hash.update(`pnpm\0${options.pnpmVersion ?? execFileSync('pnpm', ['--version'], { encoding: 'utf8' }).trim()}\0`);
   hash.update(`upstream\0${manifest.upstream.commit}\0${manifest.upstream.tree}\0`);
@@ -59,8 +75,7 @@ export async function runtimeFingerprint(dshSource, options = {}) {
     const name = basename(path);
     return name !== 'upgrades' && stageInputAllowed(path, DSH_RUNTIME_ROOT);
   });
-  await addTree(hash, 'packages', join(COMPANION_ROOT, 'packages'), path =>
-    stageInputAllowed(path, join(COMPANION_ROOT, 'packages')));
+  hash.update(`packages\0${await runtimeSourceTreeFingerprint(join(COMPANION_ROOT, 'packages'))}\0`);
   hash.update(`host\0${await runtimeHostFingerprint(COMPANION_ROOT)}\0`);
   return hash.digest('hex');
 }

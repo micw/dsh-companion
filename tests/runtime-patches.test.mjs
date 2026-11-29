@@ -21,10 +21,10 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
   await verifyPatchFiles(manifest);
   assert.deepEqual(manifest.upstream, {
     repository: 'https://github.com/deepseek-ai/deepseek-harness.git',
-    version: '0.2.0-rc.2',
-    tag: 'dsh-v0.2.0-rc.2',
-    commit: '639ed015397290b3745d163aafe02ffee4aa3f84',
-    tree: 'ac66a6a3e77f6fa396509ddfecc7beacf0cf642a',
+    version: '0.2.2-rc.3',
+    tag: 'dsh-v0.2.2-rc.3',
+    commit: '38a6a5c965aa99ab525161efb7cc5cf1fe62fced',
+    tree: '77ab54bbce37988207baa603b1d39aa9db9aeaaa',
   });
   assert.match(patchSetSha256(manifest), /^[0-9a-f]{64}$/);
   assert.deepEqual(manifest.patches.map((patch) => patch.id), [
@@ -32,10 +32,8 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
     'companion-model-runtime-semantics',
     'explicit-manual-compaction-route',
     'agent-preset-fallbacks',
-    'compress-enhanced-sea-assets',
     'agent-session-title-proposal',
     'label-configured-user-global-instructions',
-    'fix-empty-sea-assets',
     'reproducible-sea-bootstrap',
     'reuse-unchanged-live-search-observations',
     'search-api-lookahead',
@@ -64,7 +62,10 @@ test('the Node Client patch stays outside DSH Agent and Session ownership', asyn
   const manifest = await loadUpstreamManifest();
   const { patch, text } = await patchText(manifest, 'node-client-object-runtime');
   assert.match(text, /packages\/api\/client-runtime\/src\/index\.ts/u);
-  assert.match(text, /packages\/api\/gateway\/src\/client\/stream-client\.ts/u);
+  assert.doesNotMatch(text, /diff --git a\/packages\/api\/gateway\//u);
+  assert.match(text, /interactions: 'answer'/u);
+  assert.match(text, /createWebSocket/u);
+  assert.match(text, /streamBaseUrl/u);
   assert.doesNotMatch(text, /packages\/core\/(?:agent|agent-loop|session)\/src/u);
   assert.deepEqual(patch.affectedModules, [
     '@deepseek-ai/dsh-api-client-runtime',
@@ -79,11 +80,11 @@ test('the model runtime patch carries persistence, migration, accounting, and pr
   assert.match(text, /interface ModelCallAccounting/u);
   assert.match(text, /statuses\?: readonly TimedModelStatus\[\]/u);
   assert.match(text, /legacy accounting requires a usage or finish chunk/u);
-  assert.match(text, /2026-09-25-assistant-accounting-status\.md/u);
+  assert.match(text, /2026-10-10-companion-assistant-accounting-status\.md/u);
   assert.match(text, /interface LlmProviderFamily/u);
   assert.match(text, /mapAccounting\?:/u);
   assert.match(text, /turnId\?: LlmTurnId/u);
-  assert.match(text, /latestReleasedVersion: 4/u);
+  assert.match(text, /session-format-v3-to-v4/u);
   assert.doesNotMatch(text, /ProviderInstancesSection/u);
 });
 
@@ -119,19 +120,18 @@ test('the title patch accepts model proposals without changing the persisted sou
 test('the global instructions patch labels the configured source and scope', async () => {
   const manifest = await loadUpstreamManifest();
   const { patch, text } = await patchText(manifest, 'label-configured-user-global-instructions');
-  assert.match(text, /fromHome = relative\(homedir\(\), dshHome\)/u);
-  assert.match(text, /These user-global instructions apply across workspaces/u);
-  assert.match(text, /~\/\.agents\/AGENTS\.md/u);
+  assert.match(text, /fromHome = relative\(homedir\(\), home\)/u);
+  assert.match(text, /instructionHomeDisplay\(config\.dshHome\)/u);
+  assert.match(text, /agentsHomeDisplay\(config\.agentsHome\)/u);
+  assert.match(text, /~\/\.custom-harness\/AGENTS\.md/u);
   assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-agent-instructions']);
 });
 
-test('the executable patch compresses the existing enhanced SEA closure', async () => {
+test('upstream SEA compression replaces the retired downstream patch', async () => {
   const manifest = await loadUpstreamManifest();
-  const { patch, text } = await patchText(manifest, 'compress-enhanced-sea-assets');
-  assert.match(text, /'--compress',\n\+      'Zstd'/u);
-  assert.match(text, /pkg --sea --compress Zstd/u);
-  assert.doesNotMatch(text, /node2[5-9]/u);
-  assert.deepEqual(patch.affectedModules, ['scripts/build-exe-for-python-sdk']);
+  assert.equal(manifest.patches.some(patch => patch.id === 'compress-enhanced-sea-assets'), false);
+  const assessment = await readFile(new URL('../runtime/dsh/patches/compress-enhanced-sea-assets.md', import.meta.url), 'utf8');
+  assert.match(assessment, /Brotli/u);
 });
 
 test('SEA bootstrap uses a canonical embedded filename and permits exact target Node versions', async () => {
@@ -148,10 +148,9 @@ test('SEA bootstrap uses a canonical embedded filename and permits exact target 
 
 test('compressed SEA assets admit empty files without dropping the decoded-size check', async () => {
   const manifest = await loadUpstreamManifest();
-  const { patch, text } = await patchText(manifest, 'fix-empty-sea-assets');
-  assert.deepEqual(patch.affectedModules, ['patches/@yao-pkg__pkg@6.21.0.patch']);
-  assert.match(text, /Math\.max\(1, maxOutputLength\)/u);
-  assert.match(text, /buf\.length !== maxOutputLength/u);
+  assert.equal(manifest.patches.some(patch => patch.id === 'fix-empty-sea-assets'), false);
+  const assessment = await readFile(new URL('../runtime/dsh/patches/fix-empty-sea-assets.md', import.meta.url), 'utf8');
+  assert.match(assessment, /upstream/iu);
   const compressed = zstdCompressSync(Buffer.alloc(0));
   assert.throws(() => zstdDecompressSync(compressed, { maxOutputLength: 0 }), {
     code: 'ERR_OUT_OF_RANGE',

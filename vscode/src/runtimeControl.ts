@@ -77,6 +77,37 @@ export class RuntimeControl implements vscode.Disposable {
     return control;
   }
 
+  /** Match the child this manager actually spawned, never an owner that replaced its rendezvous. */
+  matchesStartupOwner(supervisorPid: number, runtimeId: string, clientModule: string, origin: string): boolean {
+    return this.state.supervisorPid === supervisorPid && this.runtimeId === runtimeId
+      && this.clientModule === clientModule && this.origin === origin;
+  }
+
+  /** Cancel only an authenticated starting/ready supervisor belonging to this exact spawn attempt. */
+  static async stopStartingSupervisor(path: string, expected: {
+    supervisorPid: number; runtimeId: string; clientModule: string; origin: string; exited?: boolean;
+  }): Promise<void> {
+    const text = await readFile(path, 'utf8').catch(async (error: unknown) => {
+      if (isFileNotFound(error) && expected.exited && await runtimePortRefused(expected.origin)) return undefined;
+      throw error;
+    });
+    if (text === undefined) return;
+    const value: unknown = JSON.parse(text);
+    if (!isRuntimeState(value)) throw new Error('Cannot safely cancel an invalid startup owner');
+    const control = new RuntimeControl(value);
+    if (!control.matchesStartupOwner(expected.supervisorPid, expected.runtimeId, expected.clientModule, expected.origin)) {
+      throw new Error('Startup owner was replaced; refusing to stop another supervisor');
+    }
+    const status = await control.request('/v1/status');
+    if (!isStatus(status) || status.instanceId !== value.instanceId || status.origin !== expected.origin
+      || !['starting', 'ready'].includes(status.state)) {
+      throw new Error('Cannot authenticate the expected startup supervisor');
+    }
+    if (await readFile(path, 'utf8') !== text) throw new Error('Startup owner changed during cancellation');
+    // The endpoint and credential remain bound to the authenticated old instance even if the file changes now.
+    await control.stop();
+  }
+
   get origin(): string {
     return this.state.runtime.origin;
   }

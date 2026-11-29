@@ -12,13 +12,21 @@ export function channelForRef(ref) {
   throw new Error('Builds must target master or a supported v<major>.<minor>.0 release tag');
 }
 
+/** Reject a CI package manager that differs from the product's exact pin. */
+export function assertPnpmVersion(version, packageManager) {
+  if (packageManager !== `pnpm@${version}`) {
+    throw new Error(`CI requires ${packageManager}; received pnpm@${version}`);
+  }
+}
+
 export async function buildMetadata(env = process.env) {
   const channel = channelForRef(env.GITHUB_REF);
   const manifest = await loadUpstreamManifest();
   await verifyPatchFiles(manifest);
   const compiler = execFileSync('cc', ['--version'], { encoding: 'utf8' });
   const pnpmVersion = execFileSync('pnpm', ['--version'], { encoding: 'utf8' }).trim();
-  if (pnpmVersion !== '11.7.0') throw new Error('CI requires pnpm 11.7.0');
+  const product = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  assertPnpmVersion(pnpmVersion, product.packageManager);
   const key = createHash('sha256');
   key.update(JSON.stringify({ schema: 1, upstream: manifest.upstream,
     patchSet: patchSetSha256(manifest), node: process.version, pnpmVersion,

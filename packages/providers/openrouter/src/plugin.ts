@@ -71,6 +71,10 @@ export interface OpenRouterInstanceConfig {
   retryPolicy?: RetryPolicyConfig
   /** Maximum idle interval while one streamed read is outstanding. */
   streamIdleTimeoutMs?: number
+  /** Maximum retained image occurrences passed to PiAiAdapter. */
+  maxRequestImages?: number
+  /** Count overflow offload step, no greater than maxRequestImages. */
+  imageOffloadCountQuantum?: number
   /** Aggregate base64 image payload bound passed to PiAiAdapter. */
   maxRequestImageBytes?: number
   /** Per-image pixel budget passed to PiAiAdapter. */
@@ -95,6 +99,8 @@ const InstanceConfig: z<OpenRouterInstanceConfig> = z.object({
   apiKeyEnv: z.string().role('credential-ref'),
   retryPolicy: RetryPolicySchema,
   streamIdleTimeoutMs: z.number().step(1).min(1).default(300_000),
+  maxRequestImages: z.number().step(1).min(1).default(50),
+  imageOffloadCountQuantum: z.number().step(1).min(1),
   maxRequestImageBytes: z.number().step(1).min(1).default(20 * 1024 * 1024),
   requestImagePixelBudget: z.number().step(1).min(1).default(2048 * 2048),
   requestImageMaxBytes: z.number().step(1).min(1).default(1024 * 1024),
@@ -121,6 +127,8 @@ interface ResolvedInstanceConfig {
   readonly apiKeyEnv: CredentialRef
   readonly retryPolicy: ReturnType<typeof resolveRetryPolicy>
   readonly streamIdleTimeoutMs: number
+  readonly maxRequestImages: number
+  readonly imageOffloadCountQuantum: number
   readonly maxRequestImageBytes: number
   readonly requestImagePixelBudget: number
   readonly requestImageMaxBytes: number
@@ -413,7 +421,7 @@ async function replaceConfig(
 
 function decodeDraft(value: Readonly<Record<string, unknown>>): OpenRouterInstanceConfig {
   const allowed = new Set([
-    'baseURL', 'retryPolicy', 'streamIdleTimeoutMs', 'maxRequestImageBytes',
+    'baseURL', 'retryPolicy', 'streamIdleTimeoutMs', 'maxRequestImages', 'imageOffloadCountQuantum', 'maxRequestImageBytes',
     'requestImagePixelBudget', 'requestImageMaxBytes',
   ])
   for (const key of Object.keys(value)) {
@@ -449,7 +457,9 @@ function storedInstance(config: ResolvedInstanceConfig): OpenRouterInstanceConfi
           },
         },
     streamIdleTimeoutMs: config.streamIdleTimeoutMs,
-    maxRequestImageBytes: config.maxRequestImageBytes,
+    maxRequestImages: config.maxRequestImages,
+      imageOffloadCountQuantum: config.imageOffloadCountQuantum,
+      maxRequestImageBytes: config.maxRequestImageBytes,
     requestImagePixelBudget: config.requestImagePixelBudget,
     requestImageMaxBytes: config.requestImageMaxBytes,
   }
@@ -537,6 +547,9 @@ function resolveInstance(id: string, config: VolatileSnapshot<OpenRouterInstance
   }
   const displayName = config.displayName?.trim() ?? 'OpenRouter'
   if (displayName.length === 0) throw new LlmError(`OpenRouter instance ${id} needs a display name`, 'INVALID_CONFIG')
+  const maxRequestImages = positive(config.maxRequestImages, 50, 'maxRequestImages')
+  const imageOffloadCountQuantum = positive(config.imageOffloadCountQuantum, Math.min(10, maxRequestImages), 'imageOffloadCountQuantum')
+  if (imageOffloadCountQuantum > maxRequestImages) throw new LlmError('imageOffloadCountQuantum must not exceed maxRequestImages', 'INVALID_CONFIG')
   return {
     displayName,
     enabled: config.enabled ?? false,
@@ -545,7 +558,9 @@ function resolveInstance(id: string, config: VolatileSnapshot<OpenRouterInstance
     apiKeyEnv: credentialRef(apiKeyEnv),
     retryPolicy: resolveRetryPolicy(detachRetryPolicy(config.retryPolicy), `provider-openrouter ${id} retryPolicy`),
     streamIdleTimeoutMs: positive(config.streamIdleTimeoutMs, 300_000, 'streamIdleTimeoutMs'),
-    maxRequestImageBytes: positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes'),
+    maxRequestImages,
+      imageOffloadCountQuantum,
+      maxRequestImageBytes: positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes'),
     requestImagePixelBudget: positive(config.requestImagePixelBudget, 2048 * 2048, 'requestImagePixelBudget'),
     requestImageMaxBytes: positive(config.requestImageMaxBytes, 1024 * 1024, 'requestImageMaxBytes'),
   }

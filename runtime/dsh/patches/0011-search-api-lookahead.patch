@@ -1,8 +1,7 @@
 diff --git a/packages/api/session-controller/src/list.ts b/packages/api/session-controller/src/list.ts
-index 54ebe1b334..682720a75f 100644
 --- a/packages/api/session-controller/src/list.ts
 +++ b/packages/api/session-controller/src/list.ts
-@@ -187,7 +187,7 @@ export class ApiSessionList {
+@@ -222,7 +222,7 @@
        const seenCursors = new Set<SessionSearchCursor>()
        let cursor: SessionSearchCursor | undefined
        let providerCalls = 0
@@ -11,7 +10,7 @@ index 54ebe1b334..682720a75f 100644
        while (authorized.length <= SESSION_SEARCH_RESULT_LIMIT) {
          signal.throwIfAborted()
          if (providerCalls >= SEARCH_PROVIDER_CALL_LIMIT) {
-@@ -214,7 +214,9 @@ export class ApiSessionList {
+@@ -249,7 +249,9 @@
              && error instanceof SessionQueryError
              && error.code === 'SESSION_QUERY_INVALID_LIMIT'
              && requestedLimit > 1) {
@@ -23,10 +22,9 @@ index 54ebe1b334..682720a75f 100644
            }
            if (requestedCursor !== undefined
 diff --git a/packages/api/session-controller/tests/session-search.host.spec.ts b/packages/api/session-controller/tests/session-search.host.spec.ts
-index 1e38cd9788..9fefe2b88a 100644
 --- a/packages/api/session-controller/tests/session-search.host.spec.ts
 +++ b/packages/api/session-controller/tests/session-search.host.spec.ts
-@@ -177,7 +177,7 @@ describe('session.search', () => {
+@@ -179,7 +179,7 @@
          },
          { kind: 'surface', values: ['current'] },
        ],
@@ -35,7 +33,7 @@ index 1e38cd9788..9fefe2b88a 100644
      })
      expect(exec.signal).toBe(signal)
    })
-@@ -249,6 +249,80 @@ describe('session.search', () => {
+@@ -251,6 +251,80 @@
      })
    })
  
@@ -51,7 +49,7 @@ index 1e38cd9788..9fefe2b88a 100644
 +    }))
 +    installSearchQuery(ctx, searchSessions)
 +
-+    const response = await createSessionTestRemote(ctx, defaults).search(
++    const response = await (await createSessionTestRemote(ctx, defaults)).search(
 +      request('match'),
 +      new AbortController().signal,
 +    )
@@ -90,7 +88,7 @@ index 1e38cd9788..9fefe2b88a 100644
 +      .mockResolvedValueOnce({ items: items.slice(20) })
 +    installSearchQuery(ctx, searchSessions)
 +
-+    const response = await createSessionTestRemote(ctx, defaults).search(
++    const response = await (await createSessionTestRemote(ctx, defaults)).search(
 +      request('match'),
 +      new AbortController().signal,
 +    )
@@ -116,7 +114,7 @@ index 1e38cd9788..9fefe2b88a 100644
    it('pages the globally ranked stream until the 20-item Host boundary is known', async () => {
      const ctx = await baseContext()
      const items = Array.from({ length: 22 }, (_, index) => hit(`visible-${index}`, index))
-@@ -278,20 +352,20 @@ describe('session.search', () => {
+@@ -280,20 +354,20 @@
      expect(searchSessions.mock.calls[1]?.[0]).toMatchObject({ cursor: 'page-2' })
    })
  
@@ -140,7 +138,7 @@ index 1e38cd9788..9fefe2b88a 100644
        const offset = providerRequest.cursor === undefined
          ? 0
          : Number.parseInt(providerRequest.cursor.slice('offset-'.length), 10)
-@@ -318,7 +392,12 @@ describe('session.search', () => {
+@@ -320,7 +394,12 @@
      expect(searchSessions.mock.calls.map(([providerRequest]) => ({
        limit: providerRequest.limit,
        cursor: providerRequest.cursor,
@@ -154,7 +152,7 @@ index 1e38cd9788..9fefe2b88a 100644
        { limit: 20, cursor: undefined },
        { limit: 10, cursor: undefined },
        { limit: 10, cursor: 'offset-10' },
-@@ -330,15 +409,15 @@ describe('session.search', () => {
+@@ -332,15 +411,15 @@
      const ctx = await baseContext()
      ctx.sessions.create(sid('visible'), { meta: header('visible') })
      const invalidLimit = new SessionQueryError(
@@ -173,7 +171,7 @@ index 1e38cd9788..9fefe2b88a 100644
        return Promise.resolve({
          items: [],
          nextCursor: `page-${searchSessions.mock.calls.length}`,
-@@ -373,36 +452,36 @@ describe('session.search', () => {
+@@ -375,36 +454,36 @@
        'SESSION_QUERY_STALE_CURSOR',
      )
      const invalidLimit = new SessionQueryError(
@@ -216,7 +214,7 @@ index 1e38cd9788..9fefe2b88a 100644
            expect(providerRequest.cursor).toBe('old-cursor')
            return Promise.resolve({ items: [freshLast, late] })
          default:
-@@ -537,7 +616,7 @@ describe('session.search', () => {
+@@ -539,7 +618,7 @@
      expect(searchSessions.mock.calls.map(([providerRequest]) => (
        providerRequest as SessionSearchRequest
      ).limit))
@@ -225,7 +223,7 @@ index 1e38cd9788..9fefe2b88a 100644
    })
  
    it('stops page-limit adaptation at one item', async () => {
-@@ -561,7 +640,7 @@ describe('session.search', () => {
+@@ -563,7 +642,7 @@
        error: { code: 'gateway/internal' },
      })
      expect(searchSessions.mock.calls.map(([providerRequest]) => providerRequest.limit))
@@ -234,7 +232,7 @@ index 1e38cd9788..9fefe2b88a 100644
    })
  
    it('gives abort priority over a coincident invalid first-page limit', async () => {
-@@ -571,7 +650,7 @@ describe('session.search', () => {
+@@ -573,7 +652,7 @@
      const searchSessions = vi.fn(() => {
        controller.abort()
        return Promise.reject(new SessionQueryError(
@@ -243,7 +241,7 @@ index 1e38cd9788..9fefe2b88a 100644
          'SESSION_QUERY_INVALID_LIMIT',
        ))
      })
-@@ -592,7 +671,7 @@ describe('session.search', () => {
+@@ -594,7 +673,7 @@
    it('rejects an oversized provider page', async () => {
      const ctx = await baseContext()
      ctx.sessions.create(sid('visible'), { meta: header('visible') })
@@ -252,7 +250,7 @@ index 1e38cd9788..9fefe2b88a 100644
      const searchSessions = vi.fn(() => Promise.resolve({ items: oversized }))
      installSearchQuery(ctx, searchSessions)
  
-@@ -604,7 +683,7 @@ describe('session.search', () => {
+@@ -606,7 +685,7 @@
      expect(response.ok).toBe(false)
      if (response.ok) throw new Error('unreachable')
      expect(response.error).toMatchObject({ code: 'gateway/internal' })
@@ -261,7 +259,7 @@ index 1e38cd9788..9fefe2b88a 100644
    })
  
    it('uses the learned provider limit for the overproduction guard', async () => {
-@@ -612,7 +691,7 @@ describe('session.search', () => {
+@@ -614,7 +693,7 @@
      ctx.sessions.create(sid('visible'), { meta: header('visible') })
      const oversized = Array.from({ length: 11 }, (_, index) => hit(`oversized-${index}`))
      const searchSessions = vi.fn((providerRequest: SessionSearchRequest) => {
@@ -270,7 +268,7 @@ index 1e38cd9788..9fefe2b88a 100644
          return Promise.reject(new SessionQueryError(
            'provider accepts at most 10 items',
            'SESSION_QUERY_INVALID_LIMIT',
-@@ -631,7 +710,7 @@ describe('session.search', () => {
+@@ -633,7 +712,7 @@
      if (response.ok) throw new Error('unreachable')
      expect(response.error).toMatchObject({ code: 'gateway/internal' })
      expect(response.error.message).toContain('returned 11 items; maximum is 10')

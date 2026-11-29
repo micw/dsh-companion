@@ -20,8 +20,10 @@ function harness(nextTurn = [], nextStep = [], running = true) {
   const events = [];
   const committed = [];
   const history = [];
+  const processed = [];
   const inbox = { 'next-turn': [...nextTurn], 'next-step': [...nextStep] };
   const session = {
+    getSnapshot: () => ({ openState: 'open' }),
     projections: { faceOf(key) {
       assert.equal(key, 'inbox');
       return { getSnapshot: () => inbox };
@@ -34,9 +36,9 @@ function harness(nextTurn = [], nextStep = [], running = true) {
       events.push(['prompt', mode, content, requestId]);
       return { ok: true, value: { accepted: true } };
     },
-    async readAttachment(id) {
-      events.push(['readImage', id]);
-      return { ok: true, value: { attachment: imageRef(id), data: Uint8Array.from([1, 2, 3]) } };
+    async readAttachment(attachment) {
+      events.push(['readImage', attachment]);
+      return { ok: true, value: { attachment, data: Uint8Array.from([1, 2, 3]) } };
     },
     async cancel() {
       events.push(['cancel']);
@@ -59,17 +61,19 @@ function harness(nextTurn = [], nextStep = [], running = true) {
     },
   };
   const canonical = {
-    binding: { session }, graph: {}, requestAliases: new Map(), disposers: [],
+    binding: { session }, graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } }, requestAliases: new Map(), disposers: [],
     disposeProviderRemotes: async () => {},
   };
   const client = new DshClient(undefined, {
+    status() {},
+    process(value) { processed.push(value); },
     submissionObserved() {},
     userCommitted(...args) { committed.push(args); },
     history(...args) { history.push(args); },
   }, catalog, canonical);
   client.sessionIdValue = 'session-test';
   client.sessionRunning = running;
-  return { client, events, inbox, session, canonical, committed, history };
+  return { client, events, inbox, session, canonical, committed, history, processed };
 }
 
 test('queue and steering submissions use the same DSH Session with their requested modes', async () => {
@@ -276,7 +280,7 @@ test('take-back restores image bytes before removing the last queued message', a
   assert.equal(parseInboxQueue(inbox, true, new Map())[0].takeBackAvailable, true);
   const taken = await client.removeQueued('image', true);
   assert.deepEqual(taken.restoredImages, [{ mediaType: 'image/png', data: 'AQID', name: 'capture.png' }]);
-  assert.deepEqual(events, [['readImage', 'image-1'], ['remove', 'image', 'remove']]);
+  assert.deepEqual(events, [['readImage', imageRef('image-1')], ['remove', 'image', 'remove']]);
   assert.equal(inbox['next-turn'].length, 0);
 });
 
@@ -287,7 +291,7 @@ test('take-back preserves the queue if an image read fails or the occurrence is 
   await assert.rejects(client.removeQueued('image', true), /session\/attachment-invalid/);
   assert.equal(inbox['next-turn'].length, 1);
   assert.deepEqual(events, []);
-  session.readAttachment = async (id) => ({ ok: true, value: { attachment: imageRef(id), data: Uint8Array.from([1, 2, 3]) } });
+  session.readAttachment = async (attachment) => ({ ok: true, value: { attachment, data: Uint8Array.from([1, 2, 3]) } });
   session.updateQueue = async () => ({ ok: false, error: { code: 'session/queue-item-not-found', message: 'claimed' } });
   await assert.rejects(client.removeQueued('image', true), /session\/queue-item-not-found/);
   assert.equal(inbox['next-turn'].length, 1);
@@ -304,7 +308,7 @@ test('take-back rejects queued content that includes an unsupported file', async
 });
 
 test('image reads reject mismatched metadata before returning bytes to the Webview', async () => {
-  const { client, session } = harness();
+  const { client, session } = harness([message('image', '', [{ type: 'image', attachment: imageRef('image-1') }])]);
   session.readAttachment = async () => ({
     ok: true, value: { attachment: imageRef('image-1'), data: Uint8Array.from([1, 2]) },
   });
@@ -336,4 +340,60 @@ test('Stop still clears observed queue items when the active-turn cancel request
   assert.equal(result.cancelFailed, true);
   assert.deepEqual(result.removed.map(item => item.id), ['A']);
   assert.deepEqual(inbox['next-turn'], []);
+});
+
+for (const replay of [false, true]) {
+  test(`${replay ? 'restored' : 'live'} canonical image references retain original dimensions for SDK reads`, async () => {
+    const { client, session } = harness();
+    const attachment = { ...imageRef('canonical-image'), originalDimensions: { width: 4096, height: 2048 } };
+    client.receiveHistoryRecord({ type: 'event', event: {
+      type: 'user/message', time: 123, data: { source: { kind: 'user' },
+        content: [{ type: 'image', attachment }] },
+    } }, replay);
+    session.readAttachment = async reference => {
+      assert.deepEqual(reference, attachment);
+      return { ok: true, value: { attachment: reference, data: Uint8Array.from([1, 2, 3]) } };
+    };
+    assert.equal((await client.readImage('canonical-image')).data, 'AQID');
+  });
+}
+
+test('unknown UI image IDs never become SDK attachment capabilities', async () => {
+  const { client, events } = harness();
+  await assert.rejects(client.readImage('untrusted-id'), /reference is not available/);
+  assert.deepEqual(events, []);
+});
+
+for (const replay of [false, true]) {
+  for (const legacy of [false, true]) {
+    test(`${replay ? 'restored' : 'live'} ${legacy ? 'legacy nested' : 'canonical flat'} tool image references retain authorized SDK reads and result details`, async () => {
+      const { client, session, processed } = harness();
+      const attachment = imageRef('processed-image');
+      const content = [{ type: 'text', text: 'Processed image' }, { type: 'image', attachment }];
+      client.receiveHistoryRecord({ type: 'event', event: {
+        type: 'tool/result', time: 123, data: { turn: 1, step: 1, message: {
+          source: { kind: 'tool', callId: 'crop' },
+          content: legacy ? [{ type: 'tool-result', content, isError: true }] : content,
+          ...(legacy ? {} : { isError: true }),
+        } },
+      } }, replay);
+      session.readAttachment = async reference => {
+        assert.deepEqual(reference, attachment);
+        return { ok: true, value: { attachment: reference, data: Uint8Array.from([1, 2, 3]) } };
+      };
+      assert.equal((await client.readImage('processed-image')).data, 'AQID');
+      assert.deepEqual(processed.at(-1), { type: 'tool-result', turn: 1, callId: 'crop', detail: 'Processed image', isError: true });
+    });
+  }
+}
+
+test('malformed tool image metadata never becomes an SDK read capability', async () => {
+  const { client, events } = harness();
+  assert.throws(() => client.receiveHistoryRecord({ type: 'event', event: {
+    type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'crop' },
+      content: [{ type: 'image', attachment: { ...imageRef('bad-image'), width: 0 } }],
+    } },
+  } }, false), /invalid image reference/u);
+  await assert.rejects(client.readImage('bad-image'), /reference is not available/u);
+  assert.deepEqual(events, []);
 });

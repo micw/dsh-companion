@@ -1,113 +1,7 @@
-diff --git a/docs/subsystems/session-title.md b/docs/subsystems/session-title.md
-index 75e17f06d7..d5a454cfdf 100644
---- a/docs/subsystems/session-title.md
-+++ b/docs/subsystems/session-title.md
-@@ -16,7 +16,7 @@ type SessionTitleProviderId = Branded<'SessionTitleProviderId'>
- ```
- 
- ```ts type-equiv
--/** Exact auxiliary model route that produced a title. */
-+/** Logged main route for agent proposals, or auxiliary route for provider generation. */
- interface SessionTitleModelIdentity {
-   /** Registered LLM provider route. */
-   readonly provider: string
-@@ -180,6 +180,18 @@ get(session: Session): SessionTitleSnapshot | undefined
-  */
- rename(session: Session, title: string): SessionTitleSnapshot
- 
-+/**
-+ * Accept a title proposed by the session's main model agent without another model call.
-+ * Only committed human text messages are cited; a manual user title remains pinned.
-+ * @param session - exact live session whose agent proposed the title.
-+ * @param title - untrusted proposed text, normalized to the configured byte limit.
-+ * @param providerId - stable trusted plugin identity distinguishing this agent tool from auxiliary title providers.
-+ * @param signal - optional cancellation checked at the commit point.
-+ * @returns accepted snapshot, or undefined when pinned or without eligible human input.
-+ * @throws {SessionTitleInvalidError} when proposed text normalizes to empty.
-+ */
-+proposeFromAgent( session: Session, title: string, providerId: SessionTitleProviderId, signal?: AbortSignal, ): SessionTitleSnapshot | undefined
-+
- /**
-  * Explicitly retry the registered provider, or materialize the built-in
-  * fallback when no provider is registered.
-diff --git a/docs/subsystems/session-title.zh.md b/docs/subsystems/session-title.zh.md
-index 187dad8f3a..d7ce98ab6b 100644
---- a/docs/subsystems/session-title.zh.md
-+++ b/docs/subsystems/session-title.zh.md
-@@ -16,7 +16,7 @@ type SessionTitleProviderId = Branded<'SessionTitleProviderId'>
- ```
- 
- ```ts type-equiv
--/** Exact auxiliary model route that produced a title. */
-+/** Logged main route for agent proposals, or auxiliary route for provider generation. */
- interface SessionTitleModelIdentity {
-   /** Registered LLM provider route. */
-   readonly provider: string
-@@ -180,6 +180,18 @@ get(session: Session): SessionTitleSnapshot | undefined
-  */
- rename(session: Session, title: string): SessionTitleSnapshot
- 
-+/**
-+ * Accept a title proposed by the session's main model agent without another model call.
-+ * Only committed human text messages are cited; a manual user title remains pinned.
-+ * @param session - exact live session whose agent proposed the title.
-+ * @param title - untrusted proposed text, normalized to the configured byte limit.
-+ * @param providerId - stable trusted plugin identity distinguishing this agent tool from auxiliary title providers.
-+ * @param signal - optional cancellation checked at the commit point.
-+ * @returns accepted snapshot, or undefined when pinned or without eligible human input.
-+ * @throws {SessionTitleInvalidError} when proposed text normalizes to empty.
-+ */
-+proposeFromAgent( session: Session, title: string, providerId: SessionTitleProviderId, signal?: AbortSignal, ): SessionTitleSnapshot | undefined
-+
- /**
-  * Explicitly retry the registered provider, or materialize the built-in
-  * fallback when no provider is registered.
-diff --git a/packages/extensions/tool-cordis/src/api-catalog.ts b/packages/extensions/tool-cordis/src/api-catalog.ts
-index e480d7bde6..e887ba2626 100644
---- a/packages/extensions/tool-cordis/src/api-catalog.ts
-+++ b/packages/extensions/tool-cordis/src/api-catalog.ts
-@@ -653,9 +653,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
-         returns: 'the compaction result, or `null` if no compaction was needed.',
-       },
-       {
--        signature: 'abstract compactNow( agent: ManualCompactAgentContext, signal: AbortSignal, sourceCommandId?: CommandId, ): Promise<CompactionResult | null>',
-+        signature: 'abstract compactNow( agent: ManualCompactAgentContext, signal: AbortSignal, sourceCommandId?: CommandId, target?: ManualCompactionTarget, ): Promise<CompactionResult | null>',
-         description: 'Explicitly compact useful history even below automatic pressure thresholds. Implementations synchronously start an idle task before any asynchronous work, select a useful range without writing on a no-op, then append a standalone `compaction/start` before summarization. That durable marker is the compaction lock until one `compaction/end` attempt. Later waking prompts remain accepted in FIFO order and start only after the optional durability checkpoint and idle-task settlement. Context injected while the summary runs may sit between the marker pair; only the selected span must remain stable.',
--        parameters: [{ name: 'agent', description: 'idle agent whose durable history should be compacted.' }, { name: 'signal', description: 'cancellation scoped to this compaction request.' }, { name: 'sourceCommandId', description: 'initiating command identity for a manual compaction.' }],
-+        parameters: [{ name: 'agent', description: 'idle agent whose durable history should be compacted.' }, { name: 'signal', description: 'cancellation scoped to this compaction request.' }, { name: 'sourceCommandId', description: 'initiating command identity for a manual compaction.' }, { name: 'target', description: 'optional exact route for this manual summary only.' }],
-         returns: 'the compaction result, or `null` when no safe useful range exists.',
-         throws: ['{@link ManualCompactionError} for expected busy, agent-cancellation, changed-span, summarization/shrink, commit-stage, or persistence failures; an aborted request preserves its exact abort reason. Failed attempts remain visible in the log.'],
-       },
-@@ -2505,6 +2505,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
-         returns: 'the accepted title snapshot.',
-         throws: ['{SessionTitleInvalidError} when the title normalizes to empty.', '{Error} when the session is not live or the service is disposed.'],
-       },
-+      {
-+        signature: 'proposeFromAgent( session: Session, title: string, providerId: SessionTitleProviderId, signal?: AbortSignal, ): SessionTitleSnapshot | undefined',
-+        description: 'Accept a title proposed by the session\'s main model agent without another model call. Only committed human text messages are cited; a manual user title remains pinned.',
-+        parameters: [{ name: 'session', description: 'exact live session whose agent proposed the title.' }, { name: 'title', description: 'untrusted proposed text, normalized to the configured byte limit.' }, { name: 'providerId', description: 'stable trusted plugin identity distinguishing this agent tool from auxiliary title providers.' }, { name: 'signal', description: 'optional cancellation checked at the commit point.' }],
-+        returns: 'accepted snapshot, or undefined when pinned or without eligible human input.',
-+        throws: ['{SessionTitleInvalidError} when proposed text normalizes to empty.'],
-+      },
-       {
-         signature: 'async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>',
-         description: 'Explicitly retry the registered provider, or materialize the built-in fallback when no provider is registered.',
-@@ -5766,6 +5773,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
-     name: 'ManualCompactAgentContext',
-     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
-   },
-+  {
-+    name: 'ManualCompactionTarget',
-+    declaration: 'export interface ManualCompactionTarget {\n    readonly provider: string;\n    readonly model: string;\n}',
-+  },
-   {
-     name: 'McpResourceProvider',
-     declaration: 'export interface McpResourceProvider {\n    request(request: McpResourceRequest, exec: ToolExecution): Promise<JsonValue>;\n}',
 diff --git a/packages/session/session-title/README.md b/packages/session/session-title/README.md
-index 09778e4e2b..f7227b857c 100644
 --- a/packages/session/session-title/README.md
 +++ b/packages/session/session-title/README.md
-@@ -29,7 +29,7 @@ Mount the service to give sessions titles that clients can display and that neve
+@@ -29,7 +29,7 @@
  
  ### Choosing a title source
  
@@ -117,10 +11,9 @@ index 09778e4e2b..f7227b857c 100644
  ### Minimal configuration
  
 diff --git a/packages/session/session-title/README.zh.md b/packages/session/session-title/README.zh.md
-index db9efaa2ab..898771166f 100644
 --- a/packages/session/session-title/README.zh.md
 +++ b/packages/session/session-title/README.zh.md
-@@ -29,7 +29,7 @@ kind: "package-reference"
+@@ -29,7 +29,7 @@
  
  ### 选择标题来源
  
@@ -130,13 +23,14 @@ index db9efaa2ab..898771166f 100644
  ### 最小配置
  
 diff --git a/packages/session/session-title/src/index.ts b/packages/session/session-title/src/index.ts
-index 8d9a550a51..1e10e698c7 100644
 --- a/packages/session/session-title/src/index.ts
 +++ b/packages/session/session-title/src/index.ts
-@@ -420,6 +420,54 @@ export class SessionTitleService extends Service {
+@@ -428,6 +428,54 @@
+     /* v8 ignore next -- unreachable: the append above just committed a session/title event. */
+     if (snapshot === undefined) throw new Error('renamed title failed to fold')
      return snapshot
-   }
- 
++  }
++
 +  /**
 +   * Accept a title proposed by the session's main model agent without another model call.
 +   * Only committed human text messages are cited; a manual user title remains pinned.
@@ -183,16 +77,13 @@ index 8d9a550a51..1e10e698c7 100644
 +      },
 +    })
 +    return this.get(session)
-+  }
-+
+   }
+ 
    /**
-    * Explicitly retry the registered provider, or materialize the built-in
-    * fallback when no provider is registered.
 diff --git a/packages/session/session-title/src/types.ts b/packages/session/session-title/src/types.ts
-index 20855445a5..55377047d0 100644
 --- a/packages/session/session-title/src/types.ts
 +++ b/packages/session/session-title/src/types.ts
-@@ -16,7 +16,7 @@ import type { OptionalSessionSeq, SessionSeq } from '@deepseek-ai/dsh-session/ty
+@@ -16,7 +16,7 @@
  /** Identifies one session-title provider registration. */
  export type SessionTitleProviderId = Branded<'SessionTitleProviderId'>
  
@@ -201,12 +92,72 @@ index 20855445a5..55377047d0 100644
  export interface SessionTitleModelIdentity {
    /** Registered LLM provider route. */
    readonly provider: string
+diff --git a/packages/session/session-title/tests/persistence.spec.ts b/packages/session/session-title/tests/persistence.spec.ts
+--- a/packages/session/session-title/tests/persistence.spec.ts
++++ b/packages/session/session-title/tests/persistence.spec.ts
+@@ -8,7 +8,7 @@
+ import AgentRegistry from '@deepseek-ai/dsh-agent'
+ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+-import SessionTitleService, { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
++import SessionTitleService, { foldSessionTitle, SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
+ 
+ const CONFIG = {
+   fallbackMaxWords: 5,
+@@ -62,6 +62,47 @@
+ }
+ 
+ describe('session title persistence round trips', () => {
++  it('reopens an agent-proposed title with its human citations and main model route', async () => {
++    const root = await mkdtemp(join(tmpdir(), 'dsh-agent-title-jsonl-'))
++    roots.push(root)
++    const id = SessionId('agent-title-jsonl')
++    const writer = new Context()
++    await writer.plugin(SessionStore)
++    await writer.plugin(SessionProjectionRegistry)
++    await writer.plugin(JsonlSessionPersistence, { root, compression: 'none' })
++    await writer.plugin(AgentRegistry)
++    await writer.plugin(SessionTitleService, CONFIG)
++    const session = writer.sessions.create(id)
++    const handle = await writer.sessionPersistence.create(session.header)
++    session.append('turn/start', { turn: 1 })
++    const message = session.append('user/message', createUserMessage({
++      content: [{ type: 'text', text: 'A human request' }], source: { kind: 'user' },
++    }), { surfaceOp: 'append' })
++    session.append('request/header', {
++      header: { config: { provider: 'main', model: 'chat' } }, reason: 'change',
++    })
++    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
++    writer.sessionTitle.proposeFromAgent(session, '  Agent title  ', SessionTitleProviderId('dsh-companion/agent-title-tool'))
++    await handle.close()
++    await writer.fiber.dispose()
++
++    const reader = new Context()
++    await reader.plugin(SessionStore)
++    await reader.plugin(SessionProjectionRegistry)
++    await reader.plugin(JsonlSessionPersistence, { root, compression: 'none' })
++    const restored = await reader.sessionPersistence.open(id, 'read')
++    try {
++      const { events } = await restored.read()
++      expect(foldSessionTitle(events)).toMatchObject({
++        title: 'Agent title', messageSeqs: [message.seq],
++        source: { kind: 'provider', provider: 'dsh-companion/agent-title-tool', model: { provider: 'main', model: 'chat' } },
++      })
++    } finally {
++      await restored.close()
++      await reader.fiber.dispose()
++    }
++  })
++
+   it('round-trips through a remounted JSONL backend', async () => {
+     const root = await mkdtemp(join(tmpdir(), 'dsh-title-jsonl-'))
+     roots.push(root)
 diff --git a/packages/session/session-title/tests/agent-proposal.spec.ts b/packages/session/session-title/tests/agent-proposal.spec.ts
 new file mode 100644
-index 0000000000..acde085e5e
 --- /dev/null
 +++ b/packages/session/session-title/tests/agent-proposal.spec.ts
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,87 @@
++import AgentRegistry from '@deepseek-ai/dsh-agent'
 +import { Context } from '@deepseek-ai/cordis'
 +import { describe, expect, it, vi } from 'vitest'
 +import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -222,6 +173,7 @@ index 0000000000..acde085e5e
 +  const ctx = new Context()
 +  await ctx.plugin(SessionStore)
 +  await ctx.plugin(SessionProjectionRegistry)
++  await ctx.plugin(AgentRegistry)
 +  await ctx.plugin(SessionTitleService, CONFIG)
 +  const session = ctx.sessions.create(SessionId(id))
 +  return { ctx, session }
@@ -282,83 +234,13 @@ index 0000000000..acde085e5e
 +    session.append('request/header', {
 +      header: { config: { provider: 'main', model: 'model' } }, reason: 'change',
 +    })
++    const refresh = ctx.sessionTitle.refresh(session).catch(error => error)
 +    await new Promise(resolve => setTimeout(resolve, 0))
 +    expect(generate).toHaveBeenCalledOnce()
 +    ctx.sessionTitle.proposeFromAgent(session, 'Agent wins', TOOL_ID)
 +    release?.()
++    await refresh
 +    await new Promise(resolve => setTimeout(resolve, 0))
 +    expect(ctx.sessionTitle.get(session)?.title).toBe('Agent wins')
 +  })
 +})
-diff --git a/packages/session/session-title/tests/persistence.spec.ts b/packages/session/session-title/tests/persistence.spec.ts
-index ef164362d7..6db7e0d282 100644
---- a/packages/session/session-title/tests/persistence.spec.ts
-+++ b/packages/session/session-title/tests/persistence.spec.ts
-@@ -7,7 +7,7 @@ import { join } from 'node:path'
- import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
- import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
- import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
--import SessionTitleService, { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
-+import SessionTitleService, { foldSessionTitle, SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
- 
- const CONFIG = {
-   fallbackMaxWords: 5,
-@@ -61,6 +61,46 @@ async function expectPersistedTitle(ctx: Context, id: ReturnType<typeof SessionI
- }
- 
- describe('session title persistence round trips', () => {
-+  it('reopens an agent-proposed title with its human citations and main model route', async () => {
-+    const root = await mkdtemp(join(tmpdir(), 'dsh-agent-title-jsonl-'))
-+    roots.push(root)
-+    const id = SessionId('agent-title-jsonl')
-+    const writer = new Context()
-+    await writer.plugin(SessionStore)
-+    await writer.plugin(SessionProjectionRegistry)
-+    await writer.plugin(JsonlSessionPersistence, { root, compression: 'none' })
-+    await writer.plugin(SessionTitleService, CONFIG)
-+    const session = writer.sessions.create(id)
-+    const handle = await writer.sessionPersistence.create(session.header)
-+    session.append('turn/start', { turn: 1 })
-+    const message = session.append('user/message', createUserMessage({
-+      content: [{ type: 'text', text: 'A human request' }], source: { kind: 'user' },
-+    }), { surfaceOp: 'append' })
-+    session.append('request/header', {
-+      header: { config: { provider: 'main', model: 'chat' } }, reason: 'change',
-+    })
-+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-+    writer.sessionTitle.proposeFromAgent(session, '  Agent title  ', SessionTitleProviderId('dsh-companion/agent-title-tool'))
-+    await handle.close()
-+    await writer.fiber.dispose()
-+
-+    const reader = new Context()
-+    await reader.plugin(SessionStore)
-+    await reader.plugin(SessionProjectionRegistry)
-+    await reader.plugin(JsonlSessionPersistence, { root, compression: 'none' })
-+    const restored = await reader.sessionPersistence.open(id, 'read')
-+    try {
-+      const { events } = await restored.read()
-+      expect(foldSessionTitle(events)).toMatchObject({
-+        title: 'Agent title', messageSeqs: [message.seq],
-+        source: { kind: 'provider', provider: 'dsh-companion/agent-title-tool', model: { provider: 'main', model: 'chat' } },
-+      })
-+    } finally {
-+      await restored.close()
-+      await reader.fiber.dispose()
-+    }
-+  })
-+
-   it('round-trips through a remounted JSONL backend', async () => {
-     const root = await mkdtemp(join(tmpdir(), 'dsh-title-jsonl-'))
-     roots.push(root)
-diff --git a/scripts/gen-cordis-catalog.ts b/scripts/gen-cordis-catalog.ts
-index 8c21f702e4..83cf4f932a 100644
---- a/scripts/gen-cordis-catalog.ts
-+++ b/scripts/gen-cordis-catalog.ts
-@@ -593,6 +593,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
-   SessionTitleObservation: 'session-query.md',
-   SessionTitleObservationResult: 'session-query.md',
-   SessionTitleProvider: 'session-title.md',
-+  SessionTitleProviderId: 'session-title.md',
-   SessionTitleSnapshot: 'session-title.md',
-   SkillCatalogSnapshot: 'skills.md',
-   SkillDefinition: 'skills.md',

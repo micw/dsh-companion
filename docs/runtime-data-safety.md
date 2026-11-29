@@ -1,0 +1,41 @@
+# Runtime data safety and optional offline snapshots
+
+Normal installed activation, source reuse, browser launch and guarded handover do **not** run a data-home compatibility preflight. An existing, stale or null `<home>.companion-compatibility.json` sidecar does not authorize or deny normal connections or activation. There is no need to delete sidecars or user data. Manifest integrity, authenticated runtime authority, current SDK compatibility and the shared lifecycle manager lock remain enforced.
+
+An executable rollback is not a data rollback. A failed startup can already have written canonical events, credentials, attachments or profile state. Matching persistence schema numbers do not establish old-reader compatibility. Operators may choose the offline tools below for deliberate maintenance; they are **opt-in utilities, not activation prerequisites**.
+
+## Explicit offline preparation
+
+`prepareRuntimeDataHome(payload, lifecycleRoot, dataHome, prepareOfflineHome)` remains available as an explicit programmatic boundary for snapshot upgrade and restore orchestration. It verifies the payload, holds the manager lock, refuses running or unresolved ownership, and publishes a blocked maintenance fence before invoking the caller. This fence belongs to the optional maintenance protocol; normal activation does not consult it.
+
+The caller must first coordinate and stop **all** writers, including source/F5 runtimes, desktop/Remote-SSH clients, connectors/PWA and import tools. The manager lock alone cannot fence arbitrary external writers or older installers. For upgrade, the callback must create and verify a complete, consistent snapshot of the stopped authoritative home before returning. For restore, it must restore and verify the complete snapshot corresponding to the selected old payload. The callback is trusted orchestration code, not proof supplied by a boolean flag; this API does not implement or attest a snapshot tool.
+
+## Optional offline lifecycle CLI
+
+After compiling the extension, an independent offline operator can run `env -u NODE_OPTIONS node scripts/runtime-data-upgrade.mjs --config /absolute/private-config.json`. The config must be a regular private file (no group/other permissions); no config values or data contents are printed. This command **prepares only**; it never stops or starts a runtime.
+
+Required config fields are `operation` (`prepare-upgrade` or `restore`), absolute canonical `payload` (target runtime), `sourcePayload` (current runtime), `ownerRoot`, `dataHome`, `snapshot`, and the explicit operator attestations `allExternalWritersStopped: true` and `independentOfflineOperator: true`. These attestations are an operational contract, not automatic detection of arbitrary writers. All paths reject symlinked ancestors. The owner root must already exist and must be the canonical sibling `runtime-owner` directory beside `dataHome`.
+
+The optional upgrade command requires an existing source compatibility fence matching the verified source payload under the manager lock. An operator choosing this tool can explicitly call `preflightRuntimeDataHome(currentPayload, ownerRoot, dataHome)` while the known current owner is still live to establish legacy provenance. Supply the exact executing payload, not a candidate. The utility authenticates the owner and checks its qualified manifest; a stale pointer or unqualified source owner cannot bootstrap this maintenance provenance. No normal connection or handover invokes this utility automatically.
+
+For upgrade, `snapshot` must be absent in an existing parent directory outside the home. The command copies the complete home and verifies a SHA-256/size/type/mode inventory against both the copy and the still-stopped source. It rejects symlinks, sockets, other special entries and special permission bits. The authoritative home root must be private `0700`. Ordinary inner modes such as files `0644` and directories `0755` are supported without changing the live original: format-2 inventory records the original modes, while snapshot copies strip group/other permissions and retain owner permissions (including owner execute). Restore reconstructs original ordinary modes and revalidates exact bytes, types and modes under the private `0700` home root. The format does not claim preservation of ACLs, extended attributes or external ownership semantics. Snapshot metadata contains paths/digests and must remain private. An incomplete snapshot is retained but never accepted without a complete validated inventory.
+
+For restore, use the old runtime as `payload` and its pre-upgrade snapshot. The inventory must match that runtime's data compatibility identity. The command validates the inventory before touching the home, stages and verifies a full copy beside it, renames the current home to a uniquely named retained recovery directory, then installs and verifies the restored home. It never deletes the candidate-mutated tree. Interrupted rename recovery requires operator review. Keep all writers stopped throughout optional preparation or restore. Inventory checks integrity, not authenticity against an attacker able to rewrite the private snapshot and metadata. Failed maintenance leaves its sidecar blocked for subsequent maintenance calls, but does not impose an activation gate.
+
+## Source/F5 and guarded handover boundaries
+
+Shared-home source takeover remains unsupported: the workspace launcher reuses an authenticated qualified managed runtime without source writes, or refuses before profile synchronization, builds, stop requests or runtime startup. Managed reuse and browser launch require the executing payload's upstream repository/commit/tree and ordered patch identities/digests to match the current Companion source pin. This is a current-client SDK admission check, not a data-home fence. Browser launch follows the authenticated runtime origin, validates bootstrap authority, and never prints the launch token. A live unqualified `source` owner does not authorize shared-home takeover.
+
+For a disposable source experiment, explicitly set `DSH_COMPANION_ISOLATED_SOURCE_HOME` to a new empty private home outside the managed product root, with an existing canonical parent. Before writes/start, the source checkout package version must match the pinned upstream version expected by the current Companion client. Dirty same-version experiments are allowed on this disposable path; version equality is a minimum SDK admission check. The launcher owns its sibling `runtime-owner` lock and refuses existing ownership or populated data. It neither creates nor checks compatibility sidecars. Restart/migration of an existing source home remains unsupported; choose another empty disposable home rather than deleting authoritative data. The Extension Development Host discovers this isolated root only when the same explicit environment variable is inherited. The extension connection and browser bootstrap independently check the current SDK. Packaged activation ignores the development-only opt-in.
+
+Guarded handover retains payload verification, authenticated bootstrap, expected instance ownership checks, and a complete canonical Session-idle waiting period before activation. It does not run data compatibility preflight. The installer retains its lifecycle manager lock. An agent inside the runtime must **not stop its own runtime mid-turn**: finish the conversation first and use an independently owned terminal/service for approved handover. Never stop an active backend as part of a connection check.
+
+## Deliberate maintenance guidance
+
+- Schedule an approved quiescent boundary and coordinate every client and writer before optional snapshot work.
+- Qualify exact immutable runtimes on isolated data copies; do not infer safe data downgrade from executable availability.
+- Capture the complete authoritative home, including attachments and profile/config/credential state. Include external archive/worktree state separately where required.
+- Verify snapshot integrity and restoration on a disposable destination, preserving its runtime association.
+- Validate authenticated readiness and restored sessions before releasing clients. Never report snapshot restoration merely because a binary starts.
+
+No live migration, snapshot, restart or production-data inspection is performed by the development tests.

@@ -73,11 +73,7 @@ export class ClaudeWireClient {
     if (contentType !== 'text/event-stream') {
       await response.body?.cancel()
       const id = requestId(response)
-      throw new LlmError(
-        `Claude Wrapper Advanced responses endpoint returned ${contentType ?? 'no content type'} instead of text/event-stream`,
-        'PROTOCOL',
-        { status: response.status, ...id === undefined ? {} : { requestId: id } },
-      )
+      throw LlmError.fromFailure({ message: `Claude Wrapper Advanced responses endpoint returned ${contentType ?? 'no content type'} instead of text/event-stream`, code: 'PROTOCOL', ...({ status: response.status, ...id === undefined ? {} : { requestId: id } }) })
     }
     if (response.body === null) {
       throw new LlmError('Claude Wrapper Advanced responses endpoint returned no body', 'EMPTY_RESPONSE')
@@ -96,22 +92,18 @@ export class ClaudeWireClient {
     if (contentType !== 'application/json') {
       await response.body?.cancel()
       const id = requestId(response)
-      throw new LlmError(
-        `Claude Wrapper Advanced ${path} endpoint returned ${contentType ?? 'no content type'} instead of application/json`,
-        'PROTOCOL',
-        { status: response.status, ...id === undefined ? {} : { requestId: id } },
-      )
+      throw LlmError.fromFailure({ message: `Claude Wrapper Advanced ${path} endpoint returned ${contentType ?? 'no content type'} instead of application/json`, code: 'PROTOCOL', ...({ status: response.status, ...id === undefined ? {} : { requestId: id } }) })
     }
     const text = await readBounded(response, MAX_JSON_RESPONSE_BYTES, path)
     try {
       return JSON.parse(text)
     } catch (error: unknown) {
       const id = requestId(response)
-      throw new LlmError(`Claude Wrapper Advanced ${path} endpoint returned invalid JSON`, 'PROTOCOL', {
+      throw LlmError.fromFailure({ message: `Claude Wrapper Advanced ${path} endpoint returned invalid JSON`, code: 'PROTOCOL', ...({
         cause: error,
         status: response.status,
         ...id === undefined ? {} : { requestId: id },
-      })
+      }) }, { cause: error })
     }
   }
 
@@ -169,18 +161,18 @@ async function responseError(response: Response): Promise<LlmError> {
   }
   const delay = retryAfter(response.headers.get('retry-after'))
   const id = requestId(response)
-  return new LlmError(message, httpErrorCode(response.status), {
+  return LlmError.fromFailure({ message: message, code: httpErrorCode(response.status), ...({
     status: response.status,
     ...delay === undefined ? {} : { providerRetryAfterMs: delay },
     ...id === undefined ? {} : { requestId: id },
-  })
+  }) })
 }
 
 async function readBounded(response: Response, limit: number, label: string): Promise<string> {
   const declared = Number(response.headers.get('content-length') ?? Number.NaN)
   if (Number.isFinite(declared) && declared > limit) {
     await response.body?.cancel()
-    throw new LlmError(`Claude Wrapper Advanced ${label} response exceeds ${String(limit)} bytes`, 'RESPONSE_TOO_LARGE')
+    throw LlmError.fromFailure({ message: `Claude Wrapper Advanced ${label} response exceeds ${String(limit)} bytes`, code: 'RESPONSE_TOO_LARGE' })
   }
   if (response.body === null) return ''
   const reader = response.body.getReader()
@@ -193,7 +185,7 @@ async function readBounded(response: Response, limit: number, label: string): Pr
       const chunk = new Uint8Array(result.value)
       total += chunk.byteLength
       if (total > limit) {
-        throw new LlmError(`Claude Wrapper Advanced ${label} response exceeds ${String(limit)} bytes`, 'RESPONSE_TOO_LARGE')
+        throw LlmError.fromFailure({ message: `Claude Wrapper Advanced ${label} response exceeds ${String(limit)} bytes`, code: 'RESPONSE_TOO_LARGE' })
       }
       chunks.push(chunk)
     }

@@ -13,7 +13,7 @@ function rowIds(value) {
   return [...value.matchAll(/^-?\s*- id: ([^\n]+)$/gmu)].map(match => match[1]);
 }
 
-test('the Companion preset tracks pinned DSH standard except fork delegation and its additional Session tools', async () => {
+test('the Companion preset makes every divergence from the pinned DSH standard explicit', async () => {
   const manifest = await loadUpstreamManifest();
   const source = process.env.DSH_COMPANION_DSH_SOURCE
     ?? new URL('../../deepseek-harness', import.meta.url).pathname;
@@ -22,15 +22,18 @@ test('the Companion preset tracks pinned DSH standard except fork delegation and
     'show', `${manifest.upstream.commit}:packages/bundle/web-app/presets/standard.patch.yml`,
   ], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
   const companion = await readFile(presetUrl, 'utf8');
+  const omittedStandardIds = new Set(['tool-subagent-fork', 'tool-ask-user', 'tool-schedule', 'tool-office', 'tool-plugin-market']);
+  const companionOnlyIds = new Set(['tool-session-title', 'tool-session-query', 'tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph']);
   const standardIds = rowIds(standard)
-    .filter(id => id !== 'tool-subagent-fork' && id !== 'tool-ask-user')
+    .filter(id => !omittedStandardIds.has(id))
     .map(id => id === 'preset-standard' ? 'preset-dsh-companion' : id);
-  assert.deepEqual(rowIds(companion).filter(id => id !== 'tool-session-title' && id !== 'tool-session-query'), standardIds);
+  assert.deepEqual(rowIds(companion).filter(id => !companionOnlyIds.has(id)), standardIds);
   assert.doesNotMatch(companion, /- id: tool-ask-user/u);
   assert.match(companion, /- id: tool-session-title\n\s+name: '@dsh-companion\/tool-session-title'/u);
   assert.match(companion, /id: dsh-companion/u);
   assert.match(companion, /When the user explicitly asks for a diagram, use a fenced mermaid block/u);
-  assert.match(companion, /- id: agent-instructions\n\s+name: '@deepseek-ai\/dsh-agent-instructions'\n\s+config:\n\s+dshHome: !!js process\.getBuiltinModule\('node:path'\)\.join\(process\.getBuiltinModule\('node:os'\)\.homedir\(\), '\.agents'\)\n\s+maxBytes: 65536/u);
+  assert.doesNotMatch(companion, /\{\{cwd\}\}/u, 'Working-directory context is owned by the canonical upstream contributor, not persona interpolation');
+  assert.match(companion, /- id: agent-instructions\n\s+name: '@deepseek-ai\/dsh-agent-instructions'\n\s+config:\n\s+maxBytes: 65536/u);
   assert.doesNotMatch(companion, /tool-subagent-fork|subagent_fork|provider: fork/u);
 });
 
@@ -47,8 +50,8 @@ test('the Companion preset enables upstream Session research tools with a resolv
   const preset = await readFile(presetUrl, 'utf8');
   const manifest = JSON.parse(await readFile(new URL('../packages/bundle/package.json', import.meta.url), 'utf8'));
   assert.match(preset, /- id: tool-session-query\n\s+name: '@deepseek-ai\/dsh-tool-session-query'/u);
-  assert.equal(manifest.dependencies['@deepseek-ai/dsh-tool-session-query'],
-    'link:../../../deepseek-harness/packages/session-query/tool-session-query');
+  assert.match(manifest.dependencies['@deepseek-ai/dsh-tool-session-query'],
+    /^link:.*\/packages\/experimental\/tool-session-query$/u);
 });
 
 test('the Companion bundle selects its declarative preset and dedicated providers', async () => {

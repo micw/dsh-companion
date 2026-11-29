@@ -1,25 +1,13 @@
-# Empty Enhanced SEA Assets Patch Assessment
+# Empty Enhanced SEA Assets — retired
 
-## Requirement
+## Upgrade disposition
 
-The compressed `@yao-pkg/pkg` enhanced-SEA VFS passes each asset's declared plaintext size as `maxOutputLength` to Node's Zstd decoder. Node 24 rejects zero, so reading an empty packaged file fails with `ERR_OUT_OF_RANGE`. The DSH Companion runtime rebuilt for the title-tool update exposed this while resuming every Session; the Session logs themselves decoded successfully outside the executable.
+Removed from the ordered series for published DSH `dsh-v0.2.2-rc.3`, commit `38a6a5c965aa99ab525161efb7cc5cf1fe62fced`. The target's pinned `@yao-pkg/pkg@6.21.0` patch already uses `maxOutputLength: Math.max(1, maxOutputLength)` and rejects decoded lengths unequal to the declared asset size. The equivalent bounded decoder is present in both the main and embedded Worker bootstrap. Retaining a second identical patch would fail application or duplicate ownership.
 
-## Scope
+## Original requirement and security
 
-The patch updates DSH's pinned `@yao-pkg/pkg@6.21.0` dependency patch and lockfile. It gives Node a one-byte minimum decode cap for an empty asset and checks the decoded length against the manifest before caching it. The same change is present in the main and Worker SEA bootstrap copies and their source. It does not change Session data, asset contents, provider requests, or tool behavior.
+Node rejects a zero decoder bound for empty compressed assets. The upstream fix preserves every empty asset, admits at most one decoded byte for an empty entry, and rejects any nonzero output before exposing or caching it. Nonempty assets must match their declared sizes as well. No Session or provider semantics change.
 
-## Alternatives
+## Maintenance
 
-Dropping empty assets would change the packaged file tree, and disabling compression would return the runtime to the injector-size failure that required the existing Zstd patch. A one-byte minimum with exact decoded-length validation preserves both the asset and the decompression limit.
-
-## Security assessment
-
-The VFS still validates a finite nonnegative manifest size and bounds decompression. For an empty file the decoder may produce at most one byte, but any nonzero decoded length is rejected before the asset is exposed or cached. Nonempty assets must also match their declared size. Corrupt or inconsistent archives fail closed.
-
-## Compatibility and maintenance
-
-The patch is tied to DSH `dsh-v0.1.7-rc.2` and the exact `@yao-pkg/pkg@6.21.0` dependency patch. A real compressed Node 24 SEA fixture reading both empty and nonempty assets passes. Companion's managed-runtime and Session-resume smokes must run on every runtime upgrade. Retire this patch when the pinned pkg release handles zero-length assets with an equivalent bound and length check.
-
-## Upstream discussion
-
-Before a public Companion release, report the reproducible zero-length-asset failure to the pkg maintainer and record a DSH upgrade/patch-removal discussion or PR in `runtime/dsh/upstream.json`. Internal builds retain `null` while that link remains open.
+The remaining reproducible-bootstrap patch layers only its deterministic main filename change on the target's existing pkg patch. A packaged-runtime empty/nonempty-asset smoke remains a release gate; source equivalence is not a substitute for a built-runtime smoke. No upstream Discussion URL is fabricated for the retired patch.

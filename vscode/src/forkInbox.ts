@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 interface RecordValue { [key: string]: unknown }
 const record = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -40,10 +42,37 @@ export function forkInboxIds(state: unknown, window: unknown, inbox: unknown, at
   return ids;
 }
 
-/** The graph, not a caller-supplied child id, establishes ownership. */
-export function assertForkChild(list: unknown, sourceId: string, childId: string): void {
-  if (sourceId === childId || !record(list) || !record(list.byId) || !record(list.byId[childId])
-    || list.byId[childId].parentId !== sourceId) throw new Error('Fork child does not belong to the source Session');
+/** Prove the exact inherited canonical prefix; ordinary forks no longer carry parent lineage. */
+export function assertForkChild(list: unknown, sourceId: string, childId: string,
+  sourceWindow: unknown, childWindow: unknown, atSeq: number): void {
+  if (sourceId === childId || !record(list) || !record(list.byId) || !record(list.byId[sourceId])
+    || !record(list.byId[childId]) || list.byId[childId].origin === 'subagent'
+    || (list.byId[childId].parentId !== undefined && list.byId[childId].parentId !== sourceId)) {
+    throw new Error('Fork child does not belong to the source Session');
+  }
+  const prefix = (window: unknown): RecordValue[] => {
+    if (!Number.isSafeInteger(atSeq) || atSeq < 0 || !record(window) || !Array.isArray(window.entries)) {
+      throw new Error('Fork source prefix is unavailable');
+    }
+    const events = window.entries.filter(entry => record(entry) && entry.type === 'event')
+      .map(entry => record(entry.event) ? entry.event : undefined)
+      .filter((event): event is RecordValue => event !== undefined && typeof event.seq === 'number' && event.seq <= atSeq);
+    if (events.length !== atSeq + 1 || events.some((event, index) => event.seq !== index)) {
+      throw new Error('Fork source prefix is incomplete');
+    }
+    return events;
+  };
+  const source = prefix(sourceWindow);
+  const child = prefix(childWindow);
+  if (source.at(-1)?.type !== 'turn/end' || !isDeepStrictEqual(source, child)) {
+    throw new Error('Fork inherited prefix does not match the source Session cut');
+  }
+  if (!record(childWindow) || !Array.isArray(childWindow.entries)
+    || !childWindow.entries.some(entry => record(entry) && entry.type === 'event' && record(entry.event)
+      && entry.event.seq === atSeq + 1 && entry.event.type === 'session/end-seed'
+      && record(entry.event.data) && entry.event.data.inherited === true)) {
+    throw new Error('Fork seed boundary is unavailable or does not match the source cut');
+  }
 }
 
 /** A successful transport response is not proof that queue removal was accepted. */

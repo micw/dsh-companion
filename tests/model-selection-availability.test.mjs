@@ -25,6 +25,9 @@ function fixture({ initialCatalog = catalog, initialSelection = catalog.default,
     const state = {}, send = fixture.send, prompt = {}, stop = {}, composer = {dataset:{}};
     const pendingQueueActions = new Map(), pendingImages = fixture.images, compactionSubmitGate = {locked:false};
     let clientReady = fixture.ready;
+    function backendReady() { return clientReady; }
+    function updateApprovalAvailability() {}
+    const compactButton = {};
     const vscode = {postMessage: message => fixture.posts.push(message)};
     // This fixture owns model/composer projections only; transcript routing is tested with the real presenter elsewhere.
     function applySharedTranscriptMessage() {return false;}
@@ -72,6 +75,29 @@ test('route loss, disabled-model selection and incompatible images immediately d
   assert.equal(images.send.disabled, false);
   images.deliver({ type: 'modelCatalog', catalog: { ...catalog, groups: [{ ...catalog.groups[0], models: catalog.groups[0].models.map(model => ({ ...model, inputModalities: ['text'] })) }] } });
   assert.equal(images.send.disabled, true);
+});
+
+test('pending catalog disables model controls without changing established restored-route availability', () => {
+  const loading = fixture({ initialCatalog: null, initialSelection: { provider: 'provider', model: 'enabled' } });
+  assert.equal(loading.send.disabled, true);
+  assert.equal(loading.trigger.disabled, true);
+  assert.match(loading.trigger.title, /provider\/enabled.*loading models/);
+  for (const selection of [
+    { provider: 'provider', model: 'unknown' },
+    { provider: 'provider', model: 'enabled', reasoningEffort: 'unknown' },
+  ]) {
+    const f = fixture({ initialSelection: selection });
+    assert.equal(f.send.disabled, false, 'Existing provider-route availability remains unchanged after catalog load');
+  }
+  const reasoningCatalog = { ...catalog, groups: [{ ...catalog.groups[0], models: [{
+    id: 'enabled', name: 'Enabled', reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+  }] }] };
+  for (const reasoningEffort of [undefined, 'high']) {
+    const f = fixture({ initialCatalog: reasoningCatalog, initialSelection: {
+      provider: 'provider', model: 'enabled', ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    } });
+    assert.equal(f.send.disabled, false);
+  }
 });
 
 test('invalid selection/catalog messages do not unlock a disabled composer or bypass connection readiness', () => {

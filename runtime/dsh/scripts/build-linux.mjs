@@ -9,6 +9,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { stageCompanionPackages } from './stage-companion.mjs';
+import { compilePairedCompanion } from './compile-paired.mjs';
+import { validateResourceLayout } from './resource-layout.mjs';
 import { loadUpstreamManifest, patchSetSha256 } from './manifest.mjs';
 
 const TARGET = 'linux-x64';
@@ -34,12 +36,10 @@ if (!/^[0-9a-f]{64}$/u.test(runtimeId)) {
 const source = resolve(values.source);
 const output = resolve(values.output);
 const manifest = await loadUpstreamManifest();
-// Never package an arbitrary old connector bundle left in the workspace.
-await run('pnpm', ['--filter', '@dsh-companion/runtime-connector', 'build'], {
-  cwd: resolve(import.meta.dirname, '../../..'),
-});
 const buildEpoch = execFileSync('git', ['-C', source, 'show', '-s', '--format=%ct', manifest.upstream.commit], { encoding: 'utf8' }).trim();
 const buildEnvironment = { ...process.env, CI: '1', TZ: 'UTC', SOURCE_DATE_EPOCH: buildEpoch };
+delete buildEnvironment.NODE_OPTIONS;
+let paired;
 await requireAbsent(output, 'Runtime payload output');
 await mkdir(dirname(output), { recursive: true, mode: 0o700 });
 const prepared = join(dirname(output), '.dsh-companion-dsh-source-linux-x64');
@@ -52,7 +52,8 @@ try {
   ]);
   await run('pnpm', ['install', '--frozen-lockfile'], { cwd: prepared, env: buildEnvironment });
   await run('pnpm', ['run', 'build'], { cwd: prepared, env: buildEnvironment });
-  const profileBundles = await stageCompanionPackages(prepared, resolve(import.meta.dirname, '../../..'));
+  paired = await compilePairedCompanion(prepared, resolve(import.meta.dirname, '../../..'), buildEnvironment);
+  const profileBundles = await stageCompanionPackages(prepared, paired.root);
   await run('pnpm', ['install', '--no-frozen-lockfile'], { cwd: prepared, env: buildEnvironment });
   const clientBundle = join(prepared, 'dist-exe', 'dsh-companion-client-runtime.js');
   await bundleClientRuntime(prepared, clientBundle);
@@ -66,13 +67,12 @@ try {
   const executableName = 'dsh';
   const sourceExecutable = join(prepared, 'dist-exe', 'deepseek-harness-sdk-runtime-linux-x64');
   const sourceRipgrep = `${sourceExecutable}-rg`;
-  const sourceOffice = `${sourceExecutable}-office`;
   const sourceResources = join(prepared, 'dist-exe', 'linux-x64');
+  await validateResourceLayout(sourceResources);
   await removeCaseInsensitiveTerminfoAliases(sourceResources);
   const artifacts = [
     await copyArtifact(sourceExecutable, join(output, executableName), true),
     await copyArtifact(sourceRipgrep, join(output, 'dsh-rg'), true),
-    ...await copyArtifactTree(sourceOffice, join(output, 'dsh-office'), output),
     ...await copyArtifactTree(sourceResources, join(output, 'linux-x64'), output),
     await copyArtifact(clientBundle, join(output, 'client-runtime.js'), false),
     await copyArtifact(
@@ -81,7 +81,7 @@ try {
       false,
     ),
     await copyArtifact(
-      resolve(import.meta.dirname, '../../../packages/runtime-connector/lib/connector.mjs'),
+      join(paired.root, 'packages/runtime-connector/lib/connector.mjs'),
       join(output, 'remote-connector.mjs'),
       false,
     ),
@@ -125,6 +125,7 @@ try {
   await rm(output, { recursive: true, force: true });
   throw error;
 } finally {
+  await paired?.dispose();
   await rm(prepared, { recursive: true, force: true });
 }
 
@@ -227,7 +228,7 @@ async function healthCheck(executable, profileBundles) {
   await writeManagedProfile(dshHome, profileBundles);
   const port = await freePort();
   const cleanEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => (
-    !/(?:KEY|SECRET|TOKEN|PASSWORD)/iu.test(name)
+    name !== 'NODE_OPTIONS' && !/(?:KEY|SECRET|TOKEN|PASSWORD)/iu.test(name)
   )));
   const child = spawn(executable, [
     '--profile', 'dsh-companion', '--no-open', '--port', String(port),
@@ -277,7 +278,6 @@ async function writeManagedProfile(dshHome, profileBundles) {
     dsh: {
       profile: {
         bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...profileBundles],
-        patchReload: 'startup',
       },
     },
   }, null, 2)}\n`);
@@ -319,7 +319,9 @@ async function requireAbsent(path, label) {
 }
 
 async function run(command, args, options = {}) {
-  const child = spawn(command, args, { ...options, stdio: 'inherit' });
+  const env = { ...(options.env ?? process.env) };
+  delete env.NODE_OPTIONS;
+  const child = spawn(command, args, { ...options, env, stdio: 'inherit' });
   const code = await new Promise((resolveExit, rejectExit) => {
     child.once('error', rejectExit);
     child.once('exit', (value, signal) => {

@@ -48,7 +48,7 @@ export async function* translateClaudeWireStream(events: AsyncIterable<ClaudeWir
       }
       case 'done': {
         if (!sawTool && !event.text.startsWith(text)) {
-          throw new LlmError('Claude Wrapper Advanced terminal text contradicts streamed text', 'PROTOCOL')
+          throw LlmError.fromFailure({ message: 'Claude Wrapper Advanced terminal text contradicts streamed text', code: 'PROTOCOL' })
         }
         if (textOpen === undefined && !sawTool && event.text.length > 0) {
           const at = index++; yield { type: 'block-start', index: at, blockType: 'text' }; yield { type: 'text-delta', index: at, text: event.text }; yield { type: 'block-end', index: at, block: { type: 'text', text: event.text } }

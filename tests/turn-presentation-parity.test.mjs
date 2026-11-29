@@ -23,7 +23,7 @@ function fixture() {
   const events = [];
   const sink = new Proxy({}, { get(_target, type) { return (...args) => { const event = { type, args }; events.push(event); view.event(event); }; } });
   const catalog = { default: { provider: 'fixture', model: 'fixture' }, routableProviders: ['fixture'], groups: [], failures: [] };
-  const client = Reflect.construct(DshClient, [undefined, sink, catalog, { requestAliases: new Map() }]);
+  const client = Reflect.construct(DshClient, [undefined, sink, catalog, { requestAliases: new Map(), disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } }]);
   const receive = (entry, restored = false) => Reflect.get(client, 'receiveHistoryRecord').call(client, entry, restored);
   const chunk = value => Reflect.get(client, 'receiveCanonicalEntry').call(client, { type: 'transient', event: { type: 'assistant/live-chunk', time: 5,
     data: { attemptId: 'attempt', turn: 1, step: 1, chunk: value } } }, false);

@@ -65,7 +65,7 @@ function fixture({ prepare, persist } = {}) {
   vm.runInContext(activation, sandbox);
   vm.runInContext(serializer, sandbox);
   return { sandbox, events, posts, configurations, storage, sourcePending, childPending,
-    activate: () => sandbox.activate(message),
+    activate: (input = message) => sandbox.activate(input),
     restore: state => sandbox.deserialize(panel, state),
     assertSourceUnchanged: () => assert.deepEqual(sourcePending, originalPending),
   };
@@ -161,6 +161,17 @@ for (const marker of [undefined, false, true]) {
     assert.deepEqual(args[6], marker === true ? undefined : draft);
     assert.equal(args[7], undefined, 'restore never resubmits a prompt');
     assert.equal(f.events.some(event => event[0] === 'prepare' || event[0] === 'fork'), false);
+    f.assertSourceUnchanged();
+  });
+}
+
+for (const restored of [false, true]) {
+  test(`Webview fields cannot replace the host fork receipt target (restored: ${restored})`, async () => {
+    const f = fixture();
+    if (restored) f.storage.set('forkDraftChild:draft-1', 'child-1');
+    await f.activate({ ...message, childId: 'foreign-child', sessionId: 'foreign-child', sourceSessionId: 'foreign-source', atSeq: 99 });
+    assert.deepEqual(f.events.find(event => event[0] === 'prepare'), ['prepare', 'child-1', 12]);
+    assert.equal(f.configurations[0][5], 'child-1');
     f.assertSourceUnchanged();
   });
 }

@@ -1,8 +1,7 @@
 diff --git a/docs/subsystems/compaction.md b/docs/subsystems/compaction.md
-index 6e135025ab..260f76909d 100644
 --- a/docs/subsystems/compaction.md
 +++ b/docs/subsystems/compaction.md
-@@ -175,13 +175,14 @@ abstract compactIfNeeded( agent: CompactionAgentContext, trigger: CompactionTrig
+@@ -175,13 +175,14 @@
   * @param agent - idle agent whose durable history should be compacted.
   * @param signal - cancellation scoped to this compaction request.
   * @param sourceCommandId - initiating command identity for a manual compaction.
@@ -19,10 +18,9 @@ index 6e135025ab..260f76909d 100644
  /**
   * Forcibly compact a range of surface nodes into a single summary node.
 diff --git a/docs/subsystems/compaction.zh.md b/docs/subsystems/compaction.zh.md
-index 9b82fb7a7b..5e4f52bce9 100644
 --- a/docs/subsystems/compaction.zh.md
 +++ b/docs/subsystems/compaction.zh.md
-@@ -175,13 +175,14 @@ abstract compactIfNeeded( agent: CompactionAgentContext, trigger: CompactionTrig
+@@ -175,13 +175,14 @@
   * @param agent - idle agent whose durable history should be compacted.
   * @param signal - cancellation scoped to this compaction request.
   * @param sourceCommandId - initiating command identity for a manual compaction.
@@ -39,7 +37,6 @@ index 9b82fb7a7b..5e4f52bce9 100644
  /**
   * Forcibly compact a range of surface nodes into a single summary node.
 diff --git a/packages/compaction/command-compact/README.i18n.yaml b/packages/compaction/command-compact/README.i18n.yaml
-index 663500b013..aef45604c7 100644
 --- a/packages/compaction/command-compact/README.i18n.yaml
 +++ b/packages/compaction/command-compact/README.i18n.yaml
 @@ -18,8 +18,8 @@
@@ -67,10 +64,9 @@ index 663500b013..aef45604c7 100644
 +  en: a801d99a29b33911
 +  zh: 2e2c6eaaadbdbf82
 diff --git a/packages/compaction/command-compact/README.md b/packages/compaction/command-compact/README.md
-index 4c9a550feb..06b6c90fd5 100644
 --- a/packages/compaction/command-compact/README.md
 +++ b/packages/compaction/command-compact/README.md
-@@ -32,8 +32,9 @@ Type `/compact` in a chat UI when the conversation has grown long and you want t
+@@ -32,8 +32,9 @@
  | Input | Result |
  |---|---|
  | `/compact` | Condense one useful balanced older span even below automatic pressure, then report the replaced history-item count and estimated tokens. |
@@ -81,7 +77,7 @@ index 4c9a550feb..06b6c90fd5 100644
  
  ### What you see
  
-@@ -139,7 +140,7 @@ Discovery and command bookkeeping do not affect the cache. The accepted surface
+@@ -138,7 +139,7 @@
  These limits define when the command is a poor fit; they are the current package constraints.
  
  - **Idle-only** — `/compact` reports that condensation is unavailable when a turn or already accepted waking prompt has right of way; the command itself is not queued.
@@ -90,7 +86,7 @@ index 4c9a550feb..06b6c90fd5 100644
  - **Command adapters only** — surfaces without `ctx.commands` cannot invoke it and rely on automatic pressure compaction.
  
  <a id="dev-note"></a>
-@@ -151,6 +152,5 @@ These limits define when the command is a poor fit; they are the current package
+@@ -150,6 +151,5 @@
  This Dev Note is working context for maintainers and is explicitly non-authoritative; shipped behavior lives in the sections above, the package code, and the linked Agent Notes.
  
  - **Queued commands, undecided** — a `/compact` submitted while a turn has right of way reports `busy`; queuing the request instead of rejecting it remains an open direction.
@@ -98,10 +94,9 @@ index 4c9a550feb..06b6c90fd5 100644
  
  </details>
 diff --git a/packages/compaction/command-compact/README.zh.md b/packages/compaction/command-compact/README.zh.md
-index ad31604e9e..fdb92cc6ee 100644
 --- a/packages/compaction/command-compact/README.zh.md
 +++ b/packages/compaction/command-compact/README.zh.md
-@@ -32,8 +32,9 @@ kind: "package-reference"
+@@ -32,8 +32,9 @@
  | 输入 | 结果 |
  |---|---|
  | `/compact` | 即使未达到自动压力，也压缩一段有效、平衡的较早范围，然后报告被替换的历史项数量与估算 token 数。 |
@@ -112,7 +107,7 @@ index ad31604e9e..fdb92cc6ee 100644
  
  ### 你会看到什么
  
-@@ -139,7 +140,7 @@ kind: "package-reference"
+@@ -138,7 +139,7 @@
  这些限制说明该命令何时不合适；它们是当前包约束。
  
  - **仅限空闲状态**——当轮次或已获接纳的唤醒提示词拥有优先权时，`/compact` 会报告压缩暂不可用；命令本身不会排队。
@@ -121,7 +116,7 @@ index ad31604e9e..fdb92cc6ee 100644
  - **仅限命令适配器**——没有 `ctx.commands` 的接口无法调用该命令，只能依赖自动压力压缩。
  
  <a id="dev-note"></a>
-@@ -151,6 +152,5 @@ kind: "package-reference"
+@@ -150,6 +151,5 @@
  本开发备注是维护者的工作上下文，明确不具权威性；已交付行为以上文、包代码与所链接的 Agent Note 为准。
  
  - **命令排队，尚未决定**——轮次拥有优先权时提交的 `/compact` 会报告 `busy`；将请求排队而非拒绝仍是开放方向。
@@ -129,7 +124,6 @@ index ad31604e9e..fdb92cc6ee 100644
  
  </details>
 diff --git a/packages/compaction/command-compact/src/index.ts b/packages/compaction/command-compact/src/index.ts
-index 2e95de4ae4..0c5a8f598d 100644
 --- a/packages/compaction/command-compact/src/index.ts
 +++ b/packages/compaction/command-compact/src/index.ts
 @@ -6,12 +6,22 @@
@@ -156,7 +150,7 @@ index 2e95de4ae4..0c5a8f598d 100644
  
  /** Fail loudly if a locally closed union gains an unhandled member. */
  /* v8 ignore start -- closed-union backstop is unreachable without violating the TypeScript contract */
-@@ -55,16 +65,16 @@ function expectedFailure(error: ManualCompactionError): CommandResult {
+@@ -55,16 +65,16 @@
    }
  }
  
@@ -179,10 +173,9 @@ index 2e95de4ae4..0c5a8f598d 100644
      return {
        kind: 'success',
 diff --git a/packages/compaction/command-compact/tests/command-compact.spec.ts b/packages/compaction/command-compact/tests/command-compact.spec.ts
-index 73f0cf9728..e31e3b26c2 100644
 --- a/packages/compaction/command-compact/tests/command-compact.spec.ts
 +++ b/packages/compaction/command-compact/tests/command-compact.spec.ts
-@@ -32,7 +32,7 @@ class StubCompactionEngine extends CompactionEngine {
+@@ -32,7 +32,7 @@
    result: CompactionResult | null = RESULT
    failure: unknown
    operation: (() => Promise<CompactionResult | null>) | undefined
@@ -191,7 +184,7 @@ index 73f0cf9728..e31e3b26c2 100644
  
    override compactIfNeeded(
      _agent: CompactionAgentContext,
-@@ -50,8 +50,9 @@ class StubCompactionEngine extends CompactionEngine {
+@@ -50,8 +50,9 @@
      agent: ManualCompactAgentContext,
      signal: AbortSignal,
      sourceCommandId?: Parameters<CompactionEngine['compactNow']>[2],
@@ -202,7 +195,7 @@ index 73f0cf9728..e31e3b26c2 100644
      if (this.operation !== undefined) return this.operation()
      return this.failure === undefined
        ? Promise.resolve(this.result === null ? null : this.appendResult(agent, this.result, sourceCommandId))
-@@ -176,14 +177,19 @@ describe('/compact human command', () => {
+@@ -176,14 +177,19 @@
    it('reports success with useful accounting and forwards the exact target and signal', async () => {
      const test = await harness()
      const controller = new AbortController()
@@ -225,7 +218,7 @@ index 73f0cf9728..e31e3b26c2 100644
    })
  
    it('returns direct no-history and argument-rejection results', async () => {
-@@ -199,7 +205,7 @@ describe('/compact human command', () => {
+@@ -199,7 +205,7 @@
      const rejected = await run(test, ' now')
      expect(rejected.result).toEqual({
        kind: 'error',
@@ -235,7 +228,6 @@ index 73f0cf9728..e31e3b26c2 100644
      expect(rejected.commandId).toBe(expectLastLifecycle(test, ' now', rejected.result))
      expect(test.compact.calls).toHaveLength(1)
 diff --git a/packages/compaction/compaction-basic/src/index.ts b/packages/compaction/compaction-basic/src/index.ts
-index 163cec3810..d87227000f 100644
 --- a/packages/compaction/compaction-basic/src/index.ts
 +++ b/packages/compaction/compaction-basic/src/index.ts
 @@ -7,7 +7,7 @@
@@ -244,14 +236,14 @@ index 163cec3810..d87227000f 100644
  import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 -import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 +import type { CompactionResult, CompactionTrigger, ManualCompactionTarget } from '@deepseek-ai/dsh-compaction'
- import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
- import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
+ import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
+ import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
  import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
-@@ -242,18 +242,20 @@ export class BasicCompactionEngine extends CompactionEngine {
+@@ -265,18 +265,20 @@
     * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
     * @param agent - supplies routed-model history, fallback model, and session id.
     * @param signal - optional cancellation forwarded to the adapter.
-+   * @param manualTarget - optional one-call route selected by manual compaction.
++   * @param manualTarget - optional one-call manual summary route.
     * @returns safe text summary blocks and the exact auxiliary call envelope and output.
     */
    protected async summarize(
@@ -270,11 +262,11 @@ index 163cec3810..d87227000f 100644
    }
  
    /**
-@@ -378,12 +380,14 @@ export class BasicCompactionEngine extends CompactionEngine {
+@@ -402,13 +404,16 @@
     * @param agent - idle agent whose next-turn admission this call reserves.
     * @param signal - cancellation scoped to this compaction request.
     * @param sourceCommandId - initiating command identity for presentation correlation.
-+   * @param target - optional exact route for this manual summary only.
++   * @param target - optional exact summary route copied before maintenance begins.
     * @returns the committed result, or `null` when no safe useful range exists.
     */
    override compactNow(
@@ -283,18 +275,20 @@ index 163cec3810..d87227000f 100644
      sourceCommandId?: CommandId,
 +    target?: ManualCompactionTarget,
    ): Promise<CompactionResult | null> {
++    const explicitTarget = target === undefined ? undefined : { provider: target.provider, model: target.model }
      signal.throwIfAborted()
      try {
-@@ -398,7 +402,7 @@ export class BasicCompactionEngine extends CompactionEngine {
+       return agent.runMaintenance(async (agentSignal) => {
+@@ -422,7 +427,7 @@
            )
            if (range === null) return null
            return await compactSurfaceRegion(
 -            this.regionDependencies(),
-+            this.regionDependencies(target),
++            this.regionDependencies(explicitTarget),
              agent.session,
              range.start,
              range.end,
-@@ -435,10 +439,10 @@ export class BasicCompactionEngine extends CompactionEngine {
+@@ -459,10 +464,10 @@
    }
  
    /** Bind the effective token meter and dynamically dispatched summarizer hook. */
@@ -308,7 +302,6 @@ index 163cec3810..d87227000f 100644
          session: agent.session,
          sourceEventSeqs,
 diff --git a/packages/compaction/compaction-basic/src/summarizer.ts b/packages/compaction/compaction-basic/src/summarizer.ts
-index 2d258fa410..8f42be33d1 100644
 --- a/packages/compaction/compaction-basic/src/summarizer.ts
 +++ b/packages/compaction/compaction-basic/src/summarizer.ts
 @@ -5,6 +5,7 @@
@@ -319,7 +312,7 @@ index 2d258fa410..8f42be33d1 100644
  import { contentHasImage, BlockAssembler, LlmError } from '@deepseek-ai/dsh-llm'
  import { deepFreeze } from '@deepseek-ai/dsh-util-values'
  import type {
-@@ -115,6 +116,7 @@ export type SummaryResult = {
+@@ -115,6 +116,7 @@
   * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
   * @param agent - supplies routed-model history, fallback model, and session id.
   * @param signal - optional cancellation forwarded to the adapter.
@@ -327,7 +320,7 @@ index 2d258fa410..8f42be33d1 100644
   * @returns safe text-only summary blocks and the exact call envelope and output.
   */
  export async function summarizeWithLlm(
-@@ -123,6 +125,7 @@ export async function summarizeWithLlm(
+@@ -123,6 +125,7 @@
    input: SummarizationInput,
    agent: Agent,
    signal?: AbortSignal,
@@ -335,7 +328,7 @@ index 2d258fa410..8f42be33d1 100644
  ): Promise<SummaryResult> {
    const latest = agent.session.requestHeader()?.config
    const configured = config.summarizationProvider.length === 0
-@@ -134,7 +137,7 @@ export async function summarizeWithLlm(
+@@ -134,7 +137,7 @@
      && agent.options.model.length > 0
      ? { provider: agent.options.provider, model: agent.options.model }
      : undefined
@@ -344,24 +337,79 @@ index 2d258fa410..8f42be33d1 100644
    if (target === undefined) {
      throw new Error(
        'no provider/model available for summarization: set both BasicCompactionConfig summarization fields, route one request, or set both AgentOptions fields',
-diff --git a/packages/compaction/compaction/src/index.ts b/packages/compaction/compaction/src/index.ts
-index 3efe4e87eb..b0e1360a80 100644
---- a/packages/compaction/compaction/src/index.ts
-+++ b/packages/compaction/compaction/src/index.ts
-@@ -69,6 +69,12 @@ export interface CompactionAgentContext {
-   options: { provider?: string; model?: string }
+diff --git a/packages/compaction/compaction-basic/tests/manual-compaction.spec.ts b/packages/compaction/compaction-basic/tests/manual-compaction.spec.ts
+--- a/packages/compaction/compaction-basic/tests/manual-compaction.spec.ts
++++ b/packages/compaction/compaction-basic/tests/manual-compaction.spec.ts
+@@ -6,7 +6,7 @@
+ import { CommandId } from '@deepseek-ai/dsh-commands/brand'
+ import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
+ import { CompactionId, isCompactCheckpointSource, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
+-import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
++import type { CompactionResult, ManualCompactionTarget } from '@deepseek-ai/dsh-compaction'
+ import {
+   createAssistantMessage,
+   createUserMessage,
+@@ -52,12 +52,15 @@
+   gate: Promise<undefined> | undefined
+   duringSummary: (() => void) | undefined
+   calls: SummarizationInput[] = []
++  targets: (ManualCompactionTarget | undefined)[] = []
+ 
+   override async summarize(
+     input: SummarizationInput,
+     _agent: Agent,
+     _signal?: AbortSignal,
++    target?: ManualCompactionTarget,
+   ): Promise<SummaryResult> {
++    this.targets.push(target)
+     this.calls.push(input)
+     this.duringSummary?.()
+     if (this.gate !== undefined) await this.gate
+@@ -239,6 +242,27 @@
  }
  
+ describe('compactNow through the real loop', () => {
++  it('captures a one-call manual route without changing the durable main route', async () => {
++    const harness = await loopHarness()
++    const { ctx, agent, compact } = harness
++    try {
++      await seedHistory(harness)
++      const header = agent.session.requestHeader()
++      const target = { provider: 'recovery', model: 'summarizer' }
++      const running = compact.compactNow(agent, SIGNAL, undefined, target)
++      target.provider = 'mutated'
++      target.model = 'mutated'
++      expect(await running).not.toBeNull()
++      expect(compact.targets).toEqual([{ provider: 'recovery', model: 'summarizer' }])
++      expect(agent.session.requestHeader()).toEqual(header)
++      await seedHistory(harness)
++      await compact.compactNow(agent, SIGNAL)
++      expect(compact.targets.at(-1)).toBeUndefined()
++    } finally {
++      await ctx.fiber.dispose()
++    }
++  })
++
+   it('passes logged image omissions to the summarizer without changing the original message', async () => {
+     const { ctx, agent, compact } = await loopHarness()
+     try {
+diff --git a/packages/compaction/compaction/src/index.ts b/packages/compaction/compaction/src/index.ts
+--- a/packages/compaction/compaction/src/index.ts
++++ b/packages/compaction/compaction/src/index.ts
+@@ -67,6 +67,12 @@
+ export interface CompactionAgentContext {
+   session: Session
+   options: { provider?: string; model?: string }
++}
++
 +/** Exact one-call route for an explicit manual compaction summary. */
 +export interface ManualCompactionTarget {
 +  readonly provider: string
 +  readonly model: string
-+}
-+
+ }
+ 
  /**
-  * Agent capability required to serialize an explicit idle-session compaction
-  * against driver turns. The durable `compaction/start` marker separately excludes
-@@ -153,6 +159,7 @@ export abstract class CompactionEngine extends Service {
+@@ -153,6 +159,7 @@
     * @param agent - idle agent whose durable history should be compacted.
     * @param signal - cancellation scoped to this compaction request.
     * @param sourceCommandId - initiating command identity for a manual compaction.
@@ -369,7 +417,7 @@ index 3efe4e87eb..b0e1360a80 100644
     * @returns the compaction result, or `null` when no safe useful range exists.
     * @throws {@link ManualCompactionError} for expected busy, agent-cancellation,
     * changed-span, summarization/shrink, commit-stage, or persistence failures;
-@@ -163,6 +170,7 @@ export abstract class CompactionEngine extends Service {
+@@ -163,6 +170,7 @@
      agent: ManualCompactAgentContext,
      signal: AbortSignal,
      sourceCommandId?: CommandId,

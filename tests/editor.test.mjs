@@ -757,13 +757,14 @@ test('permission selector recovers after a missing restore projection without lo
     currentValue: 'workspace-write',
   };
   const client = new DshClient(undefined, {
+    status() {},
     permissionSelection(value) { selections.push(value); },
   }, {
     default: { provider: 'provider', model: 'model' },
     routableProviders: ['provider'],
     groups: [],
     failures: [],
-  }, {}, catalog);
+  }, { disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } }, catalog);
 
   client.acceptPermissionProjection(undefined, 'connected');
   client.acceptPermissionProjection({ currentValue: 'workspace-write' }, 'connected');
@@ -824,7 +825,7 @@ test('composer and queue dock keep steering, removal, and take-back in the DSH S
   assert.match(script, /sharedTranscript\.event\(\{ type: 'queue', args: \[hostQueue\] \}\)/);
   assert.match(script, /committedAgentIds\.add\(message\.event\.messageId\)/);
   assert.match(script, /if \(item\.placement === 'queued'\) \{\s*const steer = document\.createElement\('button'\)/);
-  assert.match(script, /steer\.disabled = !canSteerQueued\(item, running\) \|\| stopping/);
+  assert.match(script, /steer\.disabled = !backendReady\(\) \|\| !canSteerQueued\(item, running\) \|\| stopping/);
   assert.match(script, /requestQueueAction\(item\.id, 'steer'\)/);
   assert.match(script, /if \(message\.type === 'queueItemSteered'\)/);
   assert.match(script, /pendingQueueActions\.set\(itemId, action\)/);
@@ -899,13 +900,14 @@ test('a fresh draft stages a selected permission without creating a Session', as
     currentValue: 'workspace-write',
   };
   const client = new DshClient(undefined, {
+    status() {},
     permissionSelection(value) { selections.push(value); },
   }, {
     default: { provider: 'provider', model: 'model' },
     routableProviders: ['provider'],
     groups: [],
     failures: [],
-  }, {}, selection);
+  }, { disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } }, selection);
   await client.selectPermission('read-only');
   assert.equal(client.sessionId, undefined);
   assert.deepEqual(selections, [{ ...selection, currentValue: 'read-only' }]);
@@ -996,12 +998,13 @@ test('only a live compaction start releases the composer gate; restore keeps act
   const projected = [];
   const activity = [];
   const client = new DshClient(undefined, {
+    status() {},
     compaction(event) { projected.push(event); },
     compacting(value) { activity.push(value); },
   }, {
     default: { provider: 'provider', model: 'model' },
     routableProviders: ['provider'], groups: [], failures: [],
-  }, { requestAliases: new Map() });
+  }, { requestAliases: new Map(), disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } });
   const record = (id, seq) => ({ type: 'event', event: {
     type: 'compaction/start', seq, time: seq * 100,
     data: { compactionId: id, turn: null },
@@ -1025,13 +1028,14 @@ test('a restore seed retires an interrupted compaction without changing DSH hist
   const activity = [];
   const client = new DshClient(undefined, {
     reset() {},
+    status() {},
     compaction(event) { projected.push(event); },
     compacting(value) { activity.push(value); },
     historyState() {},
   }, {
     default: { provider: 'provider', model: 'model' },
     routableProviders: ['provider'], groups: [], failures: [],
-  }, { requestAliases: new Map() });
+  }, { requestAliases: new Map(), disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } });
   const start = { type: 'event', event: {
     type: 'compaction/start', seq: 1, time: 100,
     data: { compactionId: 'compact-1', sourceCommandId: 'command-1', turn: null },
@@ -1061,12 +1065,13 @@ test('live seed retires only the prior compaction and does not stop a later one'
   const projected = [];
   const activity = [];
   const client = new DshClient(undefined, {
+    status() {},
     compaction(event) { projected.push(event); },
     compacting(value) { activity.push(value); },
   }, {
     default: { provider: 'provider', model: 'model' },
     routableProviders: ['provider'], groups: [], failures: [],
-  }, { requestAliases: new Map() });
+  }, { requestAliases: new Map(), disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } });
   const append = (type, seq, data) => {
     const entry = { type: 'event', event: { type, seq, time: seq * 100, data } };
     client.receiveCanonicalWindow({ entries: [entry], change: { kind: 'append', entries: [entry] }, hasMore: false });

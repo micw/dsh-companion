@@ -31,7 +31,7 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
-          version: 11.7.0
+          version: 11.28.5
           run_install: false
       - name: Install pinned Node toolchain
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -47,9 +47,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ steps.store.outputs.path }}
-          key: pnpm-${{ runner.os }}-11.7.0-${{ steps.meta.outputs.upstreamCommit }}-${{ hashFiles('pnpm-lock.yaml', 'runtime/dsh/upstream.json') }}
+          key: pnpm-${{ runner.os }}-11.28.5-${{ steps.meta.outputs.upstreamCommit }}-${{ hashFiles('pnpm-lock.yaml', 'runtime/dsh/upstream.json') }}
           restore-keys: |
-            pnpm-${{ runner.os }}-11.7.0-
+            pnpm-${{ runner.os }}-11.28.5-
       - name: Clone and verify the exact upstream pin
         env:
           UPSTREAM_REPOSITORY: ${{ steps.meta.outputs.upstreamRepository }}

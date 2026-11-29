@@ -1,27 +1,13 @@
-# Compressed Enhanced SEA Assets Patch Assessment
+# Compressed Enhanced SEA Assets — retired
 
-## Requirement
+## Upgrade disposition
 
-DSH Companion adds its bundle and external provider packages to DSH's complete enhanced-SEA runtime closure. The resulting uncompressed Node 24 preparation blob exceeds the practical large-resource range of `postject@1.0.0-alpha.6`, whose WebAssembly/LIEF injection aborts without a diagnostic before an executable is produced.
+Removed from the ordered series for published DSH `dsh-v0.2.2-rc.3`, commit `38a6a5c965aa99ab525161efb7cc5cf1fe62fced`. Upstream's executable builder exposes `--compress=None|GZip|Brotli|Zstd` and already defaults to Brotli. Companion selects the supported compression option in its build invocation rather than retaining a runtime source patch.
 
-## Scope
+## Original requirement and security
 
-The patch makes DSH's existing `@yao-pkg/pkg --sea` builder use its supported Zstd asset compression and updates the executable-builder test and owning bilingual Agent Note. It does not change the selected Node target, runtime package closure, files visible through pkg's VFS, application bootstrap, Session data, model behavior, or Companion transport.
+Uncompressed large enhanced-SEA assets exceeded the practical Postject resource range. Supported archive compression addresses that requirement without changing the runtime closure or file contents. The exact-pinned upstream bootstrap still validates decoded assets; Companion must qualify the built native/resource/provider closure and verify final payload digests. This retirement is source-level evidence, not a claim that a candidate packaged runtime has already passed rollout qualification.
 
-## Alternatives
+## Maintenance
 
-- Keeping the uncompressed archive reproduces the injector abort once the closed runtime grows beyond its practical limit.
-- Companion could own a second executable builder or distribute an external Node runtime directory, but either choice would diverge from DSH's canonical packaged runtime.
-- Node's native `--build-sea` is preferred after DSH adopts and qualifies it with equivalent VFS, native-addon, resource, and multi-target behavior; Companion does not independently advance that runtime contract.
-
-## Security assessment
-
-Compression does not add inputs or expand the package closure. The builder still selects assets from DSH's verified deployment, and Companion still records and verifies every final payload file digest before installation. Decompression is performed by the exact-pinned pkg bootstrap already trusted to expose the VFS. Build failure remains fail-closed.
-
-## Compatibility and maintenance
-
-Node 22.15 and newer provide the Zstd support required by the exact-pinned pkg version; DSH requires Node 22.19 or newer. Every DSH upgrade runs the executable-builder tests and a packaged-runtime smoke that exercises module loading, native addons, Web resources, Office resources, and provider bundles. Remove this patch when DSH enables compression upstream or migrates its supported executable builder to native Node SEA without the external injector limit.
-
-## Upstream discussion
-
-Before a public Companion release, report the reproducible Postject large-resource abort and propose enabling supported enhanced-SEA compression in DSH's executable builder. Record the resulting Discussion or PR URL in `runtime/dsh/upstream.json`. Internal builds retain `null` to show that this action remains open.
+The executable-builder focused CLI suite is run against the target. Keep the chosen codec in artifact identity. No upstream Discussion URL is fabricated for a superseded patch.

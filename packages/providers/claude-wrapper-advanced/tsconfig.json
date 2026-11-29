@@ -17,7 +17,10 @@
     "declarationMap": true,
     "rootDir": "src",
     "outDir": "lib",
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ]
   },
   "include": [
     "src/**/*.ts"

@@ -19,7 +19,7 @@ test('supervisor starts and stops an explicitly configured connector independent
   const environmentFile = join(root, 'connector.env'); const pidFile = join(root, 'connector.pid');
   await writeFile(environmentFile, 'DSH_CONNECTOR_GATEWAY_URL=https://unused.invalid/dsh\n', { mode: 0o600 });
   const supervisor = new RuntimeSupervisor({ ...base(root), remoteConnector: {
-    command: process.execPath, args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(pidFile)},JSON.stringify({pid:process.pid,state:process.env.DSH_CONNECTOR_STATE_FILE}));setInterval(()=>{},1000)`],
+    command: process.execPath, args: ['-e', `const fs=require('node:fs'), path=${JSON.stringify(pidFile)};fs.writeFileSync(path+'.tmp',JSON.stringify({pid:process.pid,state:process.env.DSH_CONNECTOR_STATE_FILE}));fs.renameSync(path+'.tmp',path);setInterval(()=>{},1000)`],
     cwd: root, environmentFile,
   } });
   let pid;

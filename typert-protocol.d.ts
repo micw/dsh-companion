@@ -1,3 +1,7 @@
+/** Analyzer-only protocol identity bridge for external-workspace Typert generation.
+ * Package compilation resolves the actual DSH protocol; only tsconfig.host.json
+ * maps this bridge. Runtime code and wire validators are generated from sources.
+ */
 declare module '@deepseek-ai/dsh-typert-protocol' {
   export interface RemoteErrorDetailsMap {}
 

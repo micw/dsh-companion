@@ -6,7 +6,7 @@ Bash output must report the executor's known sandbox mode even when a CLI succee
 
 ## Scope
 
-This patch applies to DSH 0.2.0-rc.2 at the pinned upstream commit after Companion patches 0001–0012. Only `@deepseek-ai/dsh-tool-bash` changes: foreground rendering, promoted output reads, settled background outcomes, package documentation, and focused tests.
+This patch applies to published DSH 0.2.2-rc.3 at commit `38a6a5c965aa99ab525161efb7cc5cf1fe62fced` after the retained preceding Companion patches. Only `@deepseek-ai/dsh-tool-bash` changes: foreground rendering, promoted output reads, settled background outcomes, package documentation, and focused tests.
 
 ## Alternatives
 
@@ -26,7 +26,7 @@ No approval, enforcement, allowlist, executor, or authorization code changes. Ar
 
 ## Verification
 
-The owner-local tests cover all three known modes, absent metadata, successful stdout, swallowed CLI permissions errors with `denied: false`, denial/escalation ordering, exit parsing, promoted reads, settled background detail, and existing foreground/background behavior. A keyless REAL Loader composition boots the source fixture through the existing isolated-home app-boot test launcher, mocks only the external executor and model, and snapshots exact parity between the canonical `tool/result` content and the next model request's tool content. Companion verifies patch hashes, ordering, and exclusive module ownership. Fresh preparation must apply all thirteen patches with whitespace checks to the exact upstream pin before integration.
+The owner-local tests cover all three known modes, absent metadata, successful stdout, swallowed CLI permissions errors with `denied: false`, denial/escalation ordering, exit parsing, promoted reads, settled background detail, and existing foreground/background behavior. A keyless REAL Loader composition boots the source fixture through the existing isolated-home app-boot test launcher, mocks only the external executor and model, and snapshots exact parity between the canonical `tool/result` content and the next model request's tool content. Companion verifies patch hashes, ordering, and exclusive module ownership. The target port preserves randomized job ids, startup failure settlement, scoped native/PTC execution, and the asynchronous Remote initialization introduced upstream. Fresh preparation must apply the complete retained ordered series with whitespace checks to the exact upstream pin before integration.
 
 ## Compatibility and maintenance
 

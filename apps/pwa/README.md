@@ -4,7 +4,7 @@ Independent, English-only browser frontend built on DeepSeek Harness. No HAPI de
 
 ## Build and checks
 
-Requires Node.js 22 or newer and pnpm 11.7.0. This package is part of the product workspace and uses its frozen lockfile:
+Requires Node.js 24.9.0 or newer and pnpm 11.28.5. This package is part of the product workspace and uses its frozen lockfile:
 
 ```sh
 pnpm install --frozen-lockfile

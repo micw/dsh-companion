@@ -12,6 +12,10 @@ DSH Companion, its VS Code extension, shared Runtime plugins and optional model-
 
 The root pnpm workspace and lockfile cover all product packages. Internal Companion dependencies use `workspace:*`; local development DSH dependencies point to `../deepseek-harness` from the product root. Build execution follows the workspace dependency graph so shared package outputs exist before provider compilation. `pnpm test` includes shared, extension and provider suites. A provider can still be tested independently with a filtered workspace test command after building its dependencies.
 
+## External Typert generation
+
+The root `tsconfig.host.json` is Typert's metadata-analysis aggregate. Its protocol alias selects `typert-protocol.d.ts` solely because the DSH generator recognizes protocol declarations registered in its own workspace or declared in an ambient protocol module. This bridge is not the Runtime protocol implementation and does not validate package compatibility. Package projects extend `tsconfig.base.json`, which has no protocol alias, so compilation checks the actual pinned DSH declarations. Typert still generates the Host/Remote wire artifacts and validators from plugin source; generated code must be built and exercised against that same DSH target. Remote packages include the generator's declaration maps in their artifact inventory. The OpenRouter and OpenAI-compatible adapters pin pi-ai to the exact version resolved by the DSH target lockfile; matching a broad dependency range alone does not ensure compatible SDK model types.
+
 ## Packaging and releases
 
 A product Git tag identifies extension, Companion plugin and provider source together. Checked-in versions stay `0.0.0`; packaging derives the extension version only in a staging copy. Independent provider release tags or externally selected provider checkouts are not needed for the bundled product.

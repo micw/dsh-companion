@@ -130,9 +130,6 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
 
   private assertModelEnabled(provider: string, model: string): void {
     if (this.enabled(provider, model)) return
-    throw new LlmError(
-      `Provider ${JSON.stringify(provider)} model ${JSON.stringify(model)} is disabled by DSH Companion model policy`,
-      'MODEL_DISABLED',
-    )
+    throw LlmError.fromFailure({ message: `Provider ${JSON.stringify(provider)} model ${JSON.stringify(model)} is disabled by DSH Companion model policy`, code: 'MODEL_DISABLED' })
   }
 }

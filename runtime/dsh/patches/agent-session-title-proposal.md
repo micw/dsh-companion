@@ -4,6 +4,10 @@
 
 Companion lets the active root Agent propose a concise Session title through a model-facing Tool when the topic changes. The existing title service supports explicit user renames and an auxiliary title provider, but neither operation accepts a title supplied by the main Agent without misattributing it to the user or making another model call. A manually pinned title must remain protected.
 
+## 0.2.2-rc.3 semantic port
+
+The title service now depends on the Agent registry. Proposal tests mount that registry and exercise explicit refresh supersession with the current cancellation behavior. Main-agent proposals still cite committed human input, record the logged main route, and leave manually pinned titles untouched. No persisted event discriminator changes.
+
 ## Scope
 
 The patch adds `SessionTitleService.proposeFromAgent(session, title, providerId, signal?)`. DSH verifies the exact live Session, cancellation, eligible committed human-message citations, normalization, and manual pin; it supersedes pending automatic generation and appends a canonical `session/title` event with the existing `provider` source kind, the Companion Tool's stable provider ID, and the logged main-model route when available. It adds service and JSONL-remount tests and updates the generated service reference. The Companion Tool authenticates the exact running root Agent at execution time; the DSH service does not infer Agent authority from a provider ID.

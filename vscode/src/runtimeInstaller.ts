@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  chmod, cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile,
+  chmod, cp, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type * as vscode from 'vscode';
 import { PACKAGED_DSH_ORIGIN } from './dshClient';
 import { RuntimeControl } from './runtimeControl';
@@ -72,10 +72,19 @@ interface ActiveRuntime {
 /** Installs and starts the packaged Linux runtime, while source development may supply its own supervisor. */
 export async function connectRuntime(context: vscode.ExtensionContext, report: ReportProgress = noProgress): Promise<RuntimeControl | undefined> {
   report('checking');
-  const lifecycleRoot = companionLifecycleRoot();
+  const isolatedSourceHome = context.extensionMode === 2 ? process.env.DSH_COMPANION_ISOLATED_SOURCE_HOME?.trim() : undefined;
+  if (isolatedSourceHome && (!isAbsolute(isolatedSourceHome) || resolve(isolatedSourceHome) !== isolatedSourceHome)) {
+    throw new Error('Isolated source home must be an absolute canonical path');
+  }
+  const lifecycleRoot = isolatedSourceHome ? join(dirname(isolatedSourceHome), 'runtime-owner') : companionLifecycleRoot();
   // Packaged windows discover ownership under the manager lock, including during another window's startup.
   const shared = context.extensionMode === 2
     ? await RuntimeControl.fromStateFile(join(lifecycleRoot, 'runtime.json')) : undefined;
+  if (shared !== undefined) {
+    try {
+      await assertDevelopmentRuntimeCompatibility(shared, context.extensionUri?.fsPath, Boolean(isolatedSourceHome));
+    } catch (error) { shared.dispose(); throw error; }
+  }
   if (shouldReuseSourceRuntime(shared?.runtimeId, context.extensionMode)) return shared;
   if (context.extensionUri.scheme !== 'file') return undefined;
   const globalStorage = runtimeStoragePath(context.globalStorageUri);
@@ -93,6 +102,10 @@ export async function connectRuntime(context: vscode.ExtensionContext, report: R
         fallback.dispose();
         return undefined;
       }
+      if (fallback !== undefined && context.extensionMode === 2 && fallback !== shared) {
+        try { await assertDevelopmentRuntimeCompatibility(fallback, context.extensionUri.fsPath, Boolean(isolatedSourceHome)); }
+        catch (error) { fallback.dispose(); throw error; }
+      }
       return fallback;
     }
     throw error;
@@ -109,6 +122,41 @@ export async function connectRuntime(context: vscode.ExtensionContext, report: R
   );
 }
 
+/** Development clients must qualify their SDK contract even when preLaunch tasks were skipped. */
+export async function assertDevelopmentRuntimeCompatibility(
+  current: Pick<RuntimeControl, 'runtimeId' | 'clientModule'>,
+  extensionPath: string | undefined,
+  isolatedSource: boolean,
+): Promise<void> {
+  if (extensionPath === undefined || current.clientModule === undefined || !isAbsolute(current.clientModule)) {
+    throw new Error('Development runtime requires qualified client source provenance');
+  }
+  const required: unknown = JSON.parse(await readFile(join(extensionPath, '..', 'runtime', 'dsh', 'upstream.json'), 'utf8'));
+  if (!isRecord(required) || !isRecord(required.upstream) || !Array.isArray(required.patches)) {
+    throw new Error('Invalid development Companion runtime pin');
+  }
+  if (current.runtimeId === 'source') {
+    if (!isolatedSource) throw new Error('Unqualified shared-home source runtime reuse is blocked');
+    let checkout = current.clientModule;
+    for (let index = 0; index < 5; index++) checkout = dirname(checkout);
+    const source: unknown = JSON.parse(await readFile(join(checkout, 'package.json'), 'utf8'));
+    if (!isRecord(source) || source.version !== required.upstream.version) {
+      throw new Error('Isolated source SDK version is incompatible with this Companion client');
+    }
+    return;
+  }
+  const running = await readRuntimeManifest(dirname(current.clientModule));
+  const patches = required.patches;
+  if (current.runtimeId !== runtimeIdentity(running)
+    || running.dsh.upstreamRepository !== required.upstream.repository
+    || running.dsh.upstreamCommit !== required.upstream.commit || running.dsh.upstreamTree !== required.upstream.tree
+    || running.dsh.patches.length !== patches.length
+    || running.dsh.patches.some((patch, index) => !isRecord(patches[index])
+      || patch.id !== patches[index].id || patch.sha256 !== patches[index].sha256)) {
+    throw new Error('Running managed SDK is incompatible with this Companion development client');
+  }
+}
+
 /** Source ownership is valid only for an Extension Development Host; packaged activation replaces it. */
 export function shouldReuseSourceRuntime(runtimeId: string | undefined, extensionMode: number): boolean {
   // VS Code's stable ExtensionMode.Development enum value is 2; keep vscode a type-only dependency for Node tests.
@@ -116,7 +164,7 @@ export function shouldReuseSourceRuntime(runtimeId: string | undefined, extensio
 }
 
 /** Installs, activates, and connects one already verified packaged payload. */
-export function activatePayload(
+export async function activatePayload(
   payload: string,
   globalStorage: string,
   extensionVersion: unknown,
@@ -125,6 +173,7 @@ export function activatePayload(
   origin = PACKAGED_DSH_ORIGIN,
   report: ReportProgress = noProgress,
 ): Promise<RuntimeControl> {
+  await validateDataOwnershipPaths(lifecycleRoot, dataHome);
   return withManagerLock(lifecycleRoot, async () => {
     const installed = await installPayload(payload, globalStorage, extensionVersion, report);
     return activateInstalledRuntime(installed, globalStorage, lifecycleRoot, dataHome, origin, report);
@@ -195,7 +244,32 @@ async function activateInstalledRuntime(
   const manifest = await readRuntimeManifest(installed);
 
   const current = await RuntimeControl.fromStateFile(stateFile);
-  if (current !== undefined && shouldReuseInstalledRuntime(active?.directory, current.runtimeId, installed, manifest)) return current;
+  if (current !== undefined && shouldReuseInstalledRuntime(active?.directory, current.runtimeId, installed, manifest)) {
+    return current;
+  }
+  if (current !== undefined && manifest.formatVersion === 2 && current.runtimeId === runtimeIdentity(manifest)) {
+    try {
+      // The authenticated owner can execute an identical payload from another VS Code storage root.
+      // Compare the complete qualified manifest, not just the input ID; reuse never rehashes artifacts.
+      if (current.clientModule === undefined || !isAbsolute(current.clientModule)) {
+        throw new Error('Running runtime does not publish an absolute client module path');
+      }
+      const runningManifest = await readRuntimeManifest(dirname(current.clientModule));
+      if (runningManifest.formatVersion !== 2 || runtimeIdentity(runningManifest) !== current.runtimeId
+        || JSON.stringify(runningManifest) !== JSON.stringify(manifest)) {
+        throw new Error('Running immutable runtime manifest differs from the installed payload');
+      }
+      if (active !== undefined && active.directory !== installed) {
+        await writeJsonAtomic(rollbackFile, active);
+      }
+      await writeJsonAtomic(activeFile, desired);
+      // Leave cleanup to a later activation: the executing directory may belong to another store.
+      return current;
+    } catch (error) {
+      current.dispose();
+      throw new Error('Cannot safely adopt the running DSH runtime with the same identity', { cause: error });
+    }
+  }
   if (current !== undefined) {
     report('stopping');
     await current.stop();
@@ -225,20 +299,32 @@ async function activateInstalledRuntime(
     return candidate;
   } catch (error) {
     if (candidate !== undefined) {
-      await candidate.stop().catch(() => undefined);
-      candidate.dispose();
-      await waitUntilAbsent(stateFile, 15_000).catch(() => undefined);
+      try {
+        await candidate.stop();
+        await waitUntilAbsent(stateFile, 15_000);
+      } catch (cleanupError) {
+        throw new UnsafeStartupCleanupError([error, cleanupError],
+          'Runtime activation failed and ready-candidate shutdown could not be verified; previous runtime restart is blocked', { cause: error });
+      } finally {
+        candidate.dispose();
+      }
     }
-    if (active !== undefined && await exists(active.directory)) {
+    if (!(error instanceof UnsafeStartupCleanupError) && active !== undefined && await exists(active.directory)
+      && runtimeDataIdentity(await readRuntimeManifest(active.directory)) === runtimeDataIdentity(manifest)) {
       if (activePublished) await writeJsonAtomic(activeFile, active);
-      await startSupervisor(active.directory, globalStorage, dataHome, stateFile, lifecycleRoot, origin)
-        .catch(() => undefined);
+      try {
+        await startSupervisor(active.directory, globalStorage, dataHome, stateFile, lifecycleRoot, origin);
+      } catch (recoveryError) {
+        throw new AggregateError([error, recoveryError], 'Runtime activation and matching-runtime recovery both failed', { cause: error });
+      }
     } else if (activePublished) {
       await rm(activeFile, { force: true });
     }
     throw error;
   }
 }
+
+class UnsafeStartupCleanupError extends AggregateError {}
 
 async function startSupervisor(
   installed: string,
@@ -275,20 +361,191 @@ async function startSupervisor(
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: 'ignore',
   });
+  let exited = false;
+  let spawnError: Error | undefined;
+  child.once('exit', () => { exited = true; });
+  child.once('error', (error) => { spawnError = error; exited = true; });
   child.unref();
-  report('waiting');
-  const deadline = Date.now() + SUPERVISOR_READY_MS;
-  let lastError: unknown;
-  while (Date.now() < deadline) {
-    try {
-      const control = await RuntimeControl.fromStateFile(stateFile);
-      if (control !== undefined) return control;
-    } catch (error) {
-      lastError = error;
+  try {
+    report('waiting');
+    const deadline = Date.now() + SUPERVISOR_READY_MS;
+    let lastError: unknown;
+    while (Date.now() < deadline) {
+      if (spawnError !== undefined) throw spawnError;
+      if (exited) throw new Error('Managed DSH supervisor exited before readiness', { cause: lastError });
+      try {
+        const control = await RuntimeControl.fromStateFile(stateFile);
+        if (control !== undefined) {
+          if (child.pid === undefined || !control.matchesStartupOwner(child.pid, config.runtimeId, config.clientModule, origin)) {
+            control.dispose();
+            throw new Error('Runtime owner changed during candidate startup');
+          }
+          return control;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+      await delay(100);
     }
-    await delay(100);
+    throw new Error('Managed DSH runtime did not become ready', { cause: lastError });
+  } catch (error) {
+    try {
+      if (child.pid !== undefined) {
+        // A progress callback or early failure can race the child's first authenticated publication.
+        const publicationDeadline = Date.now() + 5_000;
+        while (!exited && !await exists(stateFile) && Date.now() < publicationDeadline) await delay(50);
+        await RuntimeControl.stopStartingSupervisor(stateFile, { supervisorPid: child.pid,
+          runtimeId: config.runtimeId, clientModule: config.clientModule, origin, exited });
+        await waitUntilAbsent(stateFile, 15_000);
+        const deadline = Date.now() + 15_000;
+        while (!exited) {
+          if (Date.now() >= deadline) throw new Error('Cancelled startup supervisor did not exit');
+          await delay(50);
+        }
+      } else if (spawnError === undefined) {
+        throw new Error('Cannot establish the identity of the startup supervisor');
+      }
+    } catch (cleanupError) {
+      throw new UnsafeStartupCleanupError([error, cleanupError],
+        'Runtime activation failed and startup cleanup could not be verified; keep all writers stopped and resolve ownership before restore', { cause: error });
+    }
+    throw error;
   }
-  throw new Error('Managed DSH runtime did not become ready', { cause: lastError });
+}
+
+/** One home has exactly one rendezvous/lock root; aliases must not create competing managers. */
+async function validateDataOwnershipPaths(lifecycleRoot: string, dataHome: string): Promise<void> {
+  if (!isAbsolute(dataHome) || resolve(dataHome) !== dataHome
+    || lifecycleRoot !== join(dirname(dataHome), 'runtime-owner')) {
+    throw new Error('DSH data requires its canonical sibling runtime-owner lifecycle root');
+  }
+  async function checkCanonical(path: string): Promise<void> {
+    try {
+      if (await realpath(path) !== path) throw new Error('DSH ownership paths must not use symbolic links');
+    } catch (error) {
+      if (!isFileNotFound(error)) throw error;
+      const parent = dirname(path);
+      if (parent !== path) await checkCanonical(parent);
+    }
+  }
+  await checkCanonical(dataHome);
+  await checkCanonical(lifecycleRoot);
+}
+
+/**
+ * Bootstrap/check a legacy home's fence from an authenticated qualified live owner without restarting it.
+ * Use the current payload before offline snapshot maintenance; an unqualified source runtime is refused.
+ */
+export async function preflightRuntimeDataHome(payload: string, lifecycleRoot: string, dataHome: string): Promise<void> {
+  await validateDataOwnershipPaths(lifecycleRoot, dataHome);
+  await withManagerLock(lifecycleRoot, async () => {
+    const manifest = await verifyPayload(payload);
+    const current = await RuntimeControl.fromStateFile(join(lifecycleRoot, 'runtime.json'));
+    if (current === undefined) throw new Error('Data preflight requires an authenticated live runtime owner');
+    try {
+      if (current.clientModule === undefined || !isAbsolute(current.clientModule)) {
+        throw new Error('Data preflight requires qualified live runtime provenance');
+      }
+      const running = await readRuntimeManifest(dirname(current.clientModule));
+      if (current.runtimeId !== runtimeIdentity(running)) {
+        throw new Error('Data preflight refuses unqualified source runtime provenance');
+      }
+      await checkRuntimeDataHome(dataHome, manifest, async () => running);
+    } finally {
+      current.dispose();
+    }
+  });
+}
+
+/** Conservative reader/writer compatibility: payload versions and cache schema numbers are not enough. */
+export function runtimeDataIdentity(manifest: RuntimeManifest): string {
+  return createHash('sha256').update(JSON.stringify([
+    manifest.dsh.upstreamCommit, manifest.dsh.upstreamTree, manifest.dsh.patchSetSha256,
+  ])).digest('hex');
+}
+
+// Outside the restored tree: replacing a snapshot must not replace an in-progress blocked fence.
+function dataFencePath(dataHome: string): string {
+  return join(dirname(dataHome), `${basename(dataHome)}.companion-compatibility.json`);
+}
+
+async function readDataFence(dataHome: string): Promise<{ formatVersion: 1; identity: string | null } | undefined> {
+  try {
+    const value: unknown = JSON.parse(await readFile(dataFencePath(dataHome), 'utf8'));
+    if (!isRecord(value) || value.formatVersion !== 1
+      || (value.identity !== null && (typeof value.identity !== 'string' || !/^[0-9a-f]{64}$/u.test(value.identity)))) {
+      throw new Error('Invalid DSH data compatibility fence');
+    }
+    return { formatVersion: 1, identity: value.identity as string | null };
+  } catch (error) {
+    if (isFileNotFound(error)) return undefined;
+    throw error;
+  }
+}
+
+/** Called under the lifecycle manager lock, before stopping an owner or permitting any candidate write. */
+export async function checkRuntimeDataHome(
+  dataHome: string,
+  manifest: RuntimeManifest,
+  previous: () => Promise<RuntimeManifest | undefined>,
+): Promise<void> {
+  const identity = runtimeDataIdentity(manifest);
+  let fence = await readDataFence(dataHome);
+  if (fence === undefined) {
+    const entries = await readdir(dataHome).catch((error: unknown) => {
+      if (isFileNotFound(error)) return [];
+      throw error;
+    });
+    const prior = entries.length === 0 ? undefined : await previous();
+    // Existing unowned data cannot safely be attributed to whichever executable happens to start next.
+    fence = { formatVersion: 1, identity: entries.length === 0 ? identity
+      : prior === undefined ? null : runtimeDataIdentity(prior) };
+    await writeJsonAtomic(dataFencePath(dataHome), fence);
+  }
+  if (fence.identity !== identity) {
+    throw new Error('DSH data compatibility gate refused activation. Stop all writers and explicitly prepare a consistent snapshot or restore with the matching runtime. Executable rollback does not restore data.');
+  }
+}
+
+/**
+ * Explicit offline upgrade/restore boundary, not a snapshot implementation or a compatibility override.
+ * The callback must snapshot a quiescent home before upgrade, or restore and verify a complete matching
+ * snapshot before downgrade. A failed/interrupted callback leaves activation blocked, including retries.
+ * Callers must stop source runtimes, importers and all other writers before entering this operation.
+ */
+export async function prepareRuntimeDataHome(
+  payload: string,
+  lifecycleRoot: string,
+  dataHome: string,
+  prepareOfflineHome: () => Promise<void>,
+  expectedSourceIdentity?: string,
+): Promise<void> {
+  await validateDataOwnershipPaths(lifecycleRoot, dataHome);
+  await withManagerLock(lifecycleRoot, async () => {
+    const manifest = await verifyPayload(payload);
+    const owner = await RuntimeControl.fromStateFile(join(lifecycleRoot, 'runtime.json'));
+    if (owner !== undefined) {
+      owner.dispose();
+      throw new Error('Cannot prepare DSH data while a runtime owner is running');
+    }
+    // A stale state can still describe a starting/unresponsive owner; never clear it here.
+    if (await exists(join(lifecycleRoot, 'runtime.json'))) {
+      throw new Error('Cannot prepare DSH data with an unresolved runtime owner');
+    }
+    if (expectedSourceIdentity !== undefined
+      && (await readDataFence(dataHome))?.identity !== expectedSourceIdentity) {
+      throw new Error('DSH source compatibility identity changed before offline preparation');
+    }
+    await writeJsonAtomic(dataFencePath(dataHome), { formatVersion: 1, identity: null });
+    try {
+      await prepareOfflineHome();
+    } catch (error) {
+      // Restore tools may replace the complete home, including the old fence.
+      await writeJsonAtomic(dataFencePath(dataHome), { formatVersion: 1, identity: null });
+      throw error;
+    }
+    await writeJsonAtomic(dataFencePath(dataHome), { formatVersion: 1, identity: runtimeDataIdentity(manifest) });
+  });
 }
 
 /** Refreshes managed composition metadata without replacing the user's profile patch. */
@@ -302,7 +559,6 @@ export async function ensureManagedProfile(dataHome: string, profileBundles: rea
     dsh: {
       profile: {
         bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...profileBundles],
-        patchReload: 'startup',
       },
     },
   });

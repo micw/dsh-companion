@@ -28,7 +28,7 @@ function createProjection() {
     groups: [{ id: 'test', name: 'Test', models: [{ id: 'test', name: 'Test' }] }],
     failures: [],
   };
-  const canonical = { requestAliases: new Map() };
+  const canonical = { requestAliases: new Map(), disposers: [], graph: { connection: { state: { getSnapshot: () => 'connected', subscribe: () => () => {} } } } };
   const client = Reflect.construct(DshClient, ['session-test', sink, catalog, canonical]);
   return { client, output, sink };
 }

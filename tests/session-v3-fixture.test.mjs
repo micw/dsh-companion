@@ -16,7 +16,7 @@ test('the target DSH runtime migrates the Companion V3 fixture only on write', a
   const root = await mkdtemp(join(tmpdir(), 'dsh-companion-v3-fixture-'));
   try {
     const { stdout } = await execFileAsync(join(dshSource, 'node_modules', '.bin', 'tsx'), [
-      validator, fixtureUrl.pathname, root,
+      validator, fixtureUrl.pathname, root, dshSource,
     ], {
       cwd: dshSource,
       maxBuffer: 1024 * 1024,

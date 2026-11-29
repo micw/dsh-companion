@@ -4,6 +4,10 @@
 
 Companion loads shared personal instructions from `~/.agents/AGENTS.md` through the DSH agent-instructions plugin's `dshHome` configuration without changing the Runtime's `DSH_HOME`. Pinned DSH instead labels the file `$DSH_HOME/AGENTS.md` and describes a later update as applying under the internal `user-global` scope. Both claims misdescribe the configured source and its applicability.
 
+## 0.2.2-rc.3 semantic port
+
+Upstream now loads two process-owned roots: `DSH_HOME` and `DSH_AGENTS_HOME` (default `~/.agents`). Row-level `dshHome` and `agentsHome` are intentionally ignored. Companion uses the shared agents root rather than overriding the runtime data home. Upstream already supplies global update wording. The remaining port displays the actual harness-home location, retains historical symbolic labels, and keeps the shared agents scope distinct. The 207-test instruction suite covers discovery, budgets, delta reconciliation, and restore with the updated labels.
+
 ## Scope
 
 The patch renders the actual configured global file location as `~/...` when inside the user's home, or as an absolute path elsewhere. It recognizes those displayed paths as user-global during scope reconciliation and describes updates as applicable across workspaces. The historical `$DSH_HOME/AGENTS.md` label remains recognizable for previously logged events. Discovery, file contents, source authority, project candidate precedence, and the Runtime's data home remain unchanged. Focused DSH tests cover custom home, default home, refresh wording, and the existing scope behavior; package references are updated in both languages.

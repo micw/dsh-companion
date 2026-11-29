@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { runtimeSmokeTurnFailure } from './smoke-runtime-failure.mjs';
 
 const { values } = parseArgs({ options: { payload: { type: 'string' } }, strict: true });
 if (!values.payload) throw new Error('Usage: smoke-image-tools-runtime.mjs --payload <existing-verified-payload>');
@@ -44,7 +45,10 @@ const model = createServer(async (request, response) => {
       && message.content.some(block => block.type === 'image_url'));
     console.log('Mock request structure:', JSON.stringify({ imageTurn: isImageTurn, messages: parsed.messages.map(message => ({ role: message.role,
       blocks: Array.isArray(message.content) ? message.content.map(block => block.type) : typeof message.content })) }));
-    if (isImageTurn) requests.push(parsed);
+    if (isImageTurn) {
+      assert.ok(JSON.stringify(parsed.messages).includes('Current working directory:'), 'Canonical working-directory context must reach the real model request');
+      requests.push(parsed);
+    }
     assert.ok(requests.length <= 2, 'Expected exactly one tool call and one final response');
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     const chunk = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({ id: 'image-smoke', object: 'chat.completion.chunk', created: 1, model: 'image-smoke', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
@@ -76,6 +80,10 @@ const model = createServer(async (request, response) => {
   }
 });
 const sink = overrides => new Proxy(overrides, { get: (target, key) => target[key] ?? (() => {}) });
+const observedToolResults = new Set();
+const facadeSink = () => sink({ process(event) {
+  if (event.type === 'tool-result') observedToolResults.add(event.callId);
+} });
 try {
   await new Promise(done => model.listen(0, '127.0.0.1', done));
   const portProbe = createServer(); await new Promise(done => portProbe.listen(0, '127.0.0.1', done));
@@ -119,7 +127,7 @@ try {
   graph = await bounded(Client.connect({ origin, cookie }));
   const compiled = await import(pathToFileURL(join(root, 'vscode/out/dshClient.js')).href);
   const DshClient = compiled.DshClient ?? compiled.default?.DshClient;
-  source = await bounded(DshClient.connect(cookie, temporary, sink({}), undefined, clientModule, origin));
+  source = await bounded(DshClient.connect(cookie, temporary, facadeSink(), undefined, clientModule, origin));
   const settings = await bounded(source.createProviderInstance('openai-compatible', { displayName: 'Isolated image smoke', enabled: true,
     baseURL: `http://127.0.0.1:${model.address().port}/v1`, protocol: 'openai-completions',
     modelOverrides: [{ id: 'image-smoke', contextWindow: 131072, maxTokens: 4096, reasoning: false, input: ['text', 'image'] }],
@@ -131,7 +139,7 @@ try {
   const fixture = await sharp({ create: { width: 4, height: 3, channels: 4, background: '#2266cc' } }).png().toBuffer();
   await bounded(source.prompt('Inspect the pasted image', 'image-smoke', 'queue', [{ mediaType: 'image/png', data: fixture.toString('base64') }]));
   const sessionId = source.sessionId;
-  const reference = graph.sessions.retain(sessionId, { source: 'image-tools-smoke' }); references.push(reference);
+  const reference = graph.sessions.retain(sessionId, { source: 'controllerOperation' }); references.push(reference);
   const binding = await bounded(reference.ready);
   const events = () => binding.eventSource.getSnapshot().entries.map(entry => entry.event);
   await until(() => {
@@ -139,6 +147,8 @@ try {
     return events().some(event => event.type === 'turn/end');
   });
   if (mockError) throw mockError;
+  const terminalFailure = runtimeSmokeTurnFailure(events());
+  if (terminalFailure) throw new Error(`Isolated runtime turn failed before image processing: ${JSON.stringify(terminalFailure)}`);
   assert.equal(requests.length, 2, 'Real agent must execute the processing tool then request its final answer');
   const imageBlocks = event => (event.type === 'user/message' ? event.data.content : event.data.message?.content)?.filter(block => block.type === 'image') ?? [];
   const original = events().filter(event => event.type === 'user/message').flatMap(imageBlocks)[0]?.attachment;
@@ -151,6 +161,7 @@ try {
   assert.equal(original.width, 4); assert.equal(original.height, 3);
   assert.equal(processed.width, 2); assert.equal(processed.height, 2);
   assert.equal(processed.mediaType, 'image/png');
+  await until(() => observedToolResults.has('call_crop'));
   const result = await bounded(source.readImage(processed.attachmentId));
   assert.equal(result.mediaType, 'image/png');
   const metadata = await sharp(Buffer.from(result.data, 'base64')).metadata();
@@ -162,13 +173,15 @@ try {
   source.dispose(); source = undefined;
   reference.release(); references.pop();
   await bounded(graph.dispose()); graph = undefined;
-  source = await bounded(DshClient.connect(cookie, temporary, sink({}), sessionId, clientModule, origin));
+  observedToolResults.clear();
+  source = await bounded(DshClient.connect(cookie, temporary, facadeSink(), sessionId, clientModule, origin));
   graph = await bounded(Client.connect({ origin, cookie }));
-  const restoredReference = graph.sessions.retain(sessionId, { source: 'image-tools-restore' }); references.push(restoredReference);
+  const restoredReference = graph.sessions.retain(sessionId, { source: 'controllerOperation' }); references.push(restoredReference);
   const restored = await bounded(restoredReference.ready);
   await until(() => restored.eventSource.getSnapshot().entries.some(entry => entry.event.type === 'tool/result'));
   const restoredImages = restored.eventSource.getSnapshot().entries.filter(entry => entry.event.type === 'tool/result').flatMap(entry => imageBlocks(entry.event));
   assert.deepEqual(restoredImages.map(block => block.attachment), [processed], 'Reconnect must restore canonical tool image metadata');
+  await until(() => observedToolResults.has('call_crop'));
   assert.deepEqual(await bounded(source.readImage(processed.attachmentId)), result, 'Reconnected client must read the durable result bytes');
   console.log('Isolated real-runtime image regression passed (pasted handle, process_image, 2x2 PNG, durable reconnect; no credentials or external model).');
 } finally {

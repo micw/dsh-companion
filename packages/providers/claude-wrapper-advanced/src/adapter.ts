@@ -37,5 +37,5 @@ export class ClaudeWrapperAdvancedAdapter extends LlmAdapter {
   }
   private owned(provider: string): void { if (provider !== (this.options.provider ?? CLAUDE_WRAPPER_ADVANCED_PROVIDER)) throw new LlmError(`Claude adapter does not own ${provider}`, 'NO_ADAPTER') }
   private enabled(provider: string, model: string): boolean { return this.options.modelEnabled?.(provider, model) ?? true }
-  private allowed(provider: string, model: string): void { if (!this.enabled(provider, model)) throw new LlmError(`Provider ${provider} model ${model} is disabled`, 'MODEL_DISABLED') }
+  private allowed(provider: string, model: string): void { if (!this.enabled(provider, model)) throw LlmError.fromFailure({ message: `Provider ${provider} model ${model} is disabled`, code: 'MODEL_DISABLED' }) }
 }
