@@ -1,0 +1,9 @@
+# Session search index
+
+A worker-owned SQLite FTS5 cache for DSH Companion. Session logs and live sessions remain authoritative. The adapter supplies complete, live-preferred replacement snapshots with genuine user/assistant message text and the title, including the exact event sequence, timestamp, type and surface for each document. The index also enforces the title/user/assistant type allowlist; the adapter must still exclude synthetic messages, streams and tool blocks before submission.
+
+`createSessionSearchIndex()` starts asynchronously. The worker owns its database in a new private directory (under the OS temporary directory by default). This version does not reuse a previous database: the adapter rebuilds in the background and must account for its own outstanding discovery work. A clean close terminates the worker before removing the directory. Abrupt process termination can leave a disposable directory behind; a new index never opens it.
+
+`replace()` and `remove()` resolve after their batch commits. The two queues (writes and queries) hold at most 32 outstanding operations each and reject overflow with `IndexError('busy')`. The worker alternates queued queries and transactions in batches of up to four writes; a query reads a single committed generation and does not drain the dirty queue. `pending` reports index writes still queued at result delivery, not adapter discovery or reconciliation. Query cancellation stops the caller waiting; it does not interrupt a query already executing in SQLite.
+
+Queries require all extracted terms and treat operators as data. Metadata filters apply before choosing the best match per session. With a `sessionId`, results include the committed target header independently of whether any event matched. Cursors are request- and generation-bound; any successful write batch invalidates prior cursors, so a stale cursor requires restarting from the first page.

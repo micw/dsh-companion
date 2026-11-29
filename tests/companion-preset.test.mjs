@@ -23,7 +23,7 @@ test('the Companion preset makes every divergence from the pinned DSH standard e
   ], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
   const companion = await readFile(presetUrl, 'utf8');
   const omittedStandardIds = new Set(['tool-subagent-fork', 'tool-ask-user', 'tool-schedule', 'tool-office', 'tool-plugin-market']);
-  const companionOnlyIds = new Set(['tool-session-title', 'tool-session-query', 'tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph']);
+  const companionOnlyIds = new Set(['tool-session-title', 'tool-session-research', 'tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph']);
   const standardIds = rowIds(standard)
     .filter(id => !omittedStandardIds.has(id))
     .map(id => id === 'preset-standard' ? 'preset-dsh-companion' : id);
@@ -46,12 +46,12 @@ test('the Companion preset keeps current delegation, workflow, Goals, and explic
   assert.match(preset, /- id: tool-ralph\n\s+name: '@deepseek-ai\/dsh-tool-ralph'\n\s+config:/u);
 });
 
-test('the Companion preset enables upstream Session research tools with a resolvable package', async () => {
+test('the Companion preset selects its research tools without granting cross-workspace access by default', async () => {
   const preset = await readFile(presetUrl, 'utf8');
   const manifest = JSON.parse(await readFile(new URL('../packages/bundle/package.json', import.meta.url), 'utf8'));
-  assert.match(preset, /- id: tool-session-query\n\s+name: '@deepseek-ai\/dsh-tool-session-query'/u);
-  assert.match(manifest.dependencies['@deepseek-ai/dsh-tool-session-query'],
-    /^link:.*\/packages\/experimental\/tool-session-query$/u);
+  assert.match(preset, /- id: tool-session-research\n\s+name: '@dsh-companion\/tool-session-research'/u);
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-session-query|allowCrossWorkspace: true/u);
+  assert.equal(manifest.dependencies['@dsh-companion/tool-session-research'], 'workspace:*');
 });
 
 test('the Companion bundle selects its declarative preset and dedicated providers', async () => {
@@ -63,7 +63,9 @@ test('the Companion bundle selects its declarative preset and dedicated provider
   assert.match(patch, /fallbacks:\n\s+standard: dsh-companion/u);
   assert.match(patch, /- id: llm-deepseek\n\s+disabled: true/u);
   assert.match(patch, /- id: llm-pi-ai\n\s+disabled: true/u);
-  assert.match(patch, /- id: session-query-sqlite\n\s+config:\n\s+path: !!js dshHomePath\('session-search\.sqlite'\)\n\s+openAt: first-search/u);
+  assert.match(patch, /- id: session-query-sqlite\n\s+disabled: true/u);
+  assert.match(patch, /- id: dsh-companion-session-search-provider\n\s+name: '@dsh-companion\/session-search-provider'/u);
+  assert.equal(packageJson.dependencies['@dsh-companion/session-search-provider'], 'workspace:*');
   assert.match(patch, /- id: web\n\s+config:\n\s+searchProvider: dsh-companion-search\n\s+fetchProvider: http/u);
   assert.match(patch, /- id: web-search-deepseek\n\s+disabled: true/u);
   assert.match(patch, /- id: dsh-companion-web-search\n\s+name: '@dsh-companion\/web-search'/u);

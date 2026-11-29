@@ -41,6 +41,7 @@
     "@dsh-companion/provider-account": "workspace:*",
     "@dsh-companion/provider-catalog": "workspace:*",
     "@dsh-companion/session-title": "workspace:*",
+    "@dsh-companion/session-discovery": "workspace:*",
     "@dsh-companion/web-search": "workspace:*",
     "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/remote-access": "workspace:*",

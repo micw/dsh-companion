@@ -21,8 +21,9 @@ test('a pending window handoff opens only at the matching root before expiration
 test('sidebar filters list and content search under the same checkbox', async () => {
   const sidebar = await readFile(new URL('../vscode/media/sessions.js', import.meta.url), 'utf8');
   const provider = await readFile(new URL('../vscode/src/sessionTree.ts', import.meta.url), 'utf8');
-  assert.match(sidebar, /allWorkspaces\.addEventListener\('change', render\)/);
-  assert.match(sidebar, /visibleSessions\(searchResults\.items\)/);
+  assert.match(sidebar, /allWorkspaces\.addEventListener\('change', refreshSearch\)/);
+  assert.match(sidebar, /allWorkspaces: allWorkspaces\.checked/);
+  assert.match(provider, /browser\.search\(query, allWorkspaces \? undefined : vscode\.workspace\.workspaceFolders/);
   assert.match(sidebar, /visibleSessions\(snapshot\.sessions\)/);
   assert.match(sidebar, /items\.filter\(item => item\.workspaceKind === 'local'\)/);
   assert.match(provider, /items: result\.items\.map\(item => this\.withWorkspace\(item\)\)/);

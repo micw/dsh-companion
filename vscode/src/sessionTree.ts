@@ -7,11 +7,10 @@ import { basename } from 'node:path';
 import { sessionWorkspaceKind } from './sessionWorkspace';
 import { RuntimeProgress, runtimePhaseText } from './runtimeProgress';
 
-interface SidebarMessage {
-  readonly type: 'ready' | 'newChat' | 'refresh' | 'openSession' | 'search';
-  readonly sessionId?: string;
-  readonly query?: string;
-}
+type SidebarMessage =
+  | { readonly type: 'ready' | 'newChat' | 'refresh' }
+  | { readonly type: 'openSession'; readonly sessionId: string }
+  | { readonly type: 'search'; readonly query: string; readonly requestId: number; readonly allWorkspaces: boolean };
 
 /** Supplies the DSH-backed Session list and full-text search inside a sidebar Webview. */
 export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -69,10 +68,10 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
       if (message.type === 'ready') void this.publish();
       if (message.type === 'newChat') void vscode.commands.executeCommand('dshCompanion.newChatEditor');
       if (message.type === 'refresh') void this.refresh().catch(() => {});
-      if (message.type === 'openSession' && message.sessionId !== undefined) {
+      if (message.type === 'openSession') {
         void vscode.commands.executeCommand('dshCompanion.openSession', message.sessionId);
       }
-      if (message.type === 'search' && message.query !== undefined) void this.search(message.query);
+      if (message.type === 'search') void this.search(message.query, message.requestId, message.allWorkspaces);
     });
     view.onDidDispose(() => {
       this.receive?.dispose();
@@ -156,28 +155,28 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     }
   }
 
-  private async search(value: string): Promise<void> {
+  private async search(value: string, requestId: number, allWorkspaces: boolean): Promise<void> {
     const query = value.trim();
     const request = ++this.searchRequest;
     this.searchController?.abort();
     if (query.length === 0) {
-      this.post({ type: 'searchResults', query, items: [], hasMore: false });
+      this.post({ type: 'searchResults', query, requestId, items: [], hasMore: false, indexing: false });
       return;
     }
     const controller = new AbortController();
     this.searchController = controller;
-    this.post({ type: 'searching', query });
+    this.post({ type: 'searching', query, requestId });
     try {
       const browser = await this.ensureBrowser();
       if (request !== this.searchRequest || controller.signal.aborted) return;
-      const result = await this.withViewProgress(() => browser.search(query, controller.signal));
+      const result = await this.withViewProgress(() => browser.search(query, allWorkspaces ? undefined : vscode.workspace.workspaceFolders?.map(folder => folder.uri.fsPath) ?? [], controller.signal));
       if (request !== this.searchRequest || controller.signal.aborted) return;
-      this.post({ type: 'searchResults', query, ...result, items: result.items.map(item => this.withWorkspace(item)) });
-    } catch (error) {
+      this.post({ type: 'searchResults', query, requestId, ...result, items: result.items.map(item => this.withWorkspace(item)) });
+    } catch {
       if (request !== this.searchRequest || controller.signal.aborted) return;
       this.post({
-        type: 'searchFailed', query,
-        text: error instanceof Error ? error.message : String(error),
+        type: 'searchFailed', query, requestId,
+        text: 'Session discovery is unavailable. Try again or check the runtime configuration.',
       });
     }
   }
@@ -239,8 +238,11 @@ function parseSidebarMessage(value: unknown): SidebarMessage | undefined {
   }
   if (type === 'search') {
     const query = Reflect.get(value, 'query');
-    return keys.length === 2 && typeof query === 'string' && query.length <= 1_000
-      ? { type, query }
+    const requestId = Reflect.get(value, 'requestId');
+    const allWorkspaces = Reflect.get(value, 'allWorkspaces');
+    return keys.length === 4 && typeof query === 'string' && query.length <= 500
+      && typeof requestId === 'number' && Number.isSafeInteger(requestId) && requestId > 0 && typeof allWorkspaces === 'boolean'
+      ? { type, query, requestId, allWorkspaces }
       : undefined;
   }
   return keys.length === 1 ? { type: type as 'ready' | 'newChat' | 'refresh' } : undefined;
@@ -258,7 +260,7 @@ function sidebarHtml(webview: vscode.Webview, script: vscode.Uri, style: vscode.
   <title>DSH Sessions</title>
 </head>
 <body>
-  <div id="search-wrap"><input id="search" type="search" aria-label="Search session questions and answers" placeholder="Search questions and answers…"><label id="all-workspaces-label"><input id="all-workspaces" type="checkbox"> Search all workspaces</label></div>
+  <div id="search-wrap"><input id="search" type="search" maxlength="500" aria-label="Search session titles, questions, and answers" placeholder="Search titles, questions, and answers…"><label id="all-workspaces-label"><input id="all-workspaces" type="checkbox"> Search all workspaces</label></div>
   <div id="status" role="status">Checking DSH runtime…</div>
   <main id="sessions" aria-label="DSH Sessions"></main>
   <script nonce="${nonce}" src="${webview.asWebviewUri(script)}"></script>

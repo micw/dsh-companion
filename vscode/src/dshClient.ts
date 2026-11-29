@@ -306,7 +306,8 @@ export interface DshSessionListSnapshot {
 }
 
 export interface DshSessionSearchResult {
-  readonly items: readonly (DshSessionListEntry & { readonly snippet: string })[];
+  readonly items: readonly (DshSessionListEntry & { readonly snippet: string; readonly seq: number; readonly titleMatch: boolean })[];
+  readonly indexing: boolean;
   readonly hasMore: boolean;
 }
 
@@ -1030,6 +1031,7 @@ export class DshSessionBrowser {
   private constructor(
     private readonly graph: CanonicalClientGraph,
     private readonly unsubscribe: () => void,
+    private readonly disposeRemotes: () => Promise<void>,
   ) {}
 
   /** Connects one list-only canonical Client graph and reports every list change. */
@@ -1052,7 +1054,14 @@ export class DshSessionBrowser {
     const graphValue: unknown = await assembleCanonicalClient(connect, Client, { origin, cookie });
     if (!isCanonicalClientGraph(graphValue)) throw new Error('Managed DSH Client returned an invalid object graph');
     const graph = graphValue;
-    return new DshSessionBrowser(graph, graph.sessions.list.subscribe(onDidChange));
+    let disposeRemotes: () => Promise<void>;
+    try {
+      disposeRemotes = await mountCompanionProviderRemotes(
+        graph.remote as unknown as Parameters<typeof mountCompanionProviderRemotes>[0],
+      );
+    }
+    catch (error) { await graph.dispose(); throw error; }
+    return new DshSessionBrowser(graph, graph.sessions.list.subscribe(onDidChange), disposeRemotes);
   }
 
   /** Returns a detached, validated root-Session list in canonical DSH order. */
@@ -1065,27 +1074,32 @@ export class DshSessionBrowser {
     await this.graph.sessions.refresh();
   }
 
-  /** Searches current user and Assistant message content without opening matching Sessions. */
-  async search(query: string, signal: AbortSignal): Promise<DshSessionSearchResult> {
-    const normalized = query.trim();
-    if (normalized.length === 0) return { items: [], hasMore: false };
-    const value = unwrapCanonicalResult(
-      await this.graph.sessions.search(normalized, signal), 'session.search',
-    );
-    if (!isRecord(value) || !Array.isArray(value.items) || typeof value.hasMore !== 'boolean') {
-      throw new Error('DSH Client returned invalid Session search results');
+  /** Searches the Companion corpus without opening matching Sessions. */
+  async search(query: string, workspace: string[] | undefined, signal: AbortSignal): Promise<DshSessionSearchResult> {
+    const response = await callCanonicalRemote(this.graph, 'companionSessionDiscovery', 'search',
+      { query, ...(workspace === undefined ? {} : { workspace }) }, signal);
+    signal.throwIfAborted();
+    const value = unwrapCanonicalResult(response, 'session discovery');
+    if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > 40
+      || typeof value.hasMore !== 'boolean' || typeof value.indexing !== 'boolean') {
+      throw new Error('DSH returned invalid session discovery results');
     }
     const sessions = new Map(this.snapshot().sessions.map(session => [session.sessionId, session]));
     const seen = new Set<string>();
-    const items: (DshSessionListEntry & { snippet: string })[] = [];
+    const items: DshSessionSearchResult['items'][number][] = [];
     for (const item of value.items) {
-      if (!isRecord(item) || typeof item.sessionId !== 'string' || typeof item.snippet !== 'string'
-        || seen.has(item.sessionId)) throw new Error('DSH Client returned an invalid Session search result');
+      if (!isRecord(item) || typeof item.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(item.sessionId)
+        || typeof item.snippet !== 'string' || item.snippet.length > 480 || !Number.isSafeInteger(item.time)
+        || typeof item.seq !== 'number' || !Number.isSafeInteger(item.seq) || item.seq < 0
+        || !['session/title', 'user/message', 'assistant/message'].includes(String(item.type))
+        || (item.cwd !== undefined && typeof item.cwd !== 'string') || seen.has(item.sessionId)) {
+        throw new Error('DSH returned an invalid session discovery hit');
+      }
       seen.add(item.sessionId);
       const session = sessions.get(item.sessionId);
-      if (session !== undefined) items.push({ ...session, snippet: item.snippet });
+      if (session !== undefined) items.push({ ...session, snippet: item.snippet, seq: item.seq, titleMatch: item.type === 'session/title' });
     }
-    return { items, hasMore: value.hasMore };
+    return { items, hasMore: value.hasMore, indexing: value.indexing };
   }
 
   /** Releases the Session-list subscription and canonical Client graph. */
@@ -1093,7 +1107,7 @@ export class DshSessionBrowser {
     if (this.disposed) return;
     this.disposed = true;
     this.unsubscribe();
-    await this.graph.dispose();
+    try { await this.disposeRemotes(); } finally { await this.graph.dispose(); }
   }
 }
 

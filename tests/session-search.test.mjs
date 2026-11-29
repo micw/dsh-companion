@@ -38,7 +38,7 @@ async function providerHarness(t) {
   });
   const browser = {
     snapshot: () => ({ phase: 'ready', sessions: [session('title-only'), session('second')] }),
-    search: (query, signal) => new Promise((resolve, reject) => calls.push({ query, signal, resolve, reject })),
+    search: (query, workspace, signal) => new Promise((resolve, reject) => calls.push({ query, workspace, signal, resolve, reject })),
     dispose() {},
   };
   const provider = new module.exports.SessionSidebarProvider(uri('/extension'), async () => browser);
@@ -53,13 +53,15 @@ async function providerHarness(t) {
   });
   await flush();
   posts.length = 0;
-  return { posts, calls, search: async query => { receive({ type: 'search', query }); await flush(); } };
+  let requestId = 0;
+  return { posts, calls, search: async (query, allWorkspaces = false) => { receive({ type: 'search', query, requestId: ++requestId, allWorkspaces }); await flush(); } };
 }
 
 test('sidebar waits for DSH and publishes exactly its ordered results and hasMore', async t => {
   const f = await providerHarness(t);
   await f.search('needle');
   assert.equal(f.calls.length, 1);
+  assert.deepEqual(Array.from(f.calls[0].workspace), ['/workspace']);
   assert.deepEqual(f.posts.map(post => post.type), ['searching']);
   const items = [
     { ...session('content-only', 'Content result'), snippet: 'question answer' },
@@ -84,7 +86,7 @@ test('matching local titles cannot hide backend failure or create an empty-resul
   assert.equal(f.posts.some(post => post.type === 'searchResults'), false);
   const failure = f.posts.find(post => post.type === 'searchFailed');
   assert.equal(failure.query, 'needle');
-  assert.match(failure.text, /Backend unavailable/);
+  assert.match(failure.text, /Session discovery is unavailable/);
 });
 
 test('new and cleared searches abort stale requests and suppress late results and errors', async t => {
@@ -128,7 +130,7 @@ function uiHarness() {
     setTimeout: callback => { timer = callback; return 1; }, clearTimeout: () => { timer = undefined; },
   });
   return {
-    elements, messages, receive: data => receive({ data }),
+    elements, messages, receive: data => receive({ data: { requestId: messages.at(-1)?.requestId, indexing: false, ...data } }),
     input: query => { elements.get('search').value = query; elements.get('search').emit('input'); },
     dispatch: () => { const callback = timer; timer = undefined; callback?.(); },
     toggle: () => { const checkbox = elements.get('all-workspaces'); checkbox.checked = !checkbox.checked; checkbox.emit('change'); },
@@ -136,7 +138,7 @@ function uiHarness() {
   };
 }
 
-const emptyText = 'No matching questions or answers.';
+const emptyText = 'No matching titles, questions, or answers.';
 for (const phase of ['debouncing', 'backend pending']) {
   test(`UI list updates and workspace toggle do not show empty results while ${phase}`, () => {
     const f = uiHarness();
@@ -146,12 +148,12 @@ for (const phase of ['debouncing', 'backend pending']) {
       assert.equal(f.messages.at(-1).query, 'needle');
       f.receive({ type: 'searching', query: 'needle' });
     }
-    assert.doesNotMatch(f.text(), /No matching questions or answers/);
+    assert.doesNotMatch(f.text(), /No matching titles, questions, or answers/);
     f.receive({ type: 'sessions', phase: 'ready', sessions: [{ ...session('title-only'), workspaceKind: 'local' }] });
-    assert.doesNotMatch(f.text(), /No matching questions or answers/);
+    assert.doesNotMatch(f.text(), /No matching titles, questions, or answers/);
     f.toggle();
-    assert.doesNotMatch(f.text(), /No matching questions or answers/);
-    assert.match(f.text(), /Searching questions and answers/);
+    assert.doesNotMatch(f.text(), /No matching titles, questions, or answers/);
+    assert.match(f.text(), /Searching titles, questions, and answers/);
     f.receive({ type: 'searchResults', query: 'needle', items: [], hasMore: false });
     assert.equal(f.elements.get('sessions').textContent, emptyText);
   });
@@ -165,26 +167,25 @@ test('UI clears an earlier empty answer when the same query is entered again', (
   f.input('needle');
   f.receive({ type: 'sessions', phase: 'ready', sessions: [] });
   f.toggle();
-  assert.doesNotMatch(f.text(), /No matching questions or answers/);
-  assert.match(f.text(), /Searching questions and answers/);
+  assert.doesNotMatch(f.text(), /No matching titles, questions, or answers/);
+  assert.match(f.text(), /Searching titles, questions, and answers/);
 });
 
 test('UI renders final populated answers and backend hasMore without a local title fallback', () => {
   const f = uiHarness(); f.input('needle'); f.dispatch();
   f.receive({ type: 'searchResults', query: 'needle', hasMore: true,
-    items: [{ ...session('answer', 'Backend result'), workspaceKind: 'local', snippet: 'A matching answer' }] });
+    items: [{ ...session('answer', 'Backend result'), workspaceKind: 'local', snippet: 'A matching answer', titleMatch: false, seq: 1 }] });
   assert.match(f.text(), /Backend result/);
   assert.match(f.text(), /A matching answer/);
   assert.match(f.text(), /More matches exist/);
-  assert.doesNotMatch(f.text(), /No matching questions or answers/);
+  assert.doesNotMatch(f.text(), /No matching titles, questions, or answers/);
 });
 
 test('UI backend error is an error, never an empty answer', () => {
   const f = uiHarness(); f.input('needle'); f.dispatch();
   f.receive({ type: 'searchFailed', query: 'needle', text: 'Backend unavailable' });
   f.receive({ type: 'sessions', phase: 'ready', sessions: [] });
-  f.toggle();
   assert.equal(f.elements.get('status').dataset.kind, 'error');
   assert.match(f.text(), /Backend unavailable/);
-  assert.doesNotMatch(f.text(), /No matching questions or answers/);
+  assert.doesNotMatch(f.text(), /No matching titles, questions, or answers/);
 });

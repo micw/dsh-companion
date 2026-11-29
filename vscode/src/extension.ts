@@ -552,6 +552,14 @@ function configureChatEditor(
   const receive = panel.webview.onDidReceiveMessage((message: unknown) => {
     if (isLoadMarkdownImageMessage(message)) { void loadMarkdownImage(message); return; }
     if (typeof message === 'object' && message !== null && !Array.isArray(message)
+      && Object.keys(message).length === 2 && Reflect.get(message, 'type') === 'openSessionReference') {
+      const id: unknown = Reflect.get(message, 'sessionId');
+      if (typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/u.test(id)) {
+        void vscode.commands.executeCommand('dshCompanion.openSession', id);
+      }
+      return;
+    }
+    if (typeof message === 'object' && message !== null && !Array.isArray(message)
       && Object.keys(message).length === 1 && Reflect.get(message, 'type') === 'openSettings') {
       void vscode.commands.executeCommand('dshCompanion.openProviderSettings');
     }

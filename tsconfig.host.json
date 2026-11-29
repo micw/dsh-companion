@@ -20,6 +20,9 @@
       "path": "packages/session-title"
     },
     {
+      "path": "packages/session-discovery"
+    },
+    {
       "path": "packages/remote-access"
     },
     {

@@ -17,6 +17,7 @@ export interface TranscriptOptions {
     optionalTheme?: () => 'dark' | 'default';
     loadMermaid?: () => Promise<MermaidApi>;
     onFork?(turn: number, step: number): void;
+    renderToolResult?(toolName: string, detail: string): HTMLElement | undefined;
     onMutation?(): void;
     isInteracting?(): boolean;
     manageScroll?: boolean;
@@ -688,12 +689,15 @@ export class TranscriptPresenter {
             }
             case 'tool-result': {
                 const row = this.row(`turn:${e.turn}:tool:${e.callId}`, e.turn, 'Tool');
-                let result = row.root.querySelector<HTMLElement>('.tool-result');
-                if (!result) {
-                    result = this.node('pre', 'tool-result');
-                    row.root.append(result);
-                }
-                result.textContent = e.detail;
+                const existing = row.root.querySelector<HTMLElement>('.tool-result');
+                const card = !e.isError && row.root.dataset.toolName !== undefined
+                    ? this.options.renderToolResult?.(row.root.dataset.toolName, e.detail)
+                    : undefined;
+                const result = card ?? (existing?.tagName === 'PRE' ? existing : this.node('pre', 'tool-result'));
+                result.classList.add('tool-result');
+                if (card === undefined) result.textContent = e.detail;
+                if (!existing) row.root.append(result);
+                else if (existing !== result) existing.replaceWith(result);
                 row.root.dataset.state = e.isError ? 'error' : 'ok';
                 break;
             }

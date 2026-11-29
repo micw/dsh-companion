@@ -23,7 +23,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-tool-session-query": "link:../../../deepseek-harness/packages/experimental/tool-session-query",
+    "@dsh-companion/session-search-provider": "workspace:*",
+    "@dsh-companion/session-discovery": "workspace:*",
+    "@dsh-companion/tool-session-research": "workspace:*",
     "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/model-policy": "workspace:*",
     "@dsh-companion/provider-account": "workspace:*",

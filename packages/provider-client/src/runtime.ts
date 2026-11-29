@@ -3,6 +3,7 @@
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import accountRemote from '@dsh-companion/provider-account/remote'
 import catalogRemote from '@dsh-companion/provider-catalog/remote'
+import sessionDiscoveryRemote from '@dsh-companion/session-discovery/remote'
 import sessionTitleRemote from '@dsh-companion/session-title/remote'
 import imageRemote from '@dsh-companion/image-generation/remote'
 import searchRemote from '@dsh-companion/web-search/remote'
@@ -14,7 +15,7 @@ export async function mountCompanionProviderRemotes(
 ): Promise<() => Promise<void>> {
   const disposers: Array<() => Promise<void>> = []
   try {
-    for (const contribution of [catalogRemote, accountRemote, sessionTitleRemote, searchRemote, remoteAccessRemote, imageRemote]) {
+    for (const contribution of [catalogRemote, accountRemote, sessionTitleRemote, sessionDiscoveryRemote, searchRemote, remoteAccessRemote, imageRemote]) {
       disposers.push(await remote.$mount(contribution))
     }
   } catch (error: unknown) {

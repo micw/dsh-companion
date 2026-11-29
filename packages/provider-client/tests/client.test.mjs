@@ -20,6 +20,7 @@ test('mounts all generated Remote contributions and disposes them in reverse ord
     '@dsh-companion/provider-catalog',
     '@dsh-companion/provider-account',
     '@dsh-companion/session-title',
+    '@dsh-companion/session-discovery',
     '@dsh-companion/web-search',
     '@dsh-companion/remote-access',
     '@dsh-companion/image-generation',
@@ -29,6 +30,7 @@ test('mounts all generated Remote contributions and disposes them in reverse ord
     '@dsh-companion/image-generation',
     '@dsh-companion/remote-access',
     '@dsh-companion/web-search',
+    '@dsh-companion/session-discovery',
     '@dsh-companion/session-title',
     '@dsh-companion/provider-account',
     '@dsh-companion/provider-catalog',
@@ -57,6 +59,7 @@ test('emits a self-registering lazy-CJS browser artifact with codecs inlined', a
   assert.match(bundle, /companionProviderCatalog\/refresh/u)
   assert.match(bundle, /companionProviderAccounts\/refresh/u)
   assert.match(bundle, /companionSessionTitle\/refreshTitle/u)
+  assert.match(bundle, /companionSessionDiscovery\/search/u)
   assert.match(bundle, /companionWebSearch\/manage/u)
   assert.match(bundle, /companionImages\/manage/u)
   assert.doesNotMatch(bundle, /^import\s/mu)

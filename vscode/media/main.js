@@ -212,6 +212,9 @@ const sharedTranscript = new chatUi.TranscriptPresenter(output, {
     },
   }),
   manageScroll: false,
+  renderToolResult: (tool, detail) => chatUi.renderSessionReferences(document, tool, detail, sessionId => {
+    vscode.postMessage({ type: 'openSessionReference', sessionId });
+  }),
   host: {
     openExternal: async href => {
       if (typeof href === 'string' && /^https?:\/\//i.test(href)) vscode.postMessage({ type: 'openLink', href });

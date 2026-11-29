@@ -21,14 +21,19 @@
 - id: web-search-deepseek
   disabled: true
 
-# Companion exposes message-content search in its Session sidebar. Keep the
-# derived index durable, but defer SQLite initialization until the first query.
+# The Companion index is derived independently of the stock SQLite database.
 - id: session-query-sqlite
-  config:
-    path: !!js dshHomePath('session-search.sqlite')
-    openAt: first-search
+  disabled: true
 
 - insert:
+    - id: dsh-companion-session-search-provider
+      name: '@dsh-companion/session-search-provider'
+      config:
+        directory: !!js dshHomePath('companion-search')
+
+    - id: dsh-companion-session-discovery
+      name: '@dsh-companion/session-discovery'
+
     - id: dsh-companion-web-search
       name: '@dsh-companion/web-search'
 

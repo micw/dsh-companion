@@ -5,6 +5,36 @@ import { TranscriptPresenter } from '../src/transcript';
 import { createMarkdownRenderer } from '../src/markdown';
 import { decodeTranscriptEvent } from '../src/contracts';
 import { approvalOperation } from '../src/host';
+import { renderSessionReferences } from '../src/sessionReferences';
+
+test('research cards render literal citations on live delivery and history restore', () => {
+    const dom = new JSDOM('<main></main>');
+    const document = dom.window.document;
+    const root = document.querySelector('main')!;
+    const opened: string[] = [];
+    const presenter = new TranscriptPresenter(root, { markdown: createMarkdownRenderer('browser'),
+        renderToolResult: (tool, detail) => renderSessionReferences(document, tool, detail, id => opened.push(id)) });
+    const detail = JSON.stringify({ kind: 'dsh-companion.session-research', version: 1, hits: [
+        {sessionId: 'valid-id', seq: 12, title: '<b>Title</b>', snippet: '<img src=x>'},
+        {sessionId: 'command:evil', seq: 12}, {sessionId: 'wrong-seq', seq: -1},
+    ] });
+    const proc = (op: unknown) => presenter.event({ type: 'process', args: [op] });
+    proc({type: 'tool-call', turn: 2, callId: 'live', name: 'session_search', detail: '{}'});
+    proc({type: 'tool-result', turn: 2, callId: 'live', detail, isError: false});
+    presenter.event({type: 'historyPrependStart', args: []});
+    proc({type: 'tool-call', turn: 1, callId: 'restore', name: 'session_search', detail: '{}'});
+    proc({type: 'tool-result', turn: 1, callId: 'restore', detail, isError: false});
+    presenter.event({type: 'historyPrependEnd', args: []});
+    assert.equal(root.querySelectorAll('.session-reference').length, 2);
+    assert.match(root.querySelector('.session-reference')!.textContent!, /Event #12 \(raw event\)/u);
+    assert.equal(root.querySelector('img'), null);
+    assert.equal(root.querySelector('.session-references pre')!.textContent, detail);
+    assert.deepEqual(opened, []);
+    root.querySelector<HTMLButtonElement>('.session-reference button')!.click();
+    assert.deepEqual(opened, ['valid-id']);
+    assert.equal(renderSessionReferences(document, 'shell', detail, () => {}), undefined);
+    presenter.dispose();
+});
 function fixture(host: any = {}) { const dom = new JSDOM('<main></main>', { pretendToBeVisual: true }); const root = dom.window.document.querySelector('main')!; const statuses: string[] = []; const presenter = new TranscriptPresenter(root, { markdown: createMarkdownRenderer('browser'), host, onStatus: s => statuses.push(s) }); return { root, presenter, statuses, event: (type: string, ...args: unknown[]) => presenter.event({ type, args }), process: (event: unknown) => presenter.event({ type: 'process', args: [event] }) }; }
 test('prepend approval correlation updates retained row and preserves vetted tool metadata',()=>{const f=fixture({answerApproval:async()=>true});f.process({type:'approval-pending',turn:1,token:'token',toolName:'edit',callId:'call',state:'answerable'});const retained=f.root.querySelector('.process-row');f.event('historyPrependStart');f.process({type:'tool-call',turn:1,callId:'call',name:'edit',summary:'Requested target',detail:'{"file_path":"target.ts","new_string":"SECRET"}'});f.process({type:'approval-asked',turn:1,id:'durable',toolName:'edit',callId:'call'});f.event('historyPrependEnd');assert.equal(f.root.querySelector('.process-row'),retained);assert.match(retained!.textContent!,/Requested target/);assert.match(retained!.textContent!,/target.ts/);assert.doesNotMatch(retained!.textContent!,/SECRET/);f.process({type:'approval-decided',turn:1,id:'durable',outcome:'allowed-once'});assert.match(retained!.textContent!,/Allowed once/);assert.equal(retained!.querySelectorAll('button').length,0);f.presenter.dispose();});
 test('tool-name-only approval correlates the later call id without a second row', () => { const f = fixture(); f.process({ type: 'approval-asked', turn: 1, id: 'asked', toolName: 'edit' }); const row = f.root.querySelector('.process-row'); f.process({ type: 'tool-call', turn: 1, callId: 'call', name: 'edit', detail: '{"file_path":"target","new_string":"SECRET"}' }); assert.equal(f.root.querySelectorAll('.process-row').length, 1); assert.equal(f.root.querySelector('[data-call-id="call"]'), row); assert.doesNotMatch(f.root.textContent!, /SECRET/); f.process({ type: 'approval-decided', turn: 1, id: 'asked', outcome: 'allowed-once' }); assert.match(row!.textContent!, /Allowed once/); f.presenter.dispose(); });

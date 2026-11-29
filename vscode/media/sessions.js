@@ -8,6 +8,7 @@ let snapshot;
 let searchResults;
 let searchError;
 let searchTimer;
+let requestId = 0;
 
 window.addEventListener('message', ({ data }) => {
   if (!isRecord(data) || typeof data.type !== 'string') return;
@@ -20,56 +21,66 @@ window.addEventListener('message', ({ data }) => {
     if (!isSessionsMessage(data)) return;
     snapshot = data;
     if (data.phase === 'pending') renderStatus('connecting', 'Connecting to DSH…');
-    else if (search.value.trim() !== '' && searchResults?.query === search.value.trim()) updateActiveRows();
     else render();
     return;
   }
   if (data.type === 'searching') {
-    if (typeof data.query !== 'string' || data.query !== search.value.trim()) return;
+    if (data.requestId !== requestId || typeof data.query !== 'string' || data.query !== search.value.trim()) return;
     searchResults = undefined;
     searchError = undefined;
-    renderStatus('searching', 'Searching questions and answers…');
+    renderStatus('searching', 'Searching titles, questions, and answers…');
     return;
   }
   if (data.type === 'searchResults') {
-    if (!isSearchResultsMessage(data) || data.query !== search.value.trim()) return;
+    if (data.requestId !== requestId || !isSearchResultsMessage(data) || data.query !== search.value.trim()) return;
     searchResults = data;
     searchError = undefined;
     render();
     return;
   }
   if (data.type === 'searchFailed') {
-    if (typeof data.query !== 'string' || data.query !== search.value.trim() || typeof data.text !== 'string') return;
+    if (data.requestId !== requestId || typeof data.query !== 'string' || data.query !== search.value.trim() || typeof data.text !== 'string') return;
     searchResults = undefined;
     searchError = { query: data.query, text: data.text };
     render();
     return;
   }
   if (data.type === 'workspaceChanged') {
-    searchResults = undefined;
-    searchError = undefined;
-    if (search.value.trim() !== '') vscode.postMessage({ type: 'search', query: search.value.trim() });
-    render();
+    refreshSearch();
   }
   if (data.type === 'focusSearch') search.focus();
 });
 
-allWorkspaces.addEventListener('change', render);
+allWorkspaces.addEventListener('change', refreshSearch);
+
+function refreshSearch() {
+  clearTimeout(searchTimer);
+  requestId++;
+  searchResults = undefined;
+  searchError = undefined;
+  const query = search.value.trim();
+  if (query !== '') dispatchSearch(query);
+  render();
+}
 
 search.addEventListener('input', () => {
   if (searchTimer !== undefined) clearTimeout(searchTimer);
   const query = search.value.trim();
+  requestId++;
   searchResults = undefined;
   searchError = undefined;
   if (query === '') {
-    searchResults = undefined;
-    vscode.postMessage({ type: 'search', query: '' });
+    dispatchSearch('');
     render();
     return;
   }
-  renderStatus('searching', 'Searching questions and answers…');
-  searchTimer = setTimeout(() => vscode.postMessage({ type: 'search', query }), 200);
+  renderStatus('searching', 'Searching titles, questions, and answers…');
+  searchTimer = setTimeout(() => dispatchSearch(query), 200);
 });
+
+function dispatchSearch(query) {
+  vscode.postMessage({ type: 'search', query, requestId, allWorkspaces: allWorkspaces.checked });
+}
 
 function render() {
   sessions.replaceChildren();
@@ -82,12 +93,23 @@ function render() {
       return;
     }
     if (searchResults === undefined || searchResults.query !== query) {
-      renderStatus('searching', 'Searching questions and answers…');
+      renderStatus('searching', 'Searching titles, questions, and answers…');
       return;
     }
-    const matches = visibleSessions(searchResults.items);
+    if (searchResults.indexing) {
+      status.hidden = false;
+      status.dataset.kind = 'indexing';
+      status.textContent = 'The search index is updating. Results may be incomplete or out of date.';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Search again';
+      retry.addEventListener('click', refreshSearch);
+      status.append(retry);
+    }
+    const current = new Map(snapshot?.sessions.map(session => [session.sessionId, session]));
+    const matches = visibleSessions(searchResults.items.map(item => ({ ...item, ...current.get(item.sessionId) })));
     renderRows(matches, true);
-    if (matches.length === 0) renderEmpty('No matching questions or answers.');
+    if (matches.length === 0) renderEmpty(searchResults.indexing ? 'No results yet.' : 'No matching titles, questions, or answers.');
     if (searchResults.hasMore) {
       const more = document.createElement('p');
       more.className = 'more';
@@ -137,16 +159,12 @@ function renderRows(items, searching) {
     if (searching) {
       const snippet = document.createElement('span');
       snippet.className = 'session-snippet';
-      snippet.textContent = item.snippet.replace(/\s+/gu, ' ').trim();
+      const excerpt = item.snippet.replace(/\s+/gu, ' ').trim();
+      snippet.textContent = item.titleMatch ? `Matched title: ${excerpt}` : excerpt;
+      row.title += `\nRaw event #${item.seq}. Opens the Session without jumping to the event.`;
       row.append(snippet);
     }
     sessions.append(row);
-  }
-}
-
-function updateActiveRows() {
-  for (const row of sessions.querySelectorAll('.session')) {
-    row.classList.toggle('active', row.dataset.sessionId === snapshot?.activeSessionId);
   }
 }
 
@@ -162,7 +180,7 @@ function renderStatus(kind, text) {
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.textContent = 'Retry';
-    retry.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+    retry.addEventListener('click', () => search.value.trim() ? refreshSearch() : vscode.postMessage({ type: 'refresh' }));
     status.append(retry);
   }
 }
@@ -203,8 +221,10 @@ function isSessionsMessage(value) {
 }
 
 function isSearchResultsMessage(value) {
-  return typeof value.query === 'string' && typeof value.hasMore === 'boolean'
-    && Array.isArray(value.items) && value.items.every(item => isSession(item) && typeof item.snippet === 'string');
+  return typeof value.query === 'string' && typeof value.hasMore === 'boolean' && typeof value.indexing === 'boolean'
+    && Array.isArray(value.items) && value.items.length <= 40 && value.items.every(item => isSession(item)
+      && typeof item.snippet === 'string' && item.snippet.length <= 480 && typeof item.titleMatch === 'boolean'
+      && Number.isSafeInteger(item.seq) && item.seq >= 0);
 }
 
 function isSession(value) {
