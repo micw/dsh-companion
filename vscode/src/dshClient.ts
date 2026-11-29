@@ -354,7 +354,7 @@ export interface DshOutputSink {
   branchTitle?(seq: number, title: string): void;
   reset(): void;
   history(role: 'user' | 'assistant' | 'error', text: string, time?: number, turn?: number, step?: number,
-    images?: readonly DshImageAttachment[]): void;
+    images?: readonly DshImageAttachment[], messageId?: string): void;
   historyPrependStart(): void;
   historyPrependEnd(): void;
   historyState(hasMore: boolean): void;
@@ -377,7 +377,7 @@ export interface DshOutputSink {
   status(text: string): void;
   submissionObserved(requestId: string): void;
   userCommitted(requestId: string | undefined, text: string, time: number, turn: number, step: number,
-    images?: readonly DshImageAttachment[]): void;
+    images?: readonly DshImageAttachment[], messageId?: string): void;
 }
 
 interface RpcSuccess<T> {
@@ -2470,6 +2470,7 @@ export class DshClient {
         turn,
         step,
         this.rememberImages(contentImages(data.content)),
+        ...(typeof data.id === 'string' ? [data.id] as const : [] as const),
       );
     }
   }
@@ -2767,7 +2768,8 @@ export class DshClient {
         const text = contentText(event.data.content);
         const images = this.rememberImages(contentImages(event.data.content));
         if (text.length > 0 || images.length > 0) this.sink.history('user', text,
-          typeof event.time === 'number' ? event.time : undefined, this.currentTurn, this.currentStep, images);
+          typeof event.time === 'number' ? event.time : undefined, this.currentTurn, this.currentStep, images,
+          ...(typeof event.data.id === 'string' ? [event.data.id] as const : [] as const));
       } else {
         const canonicalRequestId = isRecord(event.data.source) && typeof event.data.source.rpcId === 'string'
           ? event.data.source.rpcId
@@ -2783,6 +2785,7 @@ export class DshClient {
           this.currentTurn,
           this.currentStep,
           this.rememberImages(contentImages(event.data.content)),
+          ...(typeof event.data.id === 'string' ? [event.data.id] as const : [] as const),
         );
       }
       return;
@@ -3154,17 +3157,18 @@ export function parseInboxQueue(
       const restorable = Array.isArray(message.content) && message.content.length > 0
         && message.content.every((part: unknown) => isRecord(part)
           && (part.type === 'text' && typeof part.text === 'string' || part.type === 'image'));
+      const textOnly = Array.isArray(message.content) && message.content.length > 0
+        && message.content.every((part: unknown) => isRecord(part) && part.type === 'text' && typeof part.text === 'string');
       rows.push({
         id: message.id,
         sourceKind: message.source.kind === 'user' || message.source.kind === 'agent-message'
           || message.source.kind === 'subagent-settled' ? message.source.kind : 'other',
         ...(message.source.kind === 'user' ? {} : { contextLabel: contextPresentation(message.source).label }),
         text: contentText(message.content),
-        textOnly: Array.isArray(message.content) && message.content.length > 0
-          && message.content.every((part: unknown) => isRecord(part) && part.type === 'text' && typeof part.text === 'string'),
+        textOnly,
         images,
         takeBackAvailable: restorable && (contentText(message.content).trim().length > 0 || images.length > 0),
-        placement: target === 'next-turn' ? 'queued' : running ? 'steering' : 'context',
+        placement: target === 'next-turn' ? 'queued' : running || message.source.kind === 'user' ? 'steering' : 'context',
         ...(rpcId === undefined ? {} : { requestId: aliases.get(rpcId) ?? rpcId }),
       });
     }

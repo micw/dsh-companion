@@ -802,7 +802,7 @@ test('Inbox projections retain authoritative queue order and request identities'
   }]);
   assert.deepEqual(parseInboxQueue(value, false, new Map())[0], {
     id: 'steering', requestId: 'remote-steering', sourceKind: 'user', text: 'steering text', textOnly: true,
-    images: [], takeBackAvailable: true, placement: 'context',
+    images: [], takeBackAvailable: true, placement: 'steering',
   });
 });
 
@@ -825,15 +825,13 @@ test('composer and queue dock keep steering, removal, and take-back in the DSH S
   assert.match(script, /typeof item\.id === 'string' && item\.sourceKind === 'user'/);
   assert.match(script, /sharedTranscript\.event\(\{ type: 'queue', args: \[hostQueue\] \}\)/);
   assert.match(script, /committedAgentIds\.add\(message\.event\.messageId\)/);
-  assert.match(script, /if \(item\.placement === 'queued'\) \{\s*const steer = document\.createElement\('button'\)/);
-  assert.match(script, /steer\.disabled = !backendReady\(\) \|\| !canSteerQueued\(item, running\) \|\| stopping/);
   assert.match(script, /requestQueueAction\(item\.id, 'steer'\)/);
   assert.match(script, /if \(message\.type === 'queueItemSteered'\)/);
   assert.match(script, /pendingQueueActions\.set\(itemId, action\)/);
   assert.match(script, /prompt\.readOnly = sending \|\| \[\.\.\.pendingQueueActions\.values\(\)\]\.includes\('takeBack'\)/);
   assert.match(script, /stop\.hidden = state\.forkDraft !== undefined \|\| !running && !compacting && !hasWaitingQueue\(\)/);
   assert.match(script, /send\.disabled = [^;]*stopping/);
-  assert.match(script, /type: 'userCommitted', args: \[message\.requestId, message\.text, message\.time, message\.turn, message\.step, message\.images\]/);
+  assert.match(script, /type: 'userCommitted', args: \[message\.requestId, message\.text, message\.time, message\.turn, message\.step, message\.images, \.\.\.\(message\.messageId === undefined \? \[\] : \[message\.messageId\]\)\]/);
   assert.match(extension, /isQueueActionMessage\(message\).*queueAction\(panel, ready, message\)/);
   assert.match(extension, /await client\.steerQueued\(message\.itemId\)/);
   assert.match(extension, /post\(panel, \{ type: 'queueItemSteered', itemId: message\.itemId \}\)/);

@@ -3,6 +3,14 @@ export interface QueueItem {
   id: string; requestId?: string; placement: string; sourceKind?: string;
   contextLabel?: string; text?: string; images?: unknown[]; hasImages?: boolean;
 }
+export function isHumanSteering(item: Pick<QueueItem, 'sourceKind' | 'placement'> | undefined): boolean {
+  return item?.sourceKind === 'user' && item.placement === 'steering';
+}
+
+export function steeringFirst<T>(items: readonly T[], isSteering: (item: T) => boolean): T[] {
+  return [...items.filter(isSteering), ...items.filter(item => !isSteering(item))];
+}
+
 export interface PendingSubmission { requestId: string; text?: string; mode: 'queue' | 'steer'; }
 export type QueueProjectionItem = (QueueItem | PendingSubmission) & { state: string };
 
@@ -12,14 +20,14 @@ export function projectQueueDock(hostQueue: QueueItem[], pendingSubmissions: Ite
     const represented = new Set(visibleHostQueue.map((item) => item.requestId).filter(Boolean));
     return {
       lastQueuedId: visibleHostQueue.filter((item) => item.placement === 'queued' && item.sourceKind === 'user').at(-1)?.id,
-      items: [
+      items: steeringFirst([
         ...visibleHostQueue.map((item) => ({ ...item, state: item.sourceKind !== 'user'
           ? `${item.contextLabel ?? 'Context update'} · ${item.placement === 'queued' ? 'Queued' : 'Next step'}`
           : item.placement === 'steering' ? 'Steering' : item.placement === 'context' ? 'Next step' : 'Queued' })),
         ...[...pendingSubmissions].filter((item) => !represented.has(item.requestId)
           && !committedIds.has(item.requestId))
           .map((item) => ({ ...item, state: item.mode === 'steer' ? 'Submitting steering' : 'Submitting' })),
-      ],
+      ], item => 'placement' in item ? isHumanSteering(item) : item.mode === 'steer'),
     };
   }
 

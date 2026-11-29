@@ -775,13 +775,14 @@ async function connect(
       post(panel, { type: 'resetTranscript' });
     },
     history: (role: 'user' | 'assistant' | 'error', text: string, time?: number, turn?: number, step?: number,
-      images?: readonly import('./dshClient').DshImageAttachment[]) => post(panel, {
+      images?: readonly import('./dshClient').DshImageAttachment[], messageId?: string) => post(panel, {
       type: 'message',
       role,
       text,
       ...(time === undefined ? {} : { time }),
       ...(turn === undefined ? {} : { turn, step }),
       ...(images === undefined ? {} : { images }),
+      ...(messageId === undefined ? {} : { messageId }),
     }),
     historyPrependStart: () => { flushRender(); post(panel, { type: 'historyPrependStart' }); },
     historyPrependEnd: () => post(panel, { type: 'historyPrependEnd' }),
@@ -837,8 +838,8 @@ async function connect(
     status: (text: string) => post(panel, { type: 'status', text }),
     submissionObserved: (requestId: string) => post(panel, { type: 'submissionObserved', requestId }),
     userCommitted: (requestId: string | undefined, text: string, time: number, turn: number, step: number,
-      images?: readonly import('./dshClient').DshImageAttachment[]) => post(panel, {
-      type: 'userCommitted', requestId, text, time, turn, step, images,
+      images?: readonly import('./dshClient').DshImageAttachment[], messageId?: string) => post(panel, {
+      type: 'userCommitted', requestId, text, time, turn, step, images, messageId,
     }),
   };
   const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;

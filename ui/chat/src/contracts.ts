@@ -60,6 +60,7 @@ export type TranscriptOperation = {
     turn?: number;
     step?: number;
     images?: unknown[];
+    messageId?: string;
 } | {
     type: 'assistantStart';
     turn?: number;
@@ -107,7 +108,8 @@ export function decodeTranscriptEvent(value: unknown): TranscriptOperation | und
             for (const i of [2, 3, 4])
                 require(a[i] === undefined || (i === 2 ? Number.isFinite(a[i]) : integer(a[i])));
             require(a[5] === undefined || (Array.isArray(a[5]) && a[5].length <= 32 && a[5].every((image: unknown) => record(image) && string(image.attachmentId) && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image.mediaType as string) && integer(image.bytes) && integer(image.width) && integer(image.height) && (image.width as number) > 0 && (image.height as number) > 0)));
-            return { type, role, text: a[1], time: a[2], turn: a[3], step: a[4], images: a[5] };
+            require(a[6] === undefined || (string(a[6]) && a[6].length > 0));
+            return { type, role, text: a[1], time: a[2], turn: a[3], step: a[4], images: a[5], messageId: a[6] };
         }
         case 'assistantStart':
             require(a.every((v: unknown) => v === undefined || integer(v)));

@@ -741,10 +741,10 @@ test('a steering message moves an empty process disclosure below itself', () => 
   assert.equal(value.pendingProcessSegment, undefined);
 });
 
-test('queue dock preserves DSH order through live acceptance, removal, and restore', () => {
+test('queue dock puts human steering first and preserves order within each group through live acceptance, removal, and restore', () => {
   const host = [
-    { id: 'S', requestId: 'steer', sourceKind: 'user', text: 'soon', placement: 'steering' },
     { id: 'A', requestId: 'first', sourceKind: 'user', text: 'first', placement: 'queued' },
+    { id: 'S', requestId: 'steer', sourceKind: 'user', text: 'soon', placement: 'steering' },
     { id: 'B', requestId: 'second', sourceKind: 'user', text: 'second', placement: 'queued' },
   ];
   const pending = [
@@ -755,7 +755,7 @@ test('queue dock preserves DSH order through live acceptance, removal, and resto
   const removed = new Set();
   const live = projectQueueDock(host, pending, committed, removed);
   assert.deepEqual(live.items.map(item => [item.id ?? item.requestId, item.state]), [
-    ['S', 'Steering'], ['A', 'Queued'], ['B', 'Queued'], ['third', 'Submitting steering'],
+    ['S', 'Steering'], ['third', 'Submitting steering'], ['A', 'Queued'], ['B', 'Queued'],
   ]);
   assert.equal(live.lastQueuedId, 'B');
   committed.add('first');
@@ -763,7 +763,7 @@ test('queue dock preserves DSH order through live acceptance, removal, and resto
   assert.deepEqual(projectQueueDock(host, pending, committed, removed).items.map(item => item.id ?? item.requestId), [
     'S', 'third',
   ]);
-  const restored = projectQueueDock([host[0]], [], new Set(), new Set());
+  const restored = projectQueueDock([host[1]], [], new Set(), new Set());
   assert.deepEqual(restored.items.map(item => item.id), ['S']);
   assert.equal(restored.lastQueuedId, undefined);
   assert.equal(projectQueueDock([...host, { id: 'agent', sourceKind: 'agent-message', placement: 'queued' }],

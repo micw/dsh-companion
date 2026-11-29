@@ -1132,23 +1132,26 @@ function applySharedTranscriptMessage(message) {
       event = { type: 'reset', args: [] };
       break;
     case 'message':
-      if (message.images !== undefined && !validImageRefs(message.images)) return true;
-      event = { type: 'history', args: [message.role, message.text, message.time, message.turn, message.step, message.images] };
+      if ((message.images !== undefined && !validImageRefs(message.images))
+        || (message.messageId !== undefined && (typeof message.messageId !== 'string' || message.messageId.length === 0))) return true;
+      event = { type: 'history', args: [message.role, message.text, message.time, message.turn, message.step, message.images, ...(message.messageId === undefined ? [] : [message.messageId])] };
       break;
     case 'userCommitted':
       if (typeof message.text !== 'string' || !Number.isSafeInteger(message.turn) || message.turn <= 0
         || (message.time !== undefined && !Number.isFinite(message.time))
         || (message.step !== undefined && (!Number.isSafeInteger(message.step) || message.step < 0))
-        || (message.images !== undefined && !validImageRefs(message.images))) return true;
+        || (message.images !== undefined && !validImageRefs(message.images))
+        || (message.messageId !== undefined && (typeof message.messageId !== 'string' || message.messageId.length === 0))) return true;
       if (typeof message.requestId === 'string') {
         pendingSubmissions.delete(message.requestId);
         committedRequestIds.add(message.requestId);
         observeSubmission(message.requestId);
       }
-      hostQueue = hostQueue.filter(item => item.requestId !== message.requestId);
+      hostQueue = hostQueue.filter(item => item.id !== message.messageId
+        && (typeof message.requestId !== 'string' || item.requestId !== message.requestId));
       activeTurn = message.turn;
       renderQueue();
-      event = { type: 'userCommitted', args: [message.requestId, message.text, message.time, message.turn, message.step, message.images] };
+      event = { type: 'userCommitted', args: [message.requestId, message.text, message.time, message.turn, message.step, message.images, ...(message.messageId === undefined ? [] : [message.messageId])] };
       break;
     case 'assistantStart': event = { type: 'assistantStart', args: [message.turn, message.step] }; break;
     case 'assistantRender': event = { type: 'assistantSnapshot', args: [message.text] }; break;
@@ -1229,10 +1232,12 @@ function renderQueue() {
     text.textContent = item.text;
     const content = document.createElement('div');
     content.className = 'queue-content';
+    row.append(label);
     appendImageGallery(content, item.images);
     content.append(text);
-    row.append(label, content);
+    row.append(content);
     if (typeof item.id === 'string' && item.sourceKind === 'user') {
+      row.dataset.itemId = item.id;
       const actions = document.createElement('div');
       actions.className = 'queue-actions';
       if (item.placement === 'queued') {

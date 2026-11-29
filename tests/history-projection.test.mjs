@@ -97,6 +97,31 @@ function applyWindow(client, entries, change, initial = false) {
   Reflect.get(client, 'receiveCanonicalWindow').call(client, { entries, hasMore: false, change }, initial);
 }
 
+test('a consumed human steer retains its canonical occurrence identity live and during active-turn restore', () => {
+  const entries = [
+    event(1, 'turn/start', { turn: 1 }),
+    event(2, 'step/start', { turn: 1, step: 1 }),
+    event(3, 'user/message', { id: 'inbox-steer', source: { kind: 'user', rpcId: 'canonical-request' },
+      content: [{ type: 'text', text: 'Steer while the turn is still running' }] }),
+    event(4, 'step/start', { turn: 1, step: 2 }),
+  ];
+  const live = createProjection();
+  const restored = createProjection();
+  const committed = [], history = [];
+  live.sink.userCommitted = (...args) => committed.push(args);
+  restored.sink.history = (...args) => history.push(args);
+  Reflect.set(live.client, 'sessionRunning', true);
+  Reflect.set(restored.client, 'sessionRunning', true);
+  for (const entry of entries) Reflect.get(live.client, 'receiveHistoryRecord').call(live.client, entry, false);
+  applyWindow(restored.client, entries, { kind: 'replace' }, true);
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0][6], 'inbox-steer');
+  assert.equal(history.length, 1);
+  assert.equal(history[0][6], 'inbox-steer');
+  assert.equal(history[0][1], committed[0][1]);
+  assert.equal(restored.output.some(row => row.type === 'turn-end' || row.type === 'turn-incomplete'), false);
+});
+
 test('initial append delta replays the entire retained window before later live deltas', () => {
   const { client, output } = createProjection();
   const entries = [

@@ -52,7 +52,42 @@ test('rejected removal never hides backend-confirmed queue rows', async () => {
   const f = fixture(async () => { throw new Error('Removal rejected'); }); f.event([item('one')]); f.click('Remove'); await tick();
   assert.equal(f.root.querySelectorAll('.queue-item').length, 1); assert.equal(f.statuses.at(-1), 'Removal rejected');
 });
-test('queued steering sends existing occurrence identity without local canonical mutation', async () => {
-  const calls: unknown[] = []; const f = fixture(async (op, payload) => { calls.push({ op, payload }); return { accepted: true }; }); f.queue.runningState(true); f.event([item('one')]); f.click('Steer'); await tick();
-  assert.deepEqual(calls, [{ op: 'session.queue.steer', payload: { itemId: 'one' } }]); assert.ok(f.root.textContent?.includes('Queued'));
+test('human steering renders above queued prompts and has only Remove', async () => {
+  const calls: unknown[] = [];
+  const steering = { ...item('steer'), text: 'pending steering', placement: 'steering' };
+  const f = fixture(async (op, payload) => { calls.push({ op, payload }); return steering; });
+  f.queue.runningState(true);
+  f.event([item('queued'), steering]);
+  assert.deepEqual([...f.root.querySelectorAll('.queue-item span')].map(row => row.textContent), [
+    'Steering: pending steering', `Queued: ${item('queued').text}`,
+  ]);
+  const actions = [...f.root.querySelectorAll('.queue-item')].map(row =>
+    [...row.querySelectorAll('button')].map(button => button.textContent));
+  assert.deepEqual(actions, [['Remove'], ['Remove', 'Take back', 'Steer']]);
+  f.click('Remove');
+  await tick();
+  assert.deepEqual(calls, [{ op: 'session.queue.remove', payload: { itemId: 'steer', takeBack: false } }]);
+  f.event([item('queued'), steering]);
+  assert.equal(f.root.querySelectorAll('.queue-item').length, 1);
+});
+
+test('Steer on a queued prompt uses its existing item ID and waits for canonical updates', async () => {
+  const calls: unknown[] = [];
+  const queued = item('one');
+  const f = fixture(async (op, payload) => { calls.push({ op, payload }); return { accepted: true }; });
+  const labels = () => [...f.root.querySelectorAll('.queue-item button')].map(button => button.textContent);
+  f.event([queued]);
+  assert.deepEqual(labels(), ['Remove', 'Take back']);
+  f.queue.runningState(true);
+  f.click('Steer');
+  await tick();
+  assert.deepEqual(calls, [{ op: 'session.queue.steer', payload: { itemId: queued.id } }]);
+  assert.equal(f.root.querySelector('.queue-item span')?.textContent, `Queued: ${queued.text}`);
+  const steering = { ...queued, placement: 'steering' };
+  f.event([steering]);
+  assert.equal(f.root.querySelector('.queue-item span')?.textContent, `Steering: ${queued.text}`);
+  assert.deepEqual(labels(), ['Remove']);
+  f.queue.event({ type: 'userCommitted', args: [queued.requestId, queued.text] });
+  f.event([steering]);
+  assert.equal(f.queue.hasQueue, false);
 });

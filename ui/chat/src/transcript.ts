@@ -61,6 +61,7 @@ export class TranscriptPresenter {
     private markdownImages?: MarkdownImagesController;
     private pendingContext = new Map<string, Row>();
     private committedContext = new Set<string>();
+    private committedUsers = new Set<string>();
     private activeTurnNumber?: number;
     private renderer: StreamingRenderer;
     private turns = new Map<number, Turn>();
@@ -90,6 +91,7 @@ export class TranscriptPresenter {
     private prefixScope?: {
         activeTurn?: number; live?: TranscriptPresenter['live']; announced?: TranscriptPresenter['announced'];
         prompt: string; pendingContext: Map<string, Row>; committedContext: Set<string>;
+        committedUsers: Set<string>;
     };
     private messageText = new WeakMap<HTMLElement, string>();
     private disposed = false;
@@ -346,14 +348,21 @@ export class TranscriptPresenter {
         fork.textContent = 'Fork';
         fork.onclick = () => this.options.onFork!(turn, step);
         article.append(fork);
-    } const initialTurn = turn === undefined ? undefined : (this.prefixTurns ?? this.turns).get(turn); if (role === 'user' && (step ?? 1) <= 1 && initialTurn?.segments[0].root.parentNode) {
-        initialTurn.segments[0].root.before(article);
+    } const initialTurn = turn === undefined ? undefined : (this.prefixTurns ?? this.turns).get(turn);
+    // Consumption can precede step/start: a mid-turn human message may still carry
+    // step 1. Only the first prompt, before any answer, belongs above the process.
+    const firstProcess = initialTurn?.segments[0].root;
+    const precedingPrompt = firstProcess?.previousElementSibling;
+    const initialUser = role === 'user' && (step ?? 1) <= 1 && !initialTurn?.latestMessage
+        && !(precedingPrompt?.matches('.message.user') && (precedingPrompt as HTMLElement).dataset.turn === String(turn));
+    if (initialUser && firstProcess?.parentNode) {
+        firstProcess.before(article);
     }
     else
         this.append(article); if (turn !== undefined) {
         const owner = (this.prefixTurns ?? this.turns).get(turn);
         if (owner) {
-            if ((role === 'assistant' && !!text.trim()) || role === 'error' || (role === 'user' && (step ?? 1) > 1))
+            if ((role === 'assistant' && !!text.trim()) || role === 'error' || (role === 'user' && !initialUser))
                 owner.boundary = true;
             if (role === 'assistant')
                 owner.latestMessage = article;
@@ -384,9 +393,16 @@ export class TranscriptPresenter {
                     this.reset();
                     break;
                 case 'history':
-                case 'userCommitted':
-                    this.message(op.role, op.text, op.time, op.turn ?? (op.role === 'user' ? undefined : this.activeTurnNumber), op.step, op.images);
+                case 'userCommitted': {
+                    const id = op.role === 'user' ? op.messageId : undefined;
+                    if (id && this.committedUsers.has(id)) break;
+                    const message = this.message(op.role, op.text, op.time, op.turn ?? (op.role === 'user' ? undefined : this.activeTurnNumber), op.step, op.images);
+                    if (id) {
+                        message.article.dataset.messageId = id;
+                        this.committedUsers.add(id);
+                    }
                     break;
+                }
                 case 'assistantStart':
                     this.flush();
                     if (this.live) delete this.live.article.dataset.liveAssistant;
@@ -454,7 +470,7 @@ export class TranscriptPresenter {
                 case 'historyPrependStart':
                     this.flush();
                     if(this.options.manageScroll!==false)this.scroll.beginPrepend();
-                    this.prefixScope = { activeTurn: this.activeTurnNumber, live: this.live, announced: this.announced, prompt: this.activePrompt, pendingContext: this.pendingContext, committedContext: this.committedContext };
+                    this.prefixScope = { activeTurn: this.activeTurnNumber, live: this.live, announced: this.announced, prompt: this.activePrompt, pendingContext: this.pendingContext, committedContext: this.committedContext, committedUsers: this.committedUsers };
                     this.activeTurnNumber = undefined; this.live = undefined; this.announced = undefined;
                     this.pendingContext = new Map(); this.committedContext = new Set();
                     this.prefix = this.container.ownerDocument.createDocumentFragment();
@@ -533,7 +549,7 @@ export class TranscriptPresenter {
         else
             this.rows.set(key, oldRow);
     } this.prefixRows = undefined; this.prefix = undefined; this.prefixTurns = undefined;
-        if (this.prefixScope) { const scope = this.prefixScope; this.activeTurnNumber = scope.activeTurn; this.live = scope.live; this.announced = scope.announced; this.activePrompt = scope.prompt; this.pendingContext = scope.pendingContext; this.committedContext = scope.committedContext; this.prefixScope = undefined; } this.updateProcessLabels(); void this.mermaid?.scan(this.container); if(this.options.manageScroll!==false)this.scroll.endPrepend(); }
+        if (this.prefixScope) { const scope = this.prefixScope; this.activeTurnNumber = scope.activeTurn; this.live = scope.live; this.announced = scope.announced; this.activePrompt = scope.prompt; this.pendingContext = scope.pendingContext; this.committedContext = scope.committedContext; this.committedUsers = scope.committedUsers; this.prefixScope = undefined; } this.updateProcessLabels(); void this.mermaid?.scan(this.container); if(this.options.manageScroll!==false)this.scroll.endPrepend(); }
     private startVisibleAssistant() {
         const identity = this.announced ?? { turn: this.activeTurnNumber };
         const live = this.message('assistant', '', undefined, identity.turn, identity.step);
@@ -871,13 +887,14 @@ export class TranscriptPresenter {
             }
         }
     }
-    get pendingContextIds() { return new Set(this.pendingContext.keys()); }
+    get pendingContextIds() { return new Set([...this.pendingContext.keys(), ...this.committedUsers]); }
     get activeTurn() { return this.activeTurnNumber; }
     setPendingContext(items: Record<string, unknown>[]) { if (this.activeTurnNumber === undefined || this.turns.get(this.activeTurnNumber)?.completed)
-        return; const current = new Set<string>(); for (const item of items) {
-        if (item.sourceKind === 'user' || !['steering','context'].includes(String(item.placement)) || typeof item.id !== 'string' || this.committedContext.has(item.id))
+        return; for (const item of items) {
+        if (!['steering','context'].includes(String(item.placement)) || typeof item.id !== 'string' || this.committedContext.has(item.id))
             continue;
-        current.add(item.id);
+        // Human messages enter the transcript only through durable user commits.
+        if (item.sourceKind === 'user') continue;
         if (this.pendingContext.has(item.id))
             continue;
         const row = this.row(`pending:${item.id}`, this.activeTurnNumber, String(item.contextLabel ?? 'Context update'));
@@ -894,7 +911,7 @@ export class TranscriptPresenter {
         this.updateProcessLabels();
     }
     flush() { this.renderer.flush(); this.updateProcessLabels(); }
-    reset() { this.epoch++; this.mermaid?.reset(); this.markdownImages?.reset(); this.pendingContext.clear(); this.committedContext.clear(); this.activeTurnNumber = undefined; this.renderer.reset(); this.container.replaceChildren(); this.turns.clear(); this.rows.clear(); this.asked.clear(); this.pending.clear(); this.disclosures.clear(); this.prefix = undefined; this.prefixTurns = undefined; this.prefixRows = undefined; this.live = undefined; this.announced = undefined; this.prefixScope = undefined; this.activePrompt = ''; this.scroll.reset(); this.options.onRunning?.(false); }
+    reset() { this.epoch++; this.mermaid?.reset(); this.markdownImages?.reset(); this.pendingContext.clear(); this.committedContext.clear(); this.committedUsers.clear(); this.activeTurnNumber = undefined; this.renderer.reset(); this.container.replaceChildren(); this.turns.clear(); this.rows.clear(); this.asked.clear(); this.pending.clear(); this.disclosures.clear(); this.prefix = undefined; this.prefixTurns = undefined; this.prefixRows = undefined; this.live = undefined; this.announced = undefined; this.prefixScope = undefined; this.activePrompt = ''; this.scroll.reset(); this.options.onRunning?.(false); }
     dispose() { if (this.disposed)
         return; this.reset(); this.disposed = true; this.renderer.dispose(); this.mermaid?.dispose(); this.markdownImages?.dispose(); this.scroll.dispose(); this.container.removeEventListener('click', this.click); this.container.removeEventListener('keydown', this.key); }
 }

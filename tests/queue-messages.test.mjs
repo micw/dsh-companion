@@ -46,6 +46,7 @@ test('queue mutations accept only a bounded DSH occurrence identity and known ac
   assert.equal(isQueueActionMessage(valid), true);
   assert.equal(isQueueActionMessage({ ...valid, action: 'takeBack' }), true);
   assert.equal(isQueueActionMessage({ ...valid, action: 'steer' }), true);
+  assert.equal(isQueueActionMessage({ ...valid, action: 'edit', text: 'revised' }), false);
   for (const value of [
     { ...valid, itemId: '' },
     { ...valid, itemId: 'x'.repeat(257) },

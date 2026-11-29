@@ -1,4 +1,4 @@
-import { projectQueueDock, canSteerQueued, type QueueItem, type PendingSubmission } from '../../../ui/chat/src/queue';
+import { canSteerQueued, projectQueueDock, type QueueItem, type PendingSubmission } from '../../../ui/chat/src/queue';
 import { record } from './protocol';
 export interface QueueHost {
   request(operation: string, payload: Record<string, unknown>): Promise<unknown>;
@@ -102,7 +102,13 @@ export class QueueController {
       if (item.id && item.sourceKind === 'user' && this.capabilities.queue) {
         button('Remove', () => this.remove(item, false));
         if (item.id === projection.lastQueuedId && item.textOnly !== false && item.takeBackAvailable !== false && !item.images?.length && !item.hasImages) button('Take back', () => this.remove(item, true));
-        if (this.capabilities.steering && canSteerQueued(item, this.active)) button('Steer', () => { void this.action('session.queue.steer', { itemId: item.id }, result => { if (!record(result) || result.accepted !== true) throw new Error('Steering outcome indeterminate.'); }); });
+        if (this.capabilities.steering && canSteerQueued(item, this.active)) {
+          button('Steer', () => {
+            void this.action('session.queue.steer', { itemId: item.id }, result => {
+              if (!record(result) || result.accepted !== true) throw new Error('Steering outcome indeterminate.');
+            });
+          });
+        }
       }
       this.root.append(row);
     }

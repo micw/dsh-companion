@@ -1,3 +1,5 @@
+import { steeringFirst } from './queue';
+
 /** Browser-only projections of canonical sink metadata. No backend actions or local authority. */
 const UNAVAILABLE = 'Unavailable';
 const MAX_ITEMS = 100;
@@ -111,7 +113,10 @@ export class ReadonlyQueue {
   update(items: unknown[], suppressedIds: ReadonlySet<string> = new Set()): void {
     if (this.disposed || !Array.isArray(items)) return;
     const accepted = new Set<string>(); let index = 0;
-    for (const item of items.slice(0, MAX_ITEMS)) {
+    for (const item of steeringFirst(items.slice(0, MAX_ITEMS), item => {
+      const value = record(item);
+      return value?.sourceKind === 'user' && value.placement === 'steering';
+    })) {
       const v = record(item); const id = text(v?.id);
       if (!id || suppressedIds.has(id) || accepted.has(id)) continue;
       const source = text(v?.sourceKind);
