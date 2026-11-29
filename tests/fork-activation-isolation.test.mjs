@@ -59,7 +59,7 @@ function fixture({ prepare, persist } = {}) {
     post: (_panel, value) => posts.push(plain(value)),
     configureChatEditor: (...args) => { events.push(['configure', args[5]]); configurations.push(args); },
     unsubscribeProgress() {}, receive: { dispose() {} }, viewState: { dispose() {} }, messenger: { dispose() {} },
-    panelMessengers: new Map(), panelFileLinks: new Map(), cancelCurrentRender() {},
+    panelsBySessionId: new Map(), panelMessengers: new Map(), panelFileLinks: new Map(), cancelCurrentRender() {},
   };
   vm.createContext(sandbox);
   vm.runInContext(activation, sandbox);
@@ -70,6 +70,18 @@ function fixture({ prepare, persist } = {}) {
     assertSourceUnchanged: () => assert.deepEqual(sourcePending, originalPending),
   };
 }
+
+test('restoring a duplicate bound tab disposes it and focuses the existing tab only when active', async () => {
+  for (const active of [true, false]) {
+    const f = fixture();
+    const calls = [];
+    f.sandbox.panelsBySessionId.set('existing', { viewColumn: 2, reveal: (...args) => calls.push(args) });
+    Object.assign(f.sandbox.panel, { active, dispose: () => calls.push('dispose') });
+    await f.restore({ sessionId: 'existing' });
+    assert.deepEqual(calls, active ? ['dispose', [2, false]] : ['dispose']);
+    assert.equal(f.configurations.length, 0);
+  }
+});
 
 test('fork activation persists and isolates the child before configuring exactly one queued initial prompt', async () => {
   const f = fixture();

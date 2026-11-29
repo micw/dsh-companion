@@ -7,7 +7,7 @@ import { BRAVE_SEARCH_CREDENTIAL_REF } from './braveCredential';
 import { decodeSearchCommand, decodeSearchSnapshot } from '@dsh-companion/web-search/protocol';
 import { eventWindowTrace, permissionProjectionTrace, restoreTrace } from './restoreDiagnostics';
 import { decodeRemoteCommand, decodeRemoteSnapshot, type RemoteCommand, type RemoteSnapshot } from '@dsh-companion/remote-access/protocol';
-import { branchTitleRevision, hasCompletedTurnAt, includesForkPreviewEvent, isForkChildId } from './forkDraft';
+import { branchTitleRevision, hasCompletedTurnAt, includesForkPreviewEvent, isForkChildId, readForkTitlePage } from './forkDraft';
 import type { UserImageUpload } from './queueMessages';
 import { assertForkChild, assertForkRemovalAccepted, ForkInboxJournalPending, forkInboxIds } from './forkInbox';
 
@@ -1345,6 +1345,25 @@ export class DshClient {
     const snapshot = this.canonical?.binding?.eventSource.getSnapshot();
     return isRecord(snapshot) && Array.isArray(snapshot.entries)
       && hasCompletedTurnAt(snapshot.entries, atSeq);
+  }
+
+  /** Reads the last canonical title at a visible fork cut without changing the displayed history. */
+  async forkTitleAt(atSeq: number): Promise<string | undefined> {
+    if (!this.canForkAt(atSeq)) throw new Error('This completed Turn is no longer available for Fork');
+    const canonical = this.requireCanonical();
+    const sessionId = this.requireSessionId();
+    let beforeSeq: number | undefined;
+    while (true) {
+      const result = await callCanonicalRemote(canonical.graph, 'session', 'events', {
+        address: { kind: 'session', sessionId },
+        throughSeq: atSeq,
+        ...(beforeSeq === undefined ? {} : { beforeSeq }),
+      });
+      if (this.canonical !== canonical) throw new Error('Fork source was closed while reading its title');
+      const page = readForkTitlePage(unwrapCanonicalResult(result, 'session.events'), atSeq, beforeSeq);
+      if (page.title !== undefined || page.beforeSeq === undefined) return page.title;
+      beforeSeq = page.beforeSeq;
+    }
   }
 
   /** Creates an ordinary DSH child from a completed Turn without changing this Session. */

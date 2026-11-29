@@ -13,7 +13,7 @@ import type { LoadImageMessage, QueueActionMessage, SubmitMessage } from './queu
 import { isAnswerApprovalMessage, isApproveWithFullAccessMessage } from './approvalMessages';
 import { createFullAccessApprovalHandler } from './fullAccessApproval';
 import type { AnswerApprovalMessage } from './approvalMessages';
-import { isChatEditorState, isForkAtMessage, isForkChildId, isProvisionalForkTitle } from './forkDraft';
+import { forkSourceTitle, isChatEditorState, isForkAtMessage, isForkChildId, isProvisionalForkTitle } from './forkDraft';
 import type { ForkDraft } from './forkDraft';
 import { RuntimeControl } from './runtimeControl';
 import { RuntimeProgress, runtimePhaseText } from './runtimeProgress';
@@ -239,6 +239,13 @@ export function activate(context: vscode.ExtensionContext): void {
           if (provisional !== undefined) {
             await context.workspaceState.update(`provisionalForkTitle:${activatedId}`, provisional);
           }
+        }
+        const existing = boundId === undefined ? undefined : panelsBySessionId.get(boundId);
+        if (existing !== undefined && existing !== panel) {
+          const focus = panel.active;
+          panel.dispose();
+          if (focus) existing.reveal(existing.viewColumn, false);
+          return;
         }
         configureChatEditor(
           context, runtimeControl, sessionTree, runtimeProgress, panel, boundId,
@@ -586,15 +593,20 @@ function configureChatEditor(
       });
     }
     if (isForkAtMessage(message) && initialForkDraft === undefined) {
-      void ready.then(source => {
-        if (!source.canForkAt(message.atSeq) || currentTitle === undefined || source.sessionId === undefined) {
+      void ready.then(async source => {
+        if (!source.canForkAt(message.atSeq) || source.sessionId === undefined) {
           throw new Error('This completed Turn is no longer available for Fork');
         }
+        const sourceTitle = forkSourceTitle(await source.forkTitleAt(message.atSeq));
+        if (disposed) return;
+        if (!source.canForkAt(message.atSeq)) throw new Error('This completed Turn is no longer available for Fork');
         const draft: ForkDraft = {
-          draftId: randomUUID(), sourceSessionId: source.sessionId, atSeq: message.atSeq, sourceTitle: currentTitle,
+          draftId: randomUUID(), sourceSessionId: source.sessionId, atSeq: message.atSeq, sourceTitle,
         };
         openChatEditor(context, runtimeControl, sessionTree, runtimeProgress, undefined, draft);
-      }).catch(error => vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)));
+      }).catch(error => {
+        if (!disposed) void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+      });
     }
     if (isSubmitMessage(message)) {
       if (initialForkDraft === undefined) void submitCurrent(message);

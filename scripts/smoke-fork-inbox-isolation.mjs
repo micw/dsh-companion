@@ -106,6 +106,8 @@ try {
   await bounded(source.selectModel({ provider: provider.id, model: 'fork-smoke' }));
   await bounded(source.prompt(FIRST, 'initial'));
   await until(() => typeof releaseFirst === 'function');
+  const initialTitle = await bounded(graph.remote.session.rename({ sessionId: source.sessionId, title: 'Cookbook before cut' }));
+  assert.equal(initialTitle.ok, true);
   const sourceReference = graph.sessions.retain(source.sessionId, { source: 'controllerOperation' }); references.push(sourceReference);
   const sourceBinding = await bounded(sourceReference.ready);
   await bounded(source.prompt(ZIP, 'queued'));
@@ -115,6 +117,10 @@ try {
   await until(() => { cut = sourceBinding.eventSource.getSnapshot().entries.find(entry => entry.event.type === 'turn/end')?.event.seq; return cut !== undefined && source.canForkAt(cut); });
   // The parent's automatic second request remains gated while the child is exercised.
   await until(() => requests.some(request => request.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(ZIP))));
+  const laterTitle = await bounded(graph.remote.session.rename({ sessionId: source.sessionId, title: 'PHP after cut' }));
+  assert.equal(laterTitle.ok, true);
+  assert.equal(await bounded(source.forkTitleAt(cut)), 'Cookbook before cut', 'Fork label uses the historical title, not a later rename');
+  console.log('Historical fork title stayed pinned across a later source rename');
   const childId = await bounded(source.forkAt(cut));
   // The fork was created by another SDK graph; refresh this observer's canonical roster before retaining it.
   await bounded(graph.sessions.refresh());

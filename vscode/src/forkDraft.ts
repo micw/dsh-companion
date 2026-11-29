@@ -76,6 +76,47 @@ export function hasCompletedTurnAt(entries: readonly unknown[], atSeq: number): 
   });
 }
 
+/** One passive backwards-history page reduced to its latest title or next cursor. */
+export interface ForkTitlePage {
+  readonly title?: string;
+  readonly beforeSeq?: number;
+}
+
+/** Validates a pinned history page and selects its last title without using later revisions. */
+export function readForkTitlePage(value: unknown, atSeq: number, beforeSeq?: number): ForkTitlePage {
+  const invalid = () => new Error('DSH returned an invalid fork-title history page');
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalid();
+  const page = value as Record<string, unknown>;
+  if (page.cursor !== atSeq || !Array.isArray(page.records) || typeof page.hasMore !== 'boolean') throw invalid();
+  let firstSeq: number | undefined;
+  let previousSeq = -1;
+  let title: string | undefined;
+  for (const record of page.records) {
+    if (typeof record !== 'object' || record === null || record.type !== 'event'
+      || typeof record.event !== 'object' || record.event === null) throw invalid();
+    const event = record.event as Record<string, unknown>;
+    if (typeof event.type !== 'string' || !Number.isSafeInteger(event.seq) || Number(event.seq) <= previousSeq
+      || Number(event.seq) > atSeq || (beforeSeq !== undefined && Number(event.seq) >= beforeSeq)) throw invalid();
+    const seq = Number(event.seq);
+    firstSeq ??= seq;
+    previousSeq = seq;
+    if (event.type !== 'session/title') continue;
+    if (typeof event.data !== 'object' || event.data === null || Array.isArray(event.data)) throw invalid();
+    const data = event.data as Record<string, unknown>;
+    if (typeof data.title !== 'string' || data.title.trim().length === 0) throw invalid();
+    title = data.title;
+  }
+  if (page.hasMore && (firstSeq === undefined || firstSeq === 0)) throw invalid();
+  return title === undefined
+    ? page.hasMore ? { beforeSeq: firstSeq } : {}
+    : { title };
+}
+
+/** Bounds a historical presentation label to the existing serialized draft limit. */
+export function forkSourceTitle(title: string | undefined): string {
+  return (title ?? 'Untitled session').slice(0, 512).replace(/[\uD800-\uDBFF]$/u, '');
+}
+
 /** A preview may replay only committed source events at or before its fixed cut. */
 export function includesForkPreviewEvent(entry: unknown, atSeq: number): boolean {
   if (typeof entry !== 'object' || entry === null || !Number.isSafeInteger(atSeq) || atSeq < 0) return false;
