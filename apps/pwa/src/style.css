@@ -34,7 +34,12 @@ nav label { font-size: .75rem; margin: 8px 0 4px; }
 #workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; max-width: 1240px; width: 100%; justify-self: center; }
 .conversation-heading { flex-shrink: 0; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 #selection-title { font-size: .9rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#status { margin: 0; color: #65758b; font-size: .7rem; max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status { margin: 0; color: #65758b; font-size: .75rem; min-width: 0; white-space: normal; overflow-wrap: anywhere; max-height: 18dvh; overflow: auto; }
+#activity { flex-shrink: 0; display: flex; align-items: center; gap: 7px; min-height: 22px; min-width: 0; padding: 0 3px; color: #65758b; font-size: .75rem; }
+[data-activity-label] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-activity-spinner] { flex-shrink: 0; width: 12px; height: 12px; border: 2px solid #cdd6e2; border-top-color: #3677cd; border-radius: 50%; animation: activity-spin .9s linear infinite; }
+@keyframes activity-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { [data-activity-spinner] { animation: none; } }
 #chat-frame { position: relative; flex: 1; min-height: 80px; display: flex; }
 #chat { flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-anchor: none; border: 1px solid #dce3ee; background: #fff; padding: 12px; border-radius: 8px; overscroll-behavior: contain; }
 #scroll-bottom { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 5; width: 36px; height: 36px; min-height: 36px; padding: 7px; border-radius: 50%; border: 1px solid #cdd6e2; background: #fff; color: #253247; box-shadow: 0 2px 9px rgb(25 40 60 / .18); }

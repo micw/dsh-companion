@@ -23,6 +23,14 @@ Below 760px, the accessible navigation button opens an overlay. Focus starts on 
 
 Browser automation should use `#runtime-list button[data-runtime-id]`, `#session-list button[data-session-id]`, `#session-filter`, `#menu-toggle`, `#sidebar-close` and `#sidebar-backdrop`. Buttons expose selection with `aria-pressed`. Hidden `select#runtime` and `select#session` preserve the existing internal selection contract and compatibility with prior fixtures, but are not interactive user controls.
 
+## Activity and notices
+
+A compact activity row stays below the scrolling transcript and above the queue/composer, in the workspace's flex layout rather than fixed to the browser viewport. A decorative spinner accompanies active model waits, reasoning, response streaming, tool execution and compaction; waiting for an approval does not imply that a tool is executing. Reduced-motion preferences suppress animation. Tool names are bounded literal text, not markup or tool arguments.
+
+The row derives disposable facts from validated sink events inside the existing connection/runtime/channel fence. Tool identities are scoped to their Turn, approvals retire through canonical decisions or matching results, and completed/restored Turns and history prepends cannot invent current activity. Reset, detach and reconnect discard the derived activity facts without replaying a mutation. `Connected` refers to the authenticated gateway connection and attached channel; the UI does not infer native backend health by parsing arbitrary status text.
+
+Actionable notices remain separate, readable and explicitly dismissible. Activity and connection transitions do not replace a previous notice; additional notices are bounded and deduplicated. The native DSH Web UI is a separate, out-of-scope surface, not this PWA.
+
 ## Gateway contract
 
 All HTTP requests are same-origin, credentialed and `cache: no-store`.

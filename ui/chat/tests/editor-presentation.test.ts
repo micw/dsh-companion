@@ -34,7 +34,7 @@ test('editor process summaries retain rich counts after completed and failed tur
         assert.equal(context.querySelector('.row-summary')!.textContent, 'Job finished');
         f.process({ type: 'turn-end', turn: 1, reason, time: 1000 });
         assert.equal(segment.open, false);
-        assert.equal(segment.querySelector(':scope > summary')!.textContent, 'Reasoning · 1 tool call · 1 context injection');
+        assert.equal(segment.querySelector(':scope > summary')!.textContent, 'Reasoning · 1 note · 1 tool call · 1 context injection');
         f.presenter.dispose();
     }
 });
@@ -49,7 +49,7 @@ test('reasoning-token progress is a stable informational row, not a disclosure',
     assert.equal(row.querySelector('.row-icon')!.textContent, '◌');
     assert.equal(row.querySelector('.row-title')!.textContent, 'Thinking');
     assert.equal(row.querySelector('.row-summary')!.textContent, '~1,200 reasoning tokens');
-    assert.equal(f.root.querySelector('.turn-process > summary')!.textContent, 'Thinking…');
+    assert.equal(f.root.querySelector('.turn-process > summary')!.textContent, 'Thinking · ~1,200 estimated tokens…');
     f.process({ ...status, basis: 'reported', totalTokens: 1400 });
     assert.equal(f.root.querySelector('.process-status-row'), row);
     assert.equal(row.querySelector('.row-summary')!.textContent, '1,400 reasoning tokens');
@@ -64,7 +64,7 @@ test('counts stay local to chronological segments and recompute after prepend jo
     f.process({ type: 'tool-call', turn: 1, callId: 'older', name: 'read', detail: 'older' });
     f.presenter.event({ type: 'historyPrependEnd', args: [] });
     assert.equal(f.root.querySelector('.turn-process'), retained);
-    assert.equal(retained!.querySelector('summary')!.textContent, '2 tool calls…');
+    assert.equal(retained!.querySelector('summary')!.textContent, '2 tool calls · 2 running…');
     f.presenter.event({ type: 'history', args: ['assistant', 'Intermediate reply', 0, 1, 1] });
     f.process({ type: 'context', turn: 1, id: 'ctx', label: 'Context', summary: 'Delivered', detail: 'body' });
     const segments = f.root.querySelectorAll('.turn-process');
@@ -83,7 +83,7 @@ test('restored process disclosure choice survives completion without replacing r
     f.process({ type: 'turn-end', turn: 1, reason: 'completed', time: 1000 });
     assert.equal(root.open, true);
     assert.equal(root.querySelector('.chevron'), chevron);
-    assert.equal(root.querySelector('summary')!.textContent, 'Reasoning');
+    assert.equal(root.querySelector('summary')!.textContent, 'Reasoning · 1 note');
     f.presenter.dispose();
 });
 

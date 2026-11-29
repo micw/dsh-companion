@@ -31,6 +31,10 @@ interface Row {
     badge?: HTMLElement;
     panel?: HTMLElement;
     tokens?: number;
+    tokenTurn?: number;
+    tokenStep?: number;
+    tokenBasis?: string;
+    tokenTotal?: boolean;
     retry?: number;
     maxRetries?: number;
     failure?: string;
@@ -69,6 +73,8 @@ export class TranscriptPresenter {
     }>();
     private disclosures = new Map<string, HTMLDetailsElement>();
     private saved: Record<string, boolean> = {};
+    private defaults = new WeakMap<HTMLDetailsElement, boolean>();
+    private choices = new WeakMap<HTMLDetailsElement, boolean>();
     private prefixRows?: Map<string, Row>;
     private prefix?: DocumentFragment;
     private prefixTurns?: Map<number, Turn>;
@@ -114,6 +120,16 @@ export class TranscriptPresenter {
         }
     };
     private click = (event: MouseEvent) => {
+        const summary = (event.target as Element).closest('summary');
+        const root = summary?.parentElement as HTMLDetailsElement | null;
+        const key = root?.dataset.disclosureId;
+        if (root?.tagName === 'DETAILS' && root.firstElementChild === summary && key
+            && this.disclosures.get(key) === root && !event.defaultPrevented
+            && !(event.target as Element).closest('a,button,input')) {
+            this.saved[key] = !root.open;
+            this.choices.set(root, !root.open);
+            this.options.onViewState?.(this.viewingState);
+        }
         const codeButton = (event.target as Element).closest('.copy-code');
         if (codeButton && this.container.contains(codeButton)) {
             event.preventDefault();
@@ -143,14 +159,42 @@ export class TranscriptPresenter {
     get viewingState() { return { ...this.saved }; }
     set viewingState(value: Record<string, boolean>) { this.saved = {}; for (const [key, v] of Object.entries(value ?? {}))
         if (typeof v === 'boolean')
-            this.saved[key] = v; for (const [key, node] of this.disclosures)
-        node.open = this.saved[key] ?? false; }
+            this.saved[key] = v; this.choices = new WeakMap(); for (const [key, node] of this.disclosures) {
+        if (this.saved[key] !== undefined) this.choices.set(node, this.saved[key]);
+        node.open = this.saved[key] ?? this.defaults.get(node) ?? false; } }
     scrollToLatest() { this.scroll.mode = 'follow'; this.layout(); }
     private node<K extends keyof HTMLElementTagNameMap>(name: K, className = '') { const node = this.container.ownerDocument.createElement(name); node.className = className; return node; }
     private append(node: Node) { (this.prefix ?? this.container).appendChild(node); if (!this.prefix)
         this.layout(); this.options.onMutation?.(); }
-    private disclosure(key: string, className: string) { const root = this.node('details', className); root.dataset.disclosureId = key; root.open = this.saved[key] ?? false; this.disclosures.set(key, root); root.addEventListener('toggle', () => { const currentKey = root.dataset.disclosureId!; if (this.disposed || this.disclosures.get(currentKey) !== root)
-        return; this.saved[currentKey] = root.open; this.options.onViewState?.(this.viewingState); }); return root; }
+    private defaultOpen(root: HTMLDetailsElement, value: boolean) {
+        this.defaults.set(root, value);
+        root.open = this.choices.get(root) ?? value;
+    }
+    private disclosure(key: string, className: string) { const root = this.node('details', className); root.dataset.disclosureId = key; if ((!this.prefix || !this.disclosures.has(key)) && this.saved[key] !== undefined) this.choices.set(root, this.saved[key]); this.disclosures.set(key, root); this.defaultOpen(root, false); return root; }
+    private rekeySegments(number: number, segments: Turn['segments']) {
+        // Move explicit choices with retained nodes; a prepended segment must not
+        // inherit the tail's former key merely because both initially used it.
+        const before = JSON.stringify(this.saved);
+        for (const segment of segments) {
+            if (this.choices.has(segment.root)) delete this.saved[segment.root.dataset.disclosureId!];
+        }
+        for (const [index, segment] of segments.entries()) {
+            const key = `turn:${number}${index ? `:process:${index}` : ''}`;
+            segment.root.dataset.disclosureId = key;
+            this.disclosures.set(key, segment.root);
+            const choice = this.choices.get(segment.root);
+            if (choice !== undefined) this.saved[key] = choice;
+        }
+        if (JSON.stringify(this.saved) !== before) this.options.onViewState?.(this.viewingState);
+    }
+    private visibleAssistant(article: HTMLElement, text: string, number?: number) {
+        if (!text.trim() || number === undefined) return;
+        const turn = (this.prefixTurns ?? this.turns).get(number);
+        const preceding = turn?.segments.filter(segment => !!(segment.root.compareDocumentPosition(article) & 4)).at(-1);
+        if (preceding && ![...this.pending.values()].some(pending => ['answerable', 'settling'].includes(pending.state) && preceding.rows.contains(pending.row.root))) this.defaultOpen(preceding.root, false);
+        if (turn && preceding?.root === turn.root) turn.boundary = true;
+        this.updateProcessLabels();
+    }
     private turn(number: number) { const map = this.prefixTurns ?? this.turns; let turn = map.get(number); if (!turn) {
         const root = this.disclosure(`turn:${number}`, 'turn-process');
         root.dataset.turn = String(number);
@@ -159,7 +203,7 @@ export class TranscriptPresenter {
         const label = this.node('span');
         label.textContent = 'Working…';
         header.append(chevron, label);
-        root.open = this.saved[root.dataset.disclosureId!] ?? true;
+        this.defaultOpen(root, true);
         const rows = this.node('div', 'process-rows');
         root.append(header, rows);
         turn = { root, label, rows, segment: 0, boundary: false, completed: false, segments: [{ root, rows, label }] };
@@ -176,7 +220,7 @@ export class TranscriptPresenter {
         const label = this.node('span');
         label.textContent = 'Working…';
         header.append(chevron, label);
-        root.open = this.saved[root.dataset.disclosureId!] ?? true;
+        this.defaultOpen(root, true);
         const rows = this.node('div', 'process-rows');
         root.append(header, rows);
         Object.assign(turn, { root, label, rows });
@@ -213,15 +257,49 @@ export class TranscriptPresenter {
     }
     private titleCase(text: string) { return text.replace(/(^|[_ -])([a-z])/g, (_, space: string, letter: string) => `${space === '_' ? ' ' : space}${letter.toUpperCase()}`); }
     private updateProcessLabels() {
+        // Select one authoritative fact per turn/step before attributing it to its
+        // original segment. Estimates in other segments must not duplicate usage.
+        const selected = new Map<string, Row>();
+        const rank = (fact: Row) => (fact.tokenBasis === 'reported' ? 2 : 0) + (fact.tokenTotal ? 1 : 0);
+        for (const row of (this.prefixRows ?? this.rows).values()) {
+            if (row.tokenTurn === undefined || row.tokenStep === undefined || row.tokens === undefined) continue;
+            const key = `${row.tokenTurn}:${row.tokenStep}`;
+            const previous = selected.get(key);
+            if (!previous || rank(row) >= rank(previous)) selected.set(key, row);
+        }
+        const factsBySegment = new Map<HTMLElement, Row[]>();
+        for (const row of selected.values()) {
+            const owner = row.root.parentElement;
+            if (!owner) continue;
+            const facts = factsBySegment.get(owner) ?? [];
+            facts.push(row); factsBySegment.set(owner, facts);
+        }
+
         for (const turn of (this.prefixTurns ?? this.turns).values()) {
             for (const segment of turn.segments) {
                 const count = (kind: string) => segment.rows.querySelectorAll(`[data-kind="${kind}"]`).length;
                 const labels: string[] = [];
                 if (count('think')) labels.push('Reasoning');
                 else if (count('status')) labels.push('Thinking');
+                const facts = factsBySegment.get(segment.rows) ?? [];
+                if (facts.length) {
+                    const estimated = facts.some(row => row.tokenBasis === 'estimated');
+                    const tokens = facts.reduce((sum, row) => sum + row.tokens!, 0).toLocaleString('en-US');
+                    labels.push(`${estimated ? '~' : ''}${tokens} ${estimated ? 'estimated' : 'reported'} tokens`);
+                }
+                const notes = count('think');
+                if (notes) labels.push(`${notes} ${notes === 1 ? 'note' : 'notes'}`);
                 const tools = count('tool'), contexts = count('context');
                 if (tools) labels.push(`${tools} tool ${tools === 1 ? 'call' : 'calls'}`);
                 if (contexts) labels.push(`${contexts} context ${contexts === 1 ? 'injection' : 'injections'}`);
+                const retries = count('retry');
+                if (retries) labels.push(`${retries} ${retries === 1 ? 'retry' : 'retries'}`);
+                const approvals = new Set([...this.pending.values()].filter(pending => ['answerable', 'settling'].includes(pending.state) && segment.rows.contains(pending.row.root)).map(pending => pending.row.root));
+                if (approvals.size) labels.push(`${approvals.size} approval${approvals.size === 1 ? '' : 's'} pending`);
+                const failed = segment.rows.querySelectorAll('[data-kind="tool"][data-state="error"]').length;
+                if (failed) labels.push(`${failed} failed`);
+                const running = [...segment.rows.querySelectorAll('[data-kind="tool"][data-state="pending"]')].filter(root => !approvals.has(root as HTMLDetailsElement)).length;
+                if (running && !turn.completed && segment === turn.segments.at(-1) && !turn.boundary) labels.push(`${running} running`);
                 const detail = labels.join(' · ');
                 const active = !turn.completed && segment === turn.segments.at(-1) && !turn.boundary;
                 segment.label.textContent = segment.root.dataset.state === 'incomplete'
@@ -274,12 +352,13 @@ export class TranscriptPresenter {
         this.append(article); if (turn !== undefined) {
         const owner = (this.prefixTurns ?? this.turns).get(turn);
         if (owner) {
-            if (role === 'assistant' || role === 'error' || (step ?? 1) > 1)
+            if ((role === 'assistant' && !!text.trim()) || role === 'error' || (role === 'user' && (step ?? 1) > 1))
                 owner.boundary = true;
             if (role === 'assistant')
                 owner.latestMessage = article;
         }
-    } if (role === 'user')
+    } if (role === 'assistant') this.visibleAssistant(article, text, turn);
+    if (role === 'user')
         this.activePrompt = text;
     // Initial history Markdown is parsed before insertion; diagram work needs connected nodes.
     if (role === 'assistant' && article.isConnected) void this.mermaid?.scan(body);
@@ -326,6 +405,7 @@ export class TranscriptPresenter {
                     if (!this.live && !op.text) break;
                     this.live ??= this.startVisibleAssistant();
                     this.live.text = op.text;
+                    this.visibleAssistant(this.live.article, this.live.text, this.live.turn);
                     this.messageText.set(this.live.article, this.live.text);
                     this.renderer.update(this.live.body, op.text);
 
@@ -334,6 +414,7 @@ export class TranscriptPresenter {
                     if (!this.live && !op.text) break;
                     this.live ??= this.startVisibleAssistant();
                     this.live.text += op.text;
+                    this.visibleAssistant(this.live.article, this.live.text, this.live.turn);
                     this.messageText.set(this.live.article, this.live.text);
                     this.renderer.update(this.live.body, this.live.text);
 
@@ -422,11 +503,7 @@ export class TranscriptPresenter {
             }
             newer.segments = [...older.segments.slice(0, join ? -1 : undefined), ...newer.segments];
             newer.segment = newer.segments.length - 1;
-            for (const [index, segment] of newer.segments.entries()) {
-                const key = `turn:${n}${index === 0 ? '' : `:process:${index}`}`;
-                segment.root.dataset.disclosureId = key;
-                this.disclosures.set(key, segment.root);
-            }
+            this.rekeySegments(n, newer.segments);
         }
         else if (!newer)
             this.turns.set(n, older);
@@ -482,10 +559,8 @@ export class TranscriptPresenter {
             for (let next = turn.root.nextElementSibling; next; next = next.nextElementSibling) {
                 if (next.matches('article,.compaction')) { turn.boundary = true; break; }
             }
-            for (const [index, segment] of segments.entries()) {
-                const key = `turn:${number}${index ? `:process:${index}` : ''}`;
-                segment.root.dataset.disclosureId = key; this.disclosures.set(key, segment.root);
-            }
+            this.defaultOpen(turn.root, !turn.completed && !turn.boundary);
+            this.rekeySegments(number, segments);
         }
     }
     private approvalRow(e: {
@@ -531,8 +606,7 @@ export class TranscriptPresenter {
                 turn.completed = true;
                 for (const segment of turn.segments) {
                     segment.root.dataset.state = e.type === 'turn-incomplete' ? 'incomplete' : 'completed';
-                    if (this.saved[segment.root.dataset.disclosureId!] === undefined)
-                        segment.root.open = false;
+                    this.defaultOpen(segment.root, false);
                 }
                 for (const [key, row] of this.prefixRows ?? this.rows) {
                     if (key.startsWith(`turn:${e.turn}:retry:`)) {
@@ -602,6 +676,7 @@ export class TranscriptPresenter {
                 const row = this.row(key, e.turn, e.name);
                 row.root.dataset.toolName=e.name;
                 row.root.dataset.callId = e.callId;
+                row.root.dataset.state ??= 'pending';
                 row.title.textContent = this.titleCase(e.name);
                 row.summary.textContent = e.summary ?? '';
                 row.detail = e.detail;
@@ -642,8 +717,15 @@ export class TranscriptPresenter {
                 }
                 const row = this.row(`turn:${e.turn}:${e.type}:${e.id}`, e.turn, e.type === 'context' ? String(e.label) : e.type === 'retry' ? 'Model request retry' : 'Thinking', retroactiveRows);
                 if (e.type === 'status') {
-                                        row.tokens = typeof e.totalTokens === 'number' ? e.totalTokens : (row.tokens ?? 0) + Number(e.deltaTokens ?? 0);
-                    row.summary.textContent = `${e.basis === 'estimated' && e.totalTokens === undefined ? '~' : ''}${row.tokens.toLocaleString('en-US')} reasoning tokens`;
+                    const total = typeof e.totalTokens === 'number';
+                    if (!(row.tokenBasis === 'reported' && row.tokenTotal && e.basis === 'estimated')) {
+                        row.tokens = total ? Number(e.totalTokens) : (row.tokens ?? 0) + Number(e.deltaTokens);
+                        row.tokenBasis = String(e.basis);
+                        row.tokenTotal = total;
+                    }
+                    row.tokenTurn = e.turn;
+                    row.tokenStep = Number(e.step);
+                    row.summary.textContent = `${row.tokenBasis === 'estimated' ? '~' : ''}${row.tokens!.toLocaleString('en-US')} reasoning tokens`;
                     row.root.dataset.statusId = e.id;
                 }
                 else if (e.type === 'retry') {
@@ -732,10 +814,10 @@ export class TranscriptPresenter {
                     row.panel!.append(button);
                 }
                 this.refreshHostCapabilities();
-                if (row.root.tagName === 'DETAILS') (row.root as HTMLDetailsElement).open = true;
-                // An answerable request must not be hidden inside a collapsed process segment.
+                if (row.root.tagName === 'DETAILS') this.defaultOpen(row.root as HTMLDetailsElement, true);
+                // Reveal answerable requests by default, without overriding a manual choice.
                 const processRoot = row.root.parentElement?.closest('details.turn-process');
-                if (processRoot) (processRoot as HTMLDetailsElement).open = true;
+                if (processRoot) this.defaultOpen(processRoot as HTMLDetailsElement, true);
                 break;
             }
         }

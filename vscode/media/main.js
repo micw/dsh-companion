@@ -64,15 +64,14 @@ const status = document.getElementById('status');
 const forkDraftBanner = document.getElementById('fork-draft-banner');
 const restored = vscode.getState() ?? {};
 const restoredSessionId = typeof restored.sessionId === 'string' ? restored.sessionId : undefined;
+// Older renderers saved automatic process expansion as if it were a manual choice.
+// Reset only those ambiguous group preferences once; keep child/stat disclosures.
 const restoredDisclosures = isRecord(restored.disclosures)
-  ? Object.fromEntries(Object.entries(restored.disclosures).filter(([, open]) => typeof open === 'boolean')) : {};
-if (isRecord(restored.processOpenByTurn)) {
-  for (const [turn, open] of Object.entries(restored.processOpenByTurn)) {
-    if (typeof open === 'boolean') restoredDisclosures[`turn:${turn}`] = open;
-  }
-}
+  ? Object.fromEntries(Object.entries(restored.disclosures).filter(([key, open]) => typeof open === 'boolean'
+    && (restored.disclosurePolicyVersion === 1 || !/^turn:\d+(?::process:\d+)?$/.test(key)))) : {};
 const state = {
   version: 3,
+  disclosurePolicyVersion: 1,
   sessionId: restoredSessionId,
   forkDraft: isRecord(restored.forkDraft) ? restored.forkDraft : undefined,
   scrollTop: 0,

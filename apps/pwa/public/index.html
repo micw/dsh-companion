@@ -10,8 +10,9 @@
 </aside>
 <div id="workspace">
 <form id="login" hidden><label>Access token <input id="token" type="password" autocomplete="off" required></label><button type="submit">Log in</button></form>
-<div class="conversation-heading"><h2 id="selection-title">Choose a session</h2><p id="status" role="status" aria-live="polite">Connecting…</p></div>
+<div class="conversation-heading"><h2 id="selection-title">Choose a session</h2><p id="status" role="status" aria-live="polite" hidden></p><button id="dismiss-status" type="button" class="icon-button" aria-label="Dismiss notice" hidden>✕</button></div>
 <div id="chat-frame"><main id="chat" aria-label="Session conversation" tabindex="0"></main><button id="scroll-bottom" type="button" aria-label="Go to latest and follow" title="Go to latest and follow" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+<div id="activity" role="status" aria-live="polite" aria-atomic="true"><span data-activity-spinner aria-hidden="true"></span><span data-activity-label>Connecting…</span></div>
 <div id="queue-preview" class="companion-transcript"></div>
 <section class="composer" aria-label="Message composer">
 <label class="sr-only" for="composer">Message</label><textarea id="composer" rows="2" placeholder="Message…"></textarea>
