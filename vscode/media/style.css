@@ -738,8 +738,10 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
 }
 
+#model-picker:has(#model-options-popup:not([hidden])) { overflow: visible; }
+
 #model-picker[hidden],
-#effort-menu[hidden] { display: none; }
+#model-options-popup[hidden] { display: none; }
 
 #model-picker-header {
   display: grid;
@@ -805,7 +807,7 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 
 .model-row {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr) 34px;
   align-items: center;
   min-height: 34px;
   border-radius: 5px;
@@ -828,8 +830,9 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 }
 
 .model-choice,
-.model-effort,
-.effort-choice {
+.model-option-trigger,
+.model-options-apply,
+.model-options-segments button {
   border: 0;
   cursor: pointer;
   color: inherit;
@@ -855,54 +858,101 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 
 .model-description { color: var(--vscode-descriptionForeground); font-size: 0.82em; }
 
-.model-effort {
-  margin: 3px 4px;
-  padding: 3px 18px 3px 6px;
-  position: relative;
-  border-radius: 4px;
+.model-modifiers {
+  max-width: 100%;
   color: var(--vscode-descriptionForeground);
-  font-size: 0.88em;
+  font-size: 0.82em;
+  overflow-wrap: anywhere;
 }
 
-.model-effort::after { content: '›'; position: absolute; right: 6px; }
-.model-effort:hover,
-.model-effort:focus-visible { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
-.model-choice:focus-visible,
-.effort-choice:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.model-option-trigger {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
 
-#effort-menu {
+.model-row[data-selected="true"] .model-option-trigger,
+.model-row:hover .model-option-trigger,
+.model-row:focus-within .model-option-trigger,
+.model-option-trigger[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+
+@media (hover: none) {
+  .model-option-trigger { opacity: 1; pointer-events: auto; }
+}
+
+.model-option-trigger svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.model-option-trigger:hover,
+.model-options-segments button:hover { background: var(--vscode-toolbar-hoverBackground); }
+.model-option-trigger:focus-visible,
+.model-choice:focus-visible,
+#model-options-popup button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+#model-options-popup {
   position: absolute;
   z-index: 2;
-  width: min(230px, calc(100% - 16px));
-  padding: 5px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100% - 16px));
+  min-height: 0;
+  padding: 6px;
   border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
   border-radius: 6px;
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
 }
 
-.effort-menu-title {
-  padding: 6px 7px;
-  overflow: hidden;
-  color: var(--vscode-descriptionForeground);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.86em;
-}
-
-.effort-choice {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
+.model-options-header {
+  display: flex;
   align-items: center;
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 0;
-  border-radius: 4px;
-  text-align: left;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 3px 6px;
+  border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
 }
 
-.effort-choice:hover { background: var(--vscode-list-hoverBackground); }
-.effort-copy { display: flex; min-width: 0; flex-direction: column; padding: 0 5px; }
+.model-options-header strong { min-width: 0; overflow-wrap: anywhere; }
+.model-options-apply {
+  flex: none;
+  width: 29px;
+  height: 28px;
+  border-radius: 4px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+.model-options-apply:hover { background: var(--vscode-button-hoverBackground); }
+#model-options-popup button:disabled { opacity: 0.45; cursor: default; }
+.model-options-fields { overflow-y: auto; padding: 5px 3px; }
+.model-options-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  align-items: first baseline;
+  gap: 6px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.model-options-segments button {
+  min-width: 0;
+  min-height: 27px;
+  padding: 3px 5px;
+  border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  font: inherit;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+}
+.model-options-segments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.model-options-segments[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
+.model-options-segments[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.model-options-segments button[aria-pressed="true"] {
+  color: var(--vscode-list-activeSelectionForeground);
+  background: var(--vscode-list-activeSelectionBackground);
+}
 .model-warning,
 .model-empty { padding: 10px 8px; color: var(--vscode-descriptionForeground); }
 .model-warning { color: var(--vscode-errorForeground); }

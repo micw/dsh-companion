@@ -27,6 +27,20 @@ export interface ModelPricing {
   readonly tariffVersion: string
 }
 
+/** A provider-defined choice shown alongside the standard model controls. */
+export interface ModelOption {
+  readonly id: string
+  readonly name: string
+  readonly defaultValue: string
+  readonly values: readonly { readonly id: string; readonly name: string; readonly description?: string }[]
+}
+
+/** One supported combination and its stable runtime model identity. */
+export interface ModelOptionSelection {
+  readonly model: string
+  readonly values: Readonly<Record<string, string>>
+}
+
 /** One provider-neutral model projected from a provider-owned catalog payload. */
 export interface CompanionProviderModel {
   readonly id: string
@@ -43,6 +57,8 @@ export interface CompanionProviderModel {
     readonly defaultEffort?: string
     readonly summarySupported?: boolean
   }
+  readonly options?: readonly ModelOption[]
+  readonly optionSelections?: readonly ModelOptionSelection[]
   readonly pricing?: ModelPricing
 }
 

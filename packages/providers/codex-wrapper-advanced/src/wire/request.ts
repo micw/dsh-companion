@@ -3,7 +3,7 @@
 import { LlmError, offloadedImageText, requestImageHandleText } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, ImageBlock, Message, RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { CodexWireRequest } from './types.js'
+import type { CodexWireModelOptions, CodexWireRequest } from './types.js'
 
 /** Adapter-private response metadata retained with one successful Assistant message. */
 export interface CodexReplayResponse {
@@ -25,6 +25,7 @@ export interface CodexReplayEnvelope {
 export interface CodexWireRequestOptions {
   /** Wrapper-facing model id captured with the catalog generation. */
   readonly wireModel: string
+  readonly modelOptions?: CodexWireModelOptions
   /** Convert one durable image reference to a wrapper-accepted URL. */
   readonly imageUrl: (image: ImageAttachmentRef, signal?: AbortSignal) => Promise<string>
 }
@@ -60,6 +61,7 @@ export async function serializeCodexWireRequest(
   }))
   return {
     model: options.wireModel,
+    ...options.modelOptions === undefined ? {} : { model_options: options.modelOptions },
     input,
     ...instructions === undefined ? {} : { instructions },
     tools,

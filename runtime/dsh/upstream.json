@@ -132,6 +132,27 @@
       "affectedModules": [
         "@deepseek-ai/dsh-tool-bash"
       ]
+    },
+    {
+      "id": "model-option-catalog-transport",
+      "file": "patches/0014-add-model-option-catalog-transport.patch",
+      "sha256": "2075f50d2e0e8125406fd3ca43eaea09ee2174052aa350215f704e9cb2bd8554",
+      "assessment": "patches/model-option-catalog-transport.md",
+      "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/5663",
+      "affectedModules": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
+    },
+    {
+      "id": "skip-identical-node-pty-prebuild-files",
+      "file": "patches/0018-skip-identical-node-pty-prebuild-files.patch",
+      "sha256": "4deb093e9a60d175a40e74f900b1fbf17683f31b1575fc57e53c214a6e6c6275",
+      "assessment": "patches/node-pty-prebuild-hardlinks.md",
+      "upstreamDiscussion": null,
+      "affectedModules": [
+        "scripts/build-exe-for-python-sdk.ts"
+      ]
     }
   ]
 }

@@ -9,3 +9,5 @@
 0011-search-api-lookahead.patch
 0012-explicit-title-refresh-route.patch
 0013-bash-sandbox-context.patch
+0014-add-model-option-catalog-transport.patch
+0018-skip-identical-node-pty-prebuild-files.patch

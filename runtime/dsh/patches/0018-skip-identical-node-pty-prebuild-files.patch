@@ -1,0 +1,23 @@
+diff --git a/scripts/build-exe-for-python-sdk.ts b/scripts/build-exe-for-python-sdk.ts
+--- a/scripts/build-exe-for-python-sdk.ts
++++ b/scripts/build-exe-for-python-sdk.ts
+@@ -492,7 +492,18 @@
+     if (this.cli.dryRun) console.log(`build-exe-for-python-sdk: [dry-run] keep only node-pty prebuilds ${selected}`)
+     else {
+       const source = join(packageDirectory, 'prebuilds', selected)
+-      if (existsSync(source)) await cp(source, join(prebuilds, selected), { recursive: true })
++      if (existsSync(source)) {
++        await cp(source, join(prebuilds, selected), {
++          recursive: true,
++          filter: (from, to) => {
++            // pnpm may hard-link both installed copies to the same store file.
++            const destination = statSync(to, { bigint: true, throwIfNoEntry: false })
++            if (destination === undefined) return true
++            const origin = statSync(from, { bigint: true })
++            return origin.dev !== destination.dev || origin.ino !== destination.ino
++          },
++        })
++      }
+       for (const entry of await readdir(prebuilds, { withFileTypes: true })) {
+         if (entry.isDirectory() && entry.name !== selected) await rm(join(prebuilds, entry.name), { recursive: true, force: true })
+       }

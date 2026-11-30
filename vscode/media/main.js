@@ -27,7 +27,7 @@ const modelTrigger = document.getElementById('model-trigger');
 const modelPicker = document.getElementById('model-picker');
 const modelSearch = document.getElementById('model-search');
 const modelList = document.getElementById('model-list');
-const effortMenu = document.getElementById('effort-menu');
+const modelOptionsPopup = document.getElementById('model-options-popup');
 const providerSettingsTrigger = document.getElementById('provider-settings-trigger');
 const permissionControl = document.getElementById('permission-control');
 const permissionSelect = document.getElementById('permission-select');
@@ -126,7 +126,7 @@ let historyLoading = false;
 let modelCatalog;
 let modelSelection;
 let modelSelecting = false;
-let openEffortRoute;
+let modelOptionsAnchor;
 let providerSettingsSnapshot;
 const fullAccessRequests = new Map();
 const fullAccessStatuses = new Set(['accepted', 'cancelled', 'unavailable', 'permission-failed', 'permission-changed-approval-unavailable', 'permission-state-unknown']);
@@ -512,6 +512,8 @@ modelTrigger.addEventListener('click', () => {
 });
 
 modelSearch.addEventListener('input', renderModelPicker);
+modelList.addEventListener('scroll', positionModelOptions);
+window.addEventListener('resize', positionModelOptions);
 
 providerSettingsTrigger.addEventListener('click', openProviderSettings);
 permissionSelect.addEventListener('change', () => {
@@ -639,6 +641,7 @@ document.addEventListener('pointerdown', (event) => {
   const targetControl = event.target.closest?.('.stat-control');
   closeStatControls(targetControl);
   if (!modelControls.contains(event.target)) closeModelPicker();
+  else if (!modelOptionsPopup.contains(event.target) && !modelOptionsAnchor?.contains(event.target)) closeModelOptions();
   if (!contextMeter.contains(event.target)) closeContextPanel();
   if (!providerUsage.contains(event.target)) closeProviderUsagePanel();
   if (!sessionInfo.contains(event.target)) closeSessionInfoPanel();
@@ -654,8 +657,9 @@ document.addEventListener('keydown', (event) => {
     markUserScrollIntent(event);
   }
   if (event.key !== 'Escape') return;
-  if (!effortMenu.hidden) {
-    closeEffortMenu(true);
+  if (!modelOptionsPopup.hidden) {
+    event.preventDefault();
+    closeModelOptions(true);
     return;
   }
   if (!modelPicker.hidden) closeModelPicker(true);
@@ -1463,15 +1467,35 @@ function exactTokens(value) {
 function findCatalogModel(providerId, modelId) {
   for (const group of modelCatalog?.groups ?? []) {
     if (group.id !== providerId) continue;
-    const model = group.models.find((candidate) => candidate.id === modelId);
+    const model = group.models.find(candidate => candidate.optionSelections?.some(route => route.model === modelId))
+      ?? group.models.find(candidate => candidate.id === modelId);
     if (model !== undefined) return { group, model };
   }
   return undefined;
 }
 
+function optionRoute(model, modelId) {
+  return model.optionSelections?.find(route => route.model === modelId)
+    ?? model.optionSelections?.find(route => model.options.every(option => route.values[option.id] === option.defaultValue));
+}
+
+function modelModifiers(model, selection) {
+  const values = optionRoute(model, selection?.model)?.values;
+  const labels = (model.options ?? []).flatMap(option => {
+    const value = values?.[option.id];
+    return value === option.defaultValue ? [] : option.values.filter(item => item.id === value).map(item => item.name);
+  });
+  const effort = selection?.reasoningEffort;
+  if (effort !== undefined && effort !== model.reasoning?.defaultEffort) labels.push(effortLabel(model, effort) ?? effort);
+  return labels;
+}
+
 function effortLabel(model, effort) {
   if (!isRecord(model?.reasoning)) return undefined;
-  if (effort === undefined) return 'Provider default';
+  if (effort === undefined) {
+    const name = model.reasoning.efforts.find(candidate => candidate.id === model.reasoning.defaultEffort)?.name;
+    return name === undefined ? 'Provider default' : `${name} (default)`;
+  }
   return model.reasoning.efforts.find((candidate) => candidate.id === effort)?.name ?? effort;
 }
 
@@ -1489,8 +1513,9 @@ function selectedModelEnabled() {
 }
 
 function selectedModelAcceptsImages() {
-  const model = modelCatalog?.groups.find(group => group.id === modelSelection?.provider)
-    ?.models.find(candidate => candidate.id === modelSelection?.model);
+  const models = modelCatalog?.groups.find(group => group.id === modelSelection?.provider)?.models;
+  const model = models?.find(candidate => candidate.id === modelSelection?.model)
+    ?? findCatalogModel(modelSelection?.provider, modelSelection?.model)?.model;
   return model?.inputModalities === undefined || model.inputModalities.includes('image');
 }
 
@@ -1504,21 +1529,21 @@ function renderModelTrigger() {
       ? modelSelection === undefined ? 'Loading models…'
         : `${modelSelection.provider}/${modelSelection.model}${modelCatalog === undefined ? ' (loading models…)' : ''}`
       : `${found.group.name} / ${found.model.name}`);
-  const selectedEffort = found === undefined ? undefined : effortLabel(found.model, modelSelection?.reasoningEffort);
+  const modifiers = found === undefined ? [] : modelModifiers(found.model, modelSelection);
   modelTrigger.replaceChildren();
   const name = document.createElement('span');
   name.className = 'model-trigger-name';
   name.textContent = modelName;
   modelTrigger.append(name);
-  if (selectedEffort !== undefined) {
+  if (modifiers.length > 0) {
     const effort = document.createElement('span');
     effort.className = 'model-trigger-effort';
-    effort.textContent = `· ${selectedEffort}`;
+    effort.textContent = `· ${modifiers.join(' · ')}`;
     modelTrigger.append(effort);
   }
-  const label = selectedEffort === undefined ? modelName : `${modelName} · ${selectedEffort}`;
+  const label = [modelName, ...modifiers].join(' · ');
   modelTrigger.title = running || compacting
-    ? 'Model and effort can be changed after the current activity finishes.'
+    ? 'Model and options can be changed after the current activity finishes.'
     : label;
   modelTrigger.setAttribute('aria-label', `Select model, current ${label}`);
   modelTrigger.disabled = state.forkDraft !== undefined || running || compacting || modelSelecting
@@ -1568,23 +1593,23 @@ function openModelPicker() {
 
 function closeModelPicker(restoreFocus = false) {
   if (modelPicker.hidden) return;
-  closeEffortMenu();
+  closeModelOptions();
   modelPicker.hidden = true;
   modelTrigger.setAttribute('aria-expanded', 'false');
   if (restoreFocus) modelTrigger.focus();
 }
 
 function renderModelPicker() {
-  closeEffortMenu();
+  closeModelOptions();
   modelList.replaceChildren();
   if (modelCatalog === undefined) return;
   const query = modelSearch.value.trim().toLocaleLowerCase();
   let visible = 0;
   for (const group of modelCatalog.groups) {
-    const settingsProvider = providerSettingsSnapshot?.providers.find(provider => provider.id === group.id);
+    const variants = new Set(group.models.flatMap(model => (model.optionSelections ?? []).map(route => route.model)));
     const models = group.models.filter((model) => {
-      const enabled = settingsProvider?.models.find(candidate => candidate.id === model.id)?.enabled !== false;
-      return enabled && (!query || [
+      const enabled = modelRouteEnabled(group.id, model.id);
+      return (model.options !== undefined || !variants.has(model.id)) && enabled && (!query || [
         group.id, group.name, model.id, model.name, model.description,
       ].filter(Boolean).join('\n').toLocaleLowerCase().includes(query));
     });
@@ -1616,14 +1641,17 @@ function renderModelPicker() {
 function modelRow(group, model) {
   const row = document.createElement('div');
   row.className = 'model-row';
-  const selected = modelSelection?.provider === group.id && modelSelection.model === model.id;
+  const selected = isCurrentModel(group, model);
+  row.dataset.selected = String(Boolean(selected));
+  const route = optionRoute(model, selected ? modelSelection.model : undefined);
+  const modelId = route?.model ?? model.id;
   const mark = document.createElement('span');
   mark.className = selected ? 'model-current' : 'model-current-placeholder';
   mark.setAttribute('aria-hidden', 'true');
   const choose = document.createElement('button');
   choose.type = 'button';
   choose.className = 'model-choice';
-  choose.disabled = !backendReady() || modelSelecting;
+  choose.disabled = !backendReady() || modelSelecting || !modelRouteEnabled(group.id, modelId);
   choose.setAttribute('aria-pressed', String(selected));
   choose.title = `${group.id}/${model.id}`;
   const name = document.createElement('span');
@@ -1636,89 +1664,160 @@ function modelRow(group, model) {
     description.textContent = model.description;
     choose.append(description);
   }
-  choose.addEventListener('click', () => submitModelSelection(group.id, model.id));
+  const modifiers = selected ? modelModifiers(model, modelSelection) : [];
+  if (modifiers.length > 0) {
+    const summary = document.createElement('span');
+    summary.className = 'model-modifiers';
+    summary.textContent = modifiers.join(' · ');
+    choose.append(summary);
+  }
+  choose.addEventListener('click', () => {
+    if (selected) closeModelPicker(true);
+    else submitModelSelection(group.id, modelId);
+  });
   row.append(mark, choose);
-  if (isRecord(model.reasoning)) {
-    const effort = document.createElement('button');
-    effort.type = 'button';
-    effort.className = 'model-effort';
-    effort.disabled = modelSelecting;
-    effort.textContent = effortLabel(model, selected ? modelSelection.reasoningEffort : undefined);
-    effort.title = `Choose reasoning effort for ${model.name}`;
-    effort.setAttribute('aria-haspopup', 'menu');
-    effort.addEventListener('click', () => renderEffortMenu(group, model, effort));
-    row.append(effort);
+  if (model.options?.length || isRecord(model.reasoning)) {
+    const tune = document.createElement('button');
+    tune.type = 'button';
+    tune.className = 'model-option-trigger';
+    tune.title = `Options for ${model.name}`;
+    tune.disabled = !backendReady() || modelSelecting || running || compacting;
+    tune.setAttribute('aria-label', tune.title);
+    tune.setAttribute('aria-haspopup', 'dialog');
+    tune.setAttribute('aria-expanded', 'false');
+    tune.setAttribute('aria-controls', 'model-options-popup');
+    // Static icon; provider labels are assigned via textContent.
+    tune.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M6 2v4m4 0v4m-4 0v4"/></svg>';
+    tune.addEventListener('click', () => {
+      if (modelOptionsAnchor === tune) closeModelOptions(true);
+      else openModelOptions(group, model, route, selected, tune);
+    });
+    row.append(tune);
   }
   return row;
 }
 
-function renderEffortMenu(group, model, anchor) {
-  closeEffortMenu();
-  const title = document.createElement('div');
-  title.className = 'effort-menu-title';
-  title.textContent = model.name;
-  effortMenu.append(title);
-  const efforts = [
-    { id: undefined, name: 'Provider default' },
-    ...model.reasoning.efforts,
-  ];
-  const selectedRoute = modelSelection?.provider === group.id && modelSelection.model === model.id;
-  const selectedEffort = selectedRoute ? modelSelection.reasoningEffort : undefined;
-  if (selectedEffort !== undefined && !efforts.some((candidate) => candidate.id === selectedEffort)) {
-    efforts.unshift({ id: selectedEffort, name: selectedEffort, unavailable: true });
-  }
-  for (const candidate of efforts) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'effort-choice';
-    button.disabled = candidate.unavailable === true;
-    if (candidate.unavailable === true) button.title = 'This saved effort is no longer offered by the model';
-    button.setAttribute('role', 'menuitemradio');
-    button.setAttribute('aria-checked', String(selectedRoute && selectedEffort === candidate.id));
-    const mark = document.createElement('span');
-    mark.className = selectedRoute && selectedEffort === candidate.id
-      ? 'model-current'
-      : 'model-current-placeholder';
-    mark.setAttribute('aria-hidden', 'true');
-    const copy = document.createElement('span');
-    copy.className = 'effort-copy';
-    const name = document.createElement('span');
-    name.textContent = candidate.name;
-    copy.append(name);
-    if (typeof candidate.description === 'string') {
-      const description = document.createElement('span');
-      description.className = 'model-description';
-      description.textContent = candidate.description;
-      copy.append(description);
-    }
-    button.append(mark, copy);
-    button.addEventListener('click', () => submitModelSelection(group.id, model.id, candidate.id));
-    effortMenu.append(button);
-  }
-  openEffortRoute = { anchor };
-  effortMenu.hidden = false;
-  const pickerRect = modelPicker.getBoundingClientRect();
-  const anchorRect = anchor.getBoundingClientRect();
-  const top = Math.min(
-    Math.max(8, anchorRect.top - pickerRect.top),
-    Math.max(8, pickerRect.height - effortMenu.offsetHeight - 8),
-  );
-  effortMenu.style.top = `${String(top)}px`;
-  effortMenu.style.right = '8px';
-  effortMenu.querySelector('button:not(:disabled)')?.focus();
+function modelRouteEnabled(providerId, modelId) {
+  return providerSettingsSnapshot?.providers.find(provider => provider.id === providerId)
+    ?.models.find(candidate => candidate.id === modelId)?.enabled !== false;
 }
 
-function closeEffortMenu(restoreFocus = false) {
-  if (effortMenu.hidden) return;
-  const anchor = openEffortRoute?.anchor;
-  effortMenu.hidden = true;
-  effortMenu.replaceChildren();
-  openEffortRoute = undefined;
+function isCurrentModel(group, model) {
+  return modelSelection?.provider === group.id && (modelSelection.model === model.id
+    || model.optionSelections?.some(route => route.model === modelSelection.model));
+}
+
+function openModelOptions(group, model, route, selected, anchor) {
+  closeModelOptions();
+  if (anchor.disabled) return;
+  let draftRoute = route;
+  let draftEffort = selected ? modelSelection.reasoningEffort : undefined;
+  const options = model.options ?? [];
+  const targetFor = (option, value) => {
+    const candidates = (model.optionSelections ?? []).filter(candidate =>
+      candidate.values[option.id] === value && modelRouteEnabled(group.id, candidate.model));
+    const distance = candidate => options.filter(other => other !== option &&
+      candidate.values[other.id] !== draftRoute?.values[other.id]).length;
+    return candidates.reduce((best, candidate) =>
+      best === undefined || distance(candidate) < distance(best) ? candidate : best, undefined);
+  };
+  const effortValid = () => draftEffort === undefined || model.reasoning?.efforts.some(item => item.id === draftEffort);
+  const canApply = () => backendReady() && !modelSelecting && !running && !compacting && effortValid()
+    && (options.length === 0 || draftRoute !== undefined) && modelRouteEnabled(group.id, draftRoute?.model ?? model.id);
+  const header = document.createElement('div');
+  header.className = 'model-options-header';
+  const title = document.createElement('strong');
+  title.textContent = model.name;
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.className = 'model-options-apply';
+  apply.title = selected ? 'Apply model options' : 'Select model';
+  apply.setAttribute('aria-label', apply.title);
+  apply.textContent = '✓';
+  apply.addEventListener('click', () => {
+    if (canApply()) submitModelSelection(group.id, draftRoute?.model ?? model.id, draftEffort);
+  });
+  header.append(title, apply);
+  const body = document.createElement('div');
+  body.className = 'model-options-fields';
+  const updates = [];
+  const sync = () => {
+    for (const update of updates) update();
+    apply.disabled = !canApply();
+  };
+  const field = (name, values, current, available, change) => {
+    const row = document.createElement('div');
+    row.className = 'model-options-field';
+    const label = document.createElement('span');
+    label.textContent = name;
+    const buttons = document.createElement('div');
+    buttons.className = 'model-options-segments';
+    buttons.dataset.columns = String(Math.min(3, values.length));
+    buttons.setAttribute('role', 'group');
+    buttons.setAttribute('aria-label', name);
+    for (const value of values) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = value.name;
+      if (value.description) button.title = value.description;
+      button.addEventListener('click', () => { if (available(value.id)) { change(value.id); sync(); } });
+      updates.push(() => {
+        button.disabled = !available(value.id);
+        button.setAttribute('aria-pressed', String(value.id === current()));
+      });
+      buttons.append(button);
+    }
+    row.append(label, buttons);
+    body.append(row);
+  };
+  for (const option of options) {
+    field(option.name, option.values, () => draftRoute?.values[option.id], value => targetFor(option, value) !== undefined,
+      value => { draftRoute = targetFor(option, value); });
+  }
+  if (isRecord(model.reasoning)) {
+    const efforts = [{ id: undefined, name: effortLabel(model, undefined) }, ...model.reasoning.efforts];
+    if (!effortValid()) efforts.unshift({ id: draftEffort, name: draftEffort, unavailable: true });
+    field('Reasoning', efforts, () => draftEffort, value => !efforts.find(item => item.id === value)?.unavailable,
+      value => { draftEffort = value; });
+  }
+  modelOptionsPopup.append(header, body);
+  modelOptionsPopup.setAttribute('aria-label', `Options for ${model.name}`);
+  modelOptionsAnchor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
+  modelOptionsPopup.hidden = false;
+  sync();
+  positionModelOptions();
+  body.querySelector('button:not(:disabled)')?.focus();
+}
+
+function positionModelOptions() {
+  if (modelOptionsPopup.hidden || !modelOptionsAnchor) return;
+  const picker = modelPicker.getBoundingClientRect();
+  const list = modelList.getBoundingClientRect();
+  const anchor = modelOptionsAnchor.getBoundingClientRect();
+  if (anchor.bottom < list.top || anchor.top > list.bottom) { closeModelOptions(); return; }
+  const margin = 6;
+  const viewportHeight = window.innerHeight;
+  modelOptionsPopup.style.maxHeight = `${Math.max(0, viewportHeight - margin * 2)}px`;
+  const height = modelOptionsPopup.offsetHeight;
+  const below = anchor.bottom + 4;
+  const above = anchor.top - height - 4;
+  const top = below + height <= viewportHeight - margin ? below : above;
+  modelOptionsPopup.style.top = `${Math.max(margin, Math.min(top, viewportHeight - height - margin)) - picker.top}px`;
+}
+
+function closeModelOptions(restoreFocus = false) {
+  if (modelOptionsPopup.hidden) return;
+  const anchor = modelOptionsAnchor;
+  modelOptionsPopup.hidden = true;
+  modelOptionsPopup.replaceChildren();
+  modelOptionsAnchor = undefined;
+  anchor?.setAttribute('aria-expanded', 'false');
   if (restoreFocus && anchor?.isConnected) anchor.focus();
 }
 
 function submitModelSelection(provider, model, reasoningEffort) {
-  if (!backendReady() || modelSelecting || running) return;
+  if (!backendReady() || modelSelecting || running || compacting) return;
   modelSelecting = true;
   renderModelTrigger();
   closeModelPicker();
@@ -1859,6 +1958,15 @@ function formatAllowancePercent(value) {
   return `${Number.isInteger(value) ? String(value) : value.toFixed(1)}%`;
 }
 
+function formatCreditBalance(balance) {
+  const parts = /^(-?)(\d+)(?:\.(\d+))?$/.exec(balance);
+  if (parts === null) return balance;
+  const [, sign, whole, fraction = ''] = parts;
+  const grouped = new Intl.NumberFormat('en-US').format(BigInt(whole));
+  const decimals = fraction.replace(/0+$/, '');
+  return `${sign}${grouped}${decimals === '' ? '' : `.${decimals}`}`;
+}
+
 function providerUsageSummary(snapshot) {
   const group = selectedAllowance(snapshot);
   const window = firstAllowanceWindow(group);
@@ -1928,7 +2036,7 @@ function renderProviderUsagePanel(snapshot) {
   }
   const credits = snapshot.value?.credits;
   if (credits?.unlimited === true) appendProviderUsageMeta('Credits: unlimited');
-  else if (typeof credits?.balance === 'string') appendProviderUsageMeta(`Credit balance: ${credits.balance}`);
+  else if (typeof credits?.balance === 'string') appendProviderUsageMeta(`Credit balance: ${formatCreditBalance(credits.balance)}`);
   if (credits?.overageLimitReached === true) appendProviderUsageMeta('Overage limit reached', 'provider-usage-error');
 
   const groups = snapshot.value?.allowances ?? [];
@@ -2593,6 +2701,7 @@ function isModelCatalog(value) {
       && Array.isArray(group.models) && group.models.every((model) => (
         isRecord(model) && typeof model.id === 'string' && typeof model.name === 'string'
         && (model.description === undefined || typeof model.description === 'string')
+        && isModelOptionMetadata(model)
         && (model.reasoning === undefined || (
           isRecord(model.reasoning) && Array.isArray(model.reasoning.efforts)
           && (model.reasoning.defaultEffort === undefined || typeof model.reasoning.defaultEffort === 'string')
@@ -2603,6 +2712,21 @@ function isModelCatalog(value) {
         ))
       ))
     ));
+}
+
+function isModelOptionMetadata(model) {
+  const { options, optionSelections } = model;
+  if (options === undefined && optionSelections === undefined) return true;
+  return Array.isArray(options) && options.length > 0 && options.every(option =>
+    isRecord(option) && typeof option.id === 'string' && typeof option.name === 'string'
+    && typeof option.defaultValue === 'string' && Array.isArray(option.values)
+    && option.values.every(value => isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string')
+    && option.values.some(value => value.id === option.defaultValue))
+    && Array.isArray(optionSelections) && optionSelections.every(route =>
+      isRecord(route) && typeof route.model === 'string' && isRecord(route.values)
+      && options.every(option => Object.hasOwn(route.values, option.id)
+        && option.values.some(value => value.id === route.values[option.id])))
+    && optionSelections.some(route => options.every(option => route.values[option.id] === option.defaultValue));
 }
 
 function isRecord(value) {

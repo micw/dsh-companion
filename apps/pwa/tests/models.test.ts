@@ -49,7 +49,7 @@ test('running, compacting, disconnected and no channel lock controls', () => {
 });
 test('only Apply mutates; ack alone cannot invent canonical; effort default omitted', async () => {
   const calls: unknown[] = []; const f = fixture(async v => { calls.push(v); return { accepted: true }; });
-  f.ready(); f.choose(); assert.equal(calls.length, 0); assert.equal(f.effort.value, ''); assert.match(f.effort.options[0].text, /Provider default \(High\)/);
+  f.ready(); f.choose(); assert.equal(calls.length, 0); assert.equal(f.effort.value, ''); assert.match(f.effort.options[0].text, /High \(default\)/);
   f.apply.click(); f.apply.click(); await tick(); assert.deepEqual(calls, [{ provider: 'p', model: 'b' }]);
   assert.equal(f.apply.disabled, true); assert.match(f.label.textContent!, /Waiting for runtime acceptance/);
   f.event('modelSelection', { provider: 'p', model: 'b' }); assert.match(f.label.textContent!, /Current:.*evil/); assert.equal(f.model.disabled, false);
@@ -87,13 +87,13 @@ test('custom picker projects literal grouped options, filtering, effort and expl
   const buttons = () => Array.from(f.host.choices.querySelectorAll('button'));
   assert.equal(buttons().length, 4); assert.equal(buttons()[2].disabled, true); assert.equal(buttons()[3].disabled, true);
   assert.equal(f.doc.querySelector('script,img'), null);
-  buttons()[1].click(); assert.equal(calls.length, 0); assert.match(f.host.trigger.textContent!, / \/ A ·/);
+  buttons()[1].click(); assert.equal(calls.length, 0); assert.match(f.host.trigger.textContent!, / \/ A$/);
   assert.match(f.host.panel.textContent!, /Draft selection/);
   f.host.efforts.querySelectorAll('button')[1].click(); assert.equal(f.effort.value, 'high');
   f.host.search.value = 'OFFLINE'; f.host.search.dispatchEvent(new f.doc.defaultView!.Event('input'));
   assert.equal(buttons().length, 1); assert.equal(buttons()[0].textContent, 'X'); assert.equal(buttons()[0].disabled, true);
   f.apply.click(); await tick(); assert.deepEqual(calls, [{ provider: 'p', model: 'b', reasoningEffort: 'high' }]);
-  assert.equal(f.host.panel.hidden, false); assert.match(f.host.trigger.textContent!, / \/ A ·/);
+  assert.equal(f.host.panel.hidden, false); assert.match(f.host.trigger.textContent!, / \/ A$/);
   f.event('modelSelection', { provider: 'p', model: 'b', reasoningEffort: 'high' });
   assert.equal(f.host.panel.hidden, true); assert.equal(f.doc.activeElement, f.host.trigger); assert.match(f.host.trigger.title, /High/);
 });
@@ -119,4 +119,64 @@ test('custom unknown result remains visible and stale callbacks cannot close a n
   resolve({ accepted: true }); await tick(); assert.equal(f.host.panel.hidden, false);
   const bad = fixture(async () => ({}), true); bad.ready(); bad.host.trigger.click(); bad.host.choices.querySelectorAll('button')[1].click(); bad.apply.click(); await tick();
   assert.equal(bad.host.panel.hidden, false); assert.match(bad.label.textContent!, /indeterminate/);
+});
+
+const configurable = {
+  id: 'a', name: 'A', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+  options: [
+    { id: 'mode', name: 'Mode', defaultValue: 'standard', values: [{ id: 'standard', name: 'Standard' }, { id: 'fast', name: '<b>Fast</b>' }] },
+    { id: 'format', name: 'Format', defaultValue: 'text', values: [{ id: 'text', name: 'Text' }, { id: 'json', name: 'JSON' }, { id: 'xml', name: 'XML' }] },
+  ],
+  optionSelections: [
+    { model: 'a', values: { mode: 'standard', format: 'text' } },
+    { model: 'a:fast', values: { mode: 'fast', format: 'text' } },
+    { model: 'a:fast:json', values: { mode: 'fast', format: 'json' } },
+  ],
+};
+const optionCatalog = (model: unknown) => ({ ...catalog, groups: [{ id: 'p', name: 'Provider', models: [model] }] });
+
+test('option metadata must describe unique, complete, valid combinations including defaults', () => {
+  const data = parseCatalog(optionCatalog(configurable));
+  assert.ok(available(data, { provider: 'p', model: 'a:fast:json', reasoningEffort: 'high' }));
+  assert.ok(!available(data, { provider: 'p', model: 'a:unknown' }));
+  for (const optionSelections of [
+    undefined,
+    configurable.optionSelections.slice(1),
+    [...configurable.optionSelections, { model: 'other', values: { mode: 'fast', format: 'json' } }],
+    [...configurable.optionSelections, { model: 'a:fast', values: { mode: 'standard', format: 'json' } }],
+    [...configurable.optionSelections, { model: 'bad', values: { mode: 'standard', format: 'bogus' } }],
+    [...configurable.optionSelections, { model: 'extra', values: { mode: 'standard', format: 'json', extra: 'unknown' } }],
+    [...configurable.optionSelections, { model: 'missing', values: { mode: 'standard' } }],
+  ]) assert.throws(() => parseCatalog(optionCatalog({ ...configurable, optionSelections })));
+});
+
+test('generic model options compose with reasoning, submit only the existing model ID and restore from canonical state', async () => {
+  const calls: unknown[] = [];
+  const f = fixture(async v => { calls.push(v); return { accepted: true }; }, true);
+  f.ready(); f.event('modelCatalog', optionCatalog(configurable)); f.host.trigger.click();
+  const group = (name: string) => Array.from(f.host.panel.querySelectorAll<HTMLButtonElement>(`[role=group][aria-label="${name}"] button`));
+  const selected = (name: string) => group(name).find(b => b.getAttribute('aria-pressed') === 'true')?.textContent;
+  assert.equal(f.host.trigger.textContent, 'Provider / A');
+  assert.equal(f.host.choices.querySelectorAll('button').length, 1);
+  assert.equal(selected('Mode'), 'Standard'); assert.equal(selected('Format'), 'Text');
+  assert.equal(group('Format')[2].disabled, true);
+  assert.equal(f.host.panel.querySelector('b'), null);
+  group('Format')[1].focus(); group('Format')[1].click(); // JSON requires Fast in this catalog.
+  assert.equal(selected('Mode'), '<b>Fast</b>'); assert.equal(selected('Format'), 'JSON');
+  assert.equal(f.doc.activeElement, group('Format')[1]);
+  f.host.efforts.querySelectorAll('button')[2].click();
+  assert.deepEqual(calls, []); assert.equal(f.host.trigger.textContent, 'Provider / A');
+  f.apply.click(); await tick();
+  const selection = { provider: 'p', model: 'a:fast:json', reasoningEffort: 'high' };
+  assert.deepEqual(calls, [selection]); assert.equal(f.host.panel.hidden, false);
+  f.event('modelSelection', selection);
+  assert.equal(f.host.panel.hidden, true); assert.equal(f.host.trigger.textContent, 'Provider / A · High · <b>Fast</b> · JSON');
+  assert.match(f.label.textContent!, /Format: JSON/); assert.equal(f.apply.disabled, true);
+
+  f.ui.reset(); f.event('modelSelection', { ...selection, reasoningEffort: 'low' });
+  f.event('modelCatalog', optionCatalog(configurable)); f.ready();
+  assert.equal(f.host.trigger.textContent, 'Provider / A · <b>Fast</b> · JSON');
+  assert.equal(selected('Mode'), '<b>Fast</b>'); assert.equal(selected('Format'), 'JSON');
+  assert.equal(f.effort.value, 'low'); assert.equal(f.apply.disabled, true); assert.deepEqual(calls, [selection]);
+  f.host.trigger.click(); f.event('running', true); assert.ok(group('Mode').every(b => b.disabled));
 });

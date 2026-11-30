@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { cp, link, mkdir, mkdtempDisposable, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 
@@ -39,6 +43,45 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
     'search-api-lookahead',
     'explicit-title-refresh-route',
     'bash-sandbox-context',
+    'model-option-catalog-transport',
+    'skip-identical-node-pty-prebuild-files',
+  ]);
+});
+
+test('staging the native PTY skips only files already installed as the same hard link', async () => {
+  const { text } = await patchText(await loadUpstreamManifest(), 'skip-identical-node-pty-prebuild-files');
+  const additions = text.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1)).join('\n');
+  const source = additions.match(/filter: (\(from, to\) => \{[\s\S]*?\}),/u)?.[1];
+  assert.ok(source);
+  const filter = runInNewContext(source, { statSync });
+  await using root = await mkdtempDisposable(join(tmpdir(), 'dsh-pty-prebuild-'));
+  const from = join(root.path, 'source');
+  const to = join(root.path, 'staged');
+  await mkdir(from);
+  await mkdir(to);
+  await writeFile(join(from, 'pty.node'), 'native addon');
+  await link(join(from, 'pty.node'), join(to, 'pty.node'));
+  await writeFile(join(from, 'helper'), 'new helper');
+  await writeFile(join(to, 'helper'), 'old helper');
+  await assert.rejects(cp(from, to, { recursive: true }), { code: 'ERR_FS_CP_EINVAL' });
+  await writeFile(join(from, 'missing'), 'new file');
+  await cp(from, to, { recursive: true, filter });
+  assert.equal(statSync(join(to, 'pty.node')).ino, statSync(join(from, 'pty.node')).ino);
+  assert.equal(await readFile(join(to, 'helper'), 'utf8'), 'new helper');
+  assert.equal(await readFile(join(to, 'missing'), 'utf8'), 'new file');
+});
+
+test('the model option patch stays in catalog and LLM metadata owners', async () => {
+  const manifest = await loadUpstreamManifest();
+  const { patch, text } = await patchText(manifest, 'model-option-catalog-transport');
+  assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-api-session-controller']);
+  const changedPaths = [...text.matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gmu)].map((match) => match[2]);
+  assert.deepEqual(changedPaths, [
+    'packages/api/session-controller/src/catalog.ts',
+    'packages/api/session-controller/src/types.ts',
+    'packages/api/session-controller/tests/session-models.host.spec.ts',
+    'packages/llm/llm/src/index.ts',
+    'packages/llm/llm/src/types.ts',
   ]);
 });
 

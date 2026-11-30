@@ -64,7 +64,8 @@ nav label { font-size: .75rem; margin: 8px 0 4px; }
 .model-provider { margin: 6px 0 3px; font-size: .7rem; color: #65758b; }
 .model-option { display: block; text-align: left; width: 100%; font-size: .8rem; min-height: 30px; padding: 5px 7px; border-color: transparent; border-radius: 4px; }
 .model-option[aria-pressed=true], .effort-option[aria-pressed=true] { background: #e1edff; color: #174a8c; border-color: #90b1e2; }
-#effort-options { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+#effort-options, .model-setting { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.model-setting > h3 { flex-basis: 100%; margin: 0; }
 .effort-option { font-size: .75rem; min-height: 28px; padding: 3px 7px; }
 .picker-footer { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 #model-status, .model-draft-notice { margin: 0; font-size: .75rem; color: #65758b; overflow-wrap: anywhere; }

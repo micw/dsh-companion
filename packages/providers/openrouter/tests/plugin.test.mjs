@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { updateVolatile } from '@deepseek-ai/cosmokit'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
+import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import CompanionProviderAccounts from '@dsh-companion/provider-account'
 import {
   Config,
@@ -103,6 +105,132 @@ test('registers one configured instance backed by catalog LKG and account servic
     assert.deepEqual(ctx.llm.listProviders(), [])
     assert.deepEqual(ctx.llm.listProviderFamilies(), [])
     await ctx.fiber.dispose()
+  }
+})
+
+test('shares one full metadata projection per durable generation, not per list/resolve operation', async (t) => {
+  const originalFetch = globalThis.fetch
+  const route = 'openrouter-primary'
+  const baseURL = 'https://openrouter.example/api/v1'
+  const calls = []
+  let modelName = catalogPayload().data[0].name
+  globalThis.fetch = async (input, init) => {
+    calls.push({ url: String(input), authorization: init.headers.authorization })
+    if (String(input).endsWith('/models')) {
+      const payload = catalogPayload()
+      payload.data[0].name = modelName
+      return Response.json(payload)
+    }
+    if (String(input).endsWith('/key')) return Response.json(keyPayload())
+    throw new Error(`unexpected request ${String(input)}`)
+  }
+  let projections = 0
+  const sources = []
+  const catalog = memoryCatalog((payload, source) => {
+    sources.push(source)
+    // Observe only the provider's full pi-ai projection, after the catalog
+    // service's separate client-safe projection has already completed.
+    Object.defineProperty(payload.data, 'map', { value(callback) {
+      projections += 1
+      return Array.prototype.map.call(this, callback)
+    } })
+  })
+  const adapters = new Set()
+  let holdNextResolve = false
+  let entered
+  let release
+  const captured = new Promise(resolve => { entered = resolve })
+  const released = new Promise(resolve => { release = resolve })
+  for (const method of ['listModels', 'resolveModel']) {
+    const original = PiAiAdapter.prototype[method]
+    t.mock.method(PiAiAdapter.prototype, method, function (...args) {
+      adapters.add(this)
+      const result = original.apply(this, args)
+      if (method === 'resolveModel' && holdNextResolve) {
+        holdNextResolve = false
+        entered()
+        return released.then(() => result)
+      }
+      return result
+    })
+  }
+  const ctx = new Context()
+  const settings = memorySettings({ instances: { primary: {
+    enabled: true, provider: route, baseURL, apiKeyEnv: 'OPENROUTER_API_KEY',
+  } }, retiredInstanceIds: [] })
+  const credentials = memoryCredentials({ OPENROUTER_API_KEY: 'fixture-key-one' })
+  const resolveCredential = t.mock.method(credentials, 'resolve', credentials.resolve)
+  ctx.provide('settings', settings)
+  ctx.provide('credentials', credentials)
+  ctx.provide('companionProviderCatalog', catalog)
+  ctx.provide('companionModelPolicy', { isEnabled: () => true })
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(CompanionProviderAccounts)
+  const fiber = await mountLoadedProvider(ctx, settings)
+  try {
+    await fiber
+    await waitFor(() => ctx.llm.listProviders().length === 1)
+    assert.equal(projections, 1, 'warm creates one immutable generation')
+    const initialResolutions = resolveCredential.mock.callCount()
+    const batch = async () => Promise.all(Array.from({ length: 12 }, () => Promise.all([
+      ctx.llm.listModels(route), ctx.llm.resolveModelInfo(route, 'acme/reasoner'),
+    ])))
+    await batch()
+    assert.equal(resolveCredential.mock.callCount() - initialResolutions, 36,
+      '24 generation operations plus 12 PiAiAdapter list auth checks resolve current credentials')
+    assert.equal(projections, 1)
+    assert.equal(adapters.size, 1, 'the adapter WeakMap hits the same immutable generation')
+    assert.equal(calls.filter(call => call.url.endsWith('/models')).length, 1)
+
+    holdNextResolve = true
+    const inFlight = ctx.llm.resolveModelInfo(route, 'acme/reasoner')
+    await captured
+    const originalName = modelName
+    modelName = 'Refreshed model'
+    await catalog.refresh(route)
+    await batch()
+    assert.equal(projections, 2, 'refresh creates exactly one new projection')
+    assert.equal(adapters.size, 2)
+    assert.equal((await ctx.llm.resolveModelInfo(route, 'acme/reasoner')).name, modelName)
+    release()
+    assert.equal((await inFlight).name, originalName, 'an in-flight operation retains its captured old generation')
+
+    // A credential value change must be detected even without a notification.
+    await credentials.set('OPENROUTER_API_KEY', 'fixture-key-two')
+    await batch()
+    assert.equal(projections, 3)
+    assert.equal(adapters.size, 3)
+    assert.notEqual(sources[0].identity, sources.at(-1).identity)
+    assert.equal(calls.filter(call => call.url.endsWith('/models')).at(-1).authorization, 'Bearer fixture-key-two')
+    assert.ok(sources.every(source => source.provider === route))
+
+    // A notified epoch change invalidates even a same-value credential.
+    ctx.emit('credentials/reference-updated', 'OPENROUTER_API_KEY')
+    await waitFor(() => ctx.llm.listProviders().length === 1)
+    await batch()
+    assert.equal(projections, 4)
+    assert.equal(adapters.size, 4)
+    assert.deepEqual(ctx.llm.listProviders().map(provider => provider.id), [route])
+
+    // A configuration replacement must not reuse a profile with old limits/URL.
+    const entry = ctx.configEditor.entries()[0]
+    await ctx.configEditor.edit(entry, current => ({ ...current, instances: {
+      ...current.instances, primary: { ...current.instances.primary, baseURL: 'https://replacement.example/api/v1' },
+    } }))
+    await waitFor(() => ctx.llm.listProviders().length === 1)
+    await batch()
+    assert.equal(projections, 5)
+    assert.equal(adapters.size, 5)
+    assert.equal(calls.filter(call => call.url.endsWith('/models')).at(-1).url, 'https://replacement.example/api/v1/models')
+    assert.deepEqual(ctx.llm.listProviders().map(provider => provider.id), [route])
+    await credentials.unset('OPENROUTER_API_KEY')
+    await assert.rejects(ctx.llm.resolveModelInfo(route, 'acme/reasoner'), /no credential/u)
+    assert.equal(projections, 5, 'cached metadata never bypasses current credential resolution')
+  } finally {
+    release()
+    await fiber.dispose()
+    await ctx.fiber.dispose()
+    globalThis.fetch = originalFetch
   }
 })
 
@@ -245,6 +373,28 @@ test('keeps the provider family separate from a legacy configurable-provider dir
   await ctx.fiber.dispose()
 })
 
+async function mountLoadedProvider(ctx, settings) {
+  await ctx.plugin(Loader)
+  ctx.loader.internal = { version: 'v2', async import(pluginName) {
+    assert.equal(pluginName, name)
+    return { name, inject, Config, apply }
+  } }
+  let entry
+  ctx.provide('configEditor', {
+    entries: () => entry === undefined ? [] : [entry],
+    async edit(target, change) {
+      const next = change(settings.get(), {})
+      await settings.replace(next)
+      await target.update({ config: next })
+    },
+  })
+  const id = await ctx.loader.create({ name, config: settings.get() })
+  await ctx.loader.await()
+  entry = ctx.loader.store[id]
+  assert.ok(entry.fiber, 'real Loader activates the shipping provider plugin')
+  return entry.fiber
+}
+
 function mountProvider(ctx, settings) {
   const config = Config(settings.get())
   let ownerContext
@@ -320,7 +470,7 @@ function memoryCredentials(initial) {
   }
 }
 
-function memoryCatalog() {
+function memoryCatalog(onCommit = () => {}) {
   const entries = new Map()
   const snapshots = new Map()
   return {
@@ -337,7 +487,7 @@ function memoryCatalog() {
         entry.source = next
         current = undefined
       }
-      registration.current = () => current
+      registration.current = () => current === undefined ? undefined : { ...current }
       registration.cancelRefresh = () => {}
       return registration
     },
@@ -348,10 +498,11 @@ function memoryCatalog() {
       const payload = await source.load(new AbortController().signal)
       const snapshot = {
         ...source.project(payload),
-        status: 'ready', generation: 1, refreshedAt: 1, refreshing: false,
+        status: 'ready', generation: (snapshots.get(provider)?.generation ?? 0) + 1, refreshedAt: 1, refreshing: false,
       }
       snapshots.set(provider, snapshot)
-      entry.setCurrent({ generation: 1, payload })
+      onCommit(payload, source)
+      entry.setCurrent({ generation: snapshot.generation, payload })
       return snapshot
     },
     snapshot: provider => snapshots.get(provider),

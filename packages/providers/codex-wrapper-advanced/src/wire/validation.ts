@@ -9,6 +9,7 @@ import type {
   CodexWireLimitWindow,
   CodexWireJson,
   CodexWireModel,
+  CodexWireModelOption,
   CodexWireServiceInfo,
   CodexWireTurnLimits,
   CodexWireUsage,
@@ -136,6 +137,7 @@ function parseModel(value: unknown, index: number): CodexWireModel {
     && maxContextLength < defaultContextLength) {
     fail(`model catalog entry ${String(index)} max_context_length is below default_context_length`)
   }
+  const options = parseModelOptions(raw.model_options, `model catalog entry ${String(index)} model_options`)
   const description = optionalString(raw.description, `model catalog entry ${String(index)} description`)
   const defaultEffort = optionalString(reasoning.default, `model catalog entry ${String(index)} reasoning default`)
   return {
@@ -145,6 +147,7 @@ function parseModel(value: unknown, index: number): CodexWireModel {
     ...description === undefined ? {} : { description },
     hidden: boolean(raw.hidden, `model catalog entry ${String(index)} hidden`),
     inputModalities,
+    ...options === undefined ? {} : { options },
     ...defaultContextLength === undefined ? {} : { defaultContextLength },
     ...maxContextLength === undefined ? {} : { maxContextLength },
     reasoning: {
@@ -156,6 +159,35 @@ function parseModel(value: unknown, index: number): CodexWireModel {
       ),
     },
   }
+}
+
+function parseModelOptions(value: unknown, label: string): CodexWireModelOption[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0 || value.length > 16) fail(`${label} must be a nonempty array with at most 16 options`)
+  const optionIds = new Set<string>()
+  let combinations = 1
+  return value.map((candidate) => {
+    const option = record(candidate, label)
+    const id = nonEmptyString(option.id, `${label} id`)
+    if (optionIds.has(id)) fail(`${label} contains duplicate option id ${JSON.stringify(id)}`)
+    optionIds.add(id)
+    const name = nonEmptyString(option.name, `${label} name`)
+    const defaultValue = nonEmptyString(option.default_value, `${label} default_value`)
+    if (!Array.isArray(option.values) || option.values.length === 0) fail(`${label} values must be a nonempty array`)
+    combinations *= option.values.length
+    if (combinations > 256) fail(`${label} exceeds 256 combinations`)
+    const valueIds = new Set<string>()
+    const values = option.values.map((candidateValue) => {
+      const choice = record(candidateValue, `${label} value`)
+      const id = nonEmptyString(choice.id, `${label} value id`)
+      if (valueIds.has(id)) fail(`${label} contains duplicate value id ${JSON.stringify(id)}`)
+      valueIds.add(id)
+      const description = optionalString(choice.description, `${label} value description`)
+      return { id, name: nonEmptyString(choice.name, `${label} value name`), ...description === undefined ? {} : { description } }
+    })
+    if (!valueIds.has(defaultValue)) fail(`${label} default_value must name a listed value`)
+    return { id, name, defaultValue, values }
+  })
 }
 
 function parseUsage(value: unknown): CodexWireUsage {
@@ -251,7 +283,10 @@ function parseGroup(value: unknown, index: number): CodexWireLimitGroup {
 function optionalWindow(value: unknown, label: string): CodexWireLimitWindow | undefined {
   if (value === undefined || value === null) return undefined
   const raw = record(value, label)
-  const windowSeconds = optionalPositiveInteger(raw.window_seconds, `${label} window_seconds`)
+  // The wrapper can retain a zero duration alongside other quota facts. Omit only
+  // that unusable duration; it does not mean the window is absent or unlimited.
+  const windowSeconds = raw.window_seconds === 0 ? undefined
+    : optionalPositiveInteger(raw.window_seconds, `${label} window_seconds`)
   const resetsAt = optionalInteger(raw.resets_at, `${label} resets_at`)
   const resetsInSeconds = optionalInteger(raw.resets_in_seconds, `${label} resets_in_seconds`)
   return {

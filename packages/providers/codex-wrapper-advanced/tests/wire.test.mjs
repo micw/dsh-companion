@@ -137,6 +137,69 @@ test('retains optional usage and account values without inventing nulls', () => 
   })
 })
 
+// Synthetic wrapper-permitted metadata, not a capture of the historical failing frame.
+const zeroDurationLimits = {
+  account: {},
+  limits: { active_group: 'global', groups: [{
+    id: 'global', reached: true,
+    primary: { used_percent: 100, window_seconds: 0, resets_at: 1794379780, resets_in_seconds: 60 },
+    secondary: { used_percent: 0, window_seconds: 0, resets_at: 0, resets_in_seconds: 0 },
+  }] },
+}
+const normalizedZeroDurationLimits = {
+  account: {},
+  limits: { activeGroup: 'global', groups: [{
+    id: 'global', reached: true,
+    primary: { usedPercent: 100, resetsAt: 1794379780, resetsInSeconds: 60 },
+    secondary: { usedPercent: 0, resetsAt: 0, resetsInSeconds: 0 },
+  }] },
+}
+
+test('zero quota duration omits only the duration in usage and streamed observations', () => {
+  assert.deepEqual(parseCodexWireUsageReport(zeroDurationLimits), normalizedZeroDurationLimits)
+  assert.deepEqual(parseCodexWireEvent({ type: 'rate_limits', ...zeroDurationLimits }), {
+    type: 'rate_limits', value: normalizedZeroDurationLimits,
+  })
+  for (const reached of [true, false]) {
+    const limits = structuredClone(zeroDurationLimits)
+    limits.limits.groups[0].reached = reached
+    assert.equal(parseCodexWireUsageReport(limits).limits.groups[0].reached, reached)
+  }
+})
+
+test('zero quota duration cannot terminate an otherwise valid response stream', async () => {
+  const frames = [
+    { type: 'started', model: 'gpt-6.1-sol' },
+    { type: 'rate_limits', ...zeroDurationLimits },
+    { type: 'text_delta', text: 'Complete answer' },
+    { type: 'done', stop_reason: 'end_turn', usage: null },
+  ].map(event => `data: ${JSON.stringify(event)}\n\n`)
+  assert.deepEqual(await Array.fromAsync(parseCodexWireSse(byteStream(frames))), [
+    { type: 'started', model: 'gpt-6.1-sol' },
+    { type: 'rate_limits', value: normalizedZeroDurationLimits },
+    { type: 'text_delta', text: 'Complete answer' },
+    { type: 'done', stopReason: 'end_turn' },
+  ])
+})
+
+test('quota durations still reject malformed or negative values without relaxing model limits', () => {
+  for (const slot of ['primary', 'secondary']) {
+    for (const value of [-1, 0.5, '0', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      const limits = structuredClone(zeroDurationLimits)
+      limits.limits.groups[0][slot].window_seconds = value
+      assert.throws(() => parseCodexWireUsageReport(limits), error => error.code === 'PROTOCOL')
+      assert.throws(() => parseCodexWireEvent({ type: 'rate_limits', ...limits }), error => error.code === 'PROTOCOL')
+    }
+    for (const value of [undefined, null, 604800]) {
+      const limits = structuredClone(zeroDurationLimits)
+      limits.limits.groups[0][slot].window_seconds = value
+      assert.equal(parseCodexWireUsageReport(limits).limits.groups[0][slot].windowSeconds, value ?? undefined)
+    }
+  }
+  assert.throws(() => parseCodexWireCatalog({ models: [{ ...model, default_context_length: 0 }] }),
+    error => error.code === 'PROTOCOL')
+})
+
 test('preserves opaque reasoning replay and raw tool arguments', () => {
   const item = { type: 'reasoning', encrypted_content: 'opaque', nested: [1, true] }
   assert.deepEqual(parseCodexWireEvent({ type: 'reasoning', item, summary: ['first', 'second'] }), {

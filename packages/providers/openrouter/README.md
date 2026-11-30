@@ -33,6 +33,8 @@ The unpaginated default `/models` response is the catalog authority. Companion p
 
 An enabled instance publishes its route only after its credential and catalog generation validate. A failed refresh withdraws that route while leaving other OpenRouter instances unaffected.
 
+Each instance reuses one immutable pi-ai catalog projection and adapter for the current durable catalog generation, source credential identity, configuration epoch, and API root. Every metadata operation still resolves the current credential; the projection cache does not retain credential resolutions across operations. Refresh, credential/source replacement, configuration replacement, and disposal prevent reuse of obsolete projections. Operations that already captured a generation retain that immutable metadata.
+
 ## Data plane
 
 The package delegates request conversion, streaming, tools, reasoning, token usage, cancellation, retry semantics, and replay to DSH's public `PiAiAdapter`. It constructs a route-specific `ResolvedPiAiProviderProfile`, supplies inert pi-ai auth objects for request-key-only authentication, and wraps pi-ai's OpenRouter provider with model descriptors bound to the exact instance route and the immutable dynamic catalog generation. The wrapper observes the byte-identical SSE response while pi-ai consumes it, validates OpenRouter's terminal `usage.cost`, and associates that value with the same terminal SDK usage object for `PiAiAdapter`'s provider-owned accounting mapper.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import {
   DSH_ORIGIN,
@@ -56,6 +57,18 @@ test('high provider usage keeps readable text and uses a warning symbol instead 
   assert.doesNotMatch(style, /\.provider-usage-fill\.(?:warning|danger)/);
 });
 
+test('the credit balance groups digits and removes only insignificant decimal zeros', async () => {
+  const script = await readFile(new URL('../vscode/media/main.js', import.meta.url), 'utf8');
+  const source = script.match(/function formatCreditBalance\(balance\) \{[\s\S]*?\n\}/u)?.[0];
+  assert.ok(source);
+  const format = runInNewContext(`(${source})`);
+  assert.equal(format('62500.0000000000'), '62,500');
+  assert.equal(format('62500.125000'), '62,500.125');
+  assert.equal(format('-0.00100'), '-0.001');
+  assert.equal(format('9007199254740993.01'), '9,007,199,254,740,993.01');
+  assert.match(script, /Credit balance: \$\{formatCreditBalance\(credits\.balance\)\}/u);
+});
+
 test('an orphan Tool result does not create a shared transcript Turn placeholder', async () => {
   const { sharedTranscriptFixture } = await import('./shared-transcript-fixture.mjs');
   const f = sharedTranscriptFixture();
@@ -108,7 +121,7 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(script, /type: 'selectPermission'/);
   assert.match(script, /getElementById\('context-trigger'\)/);
   assert.match(script, /function renderModelPicker/);
-  assert.match(script, /function renderEffortMenu/);
+  assert.match(script, /function openModelOptions/);
   assert.match(script, /getElementById\('provider-settings-trigger'\)/);
   assert.match(script, /function openProviderSettings/);
   assert.match(script, /message\.type === 'openProviderSettings'[\s\S]*openProviderSettings\(\)/);
@@ -118,8 +131,8 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(script, /`\$\{found\.group\.name\} \/ \$\{found\.model\.name\}`/);
   assert.match(script, /send\.disabled = [^;]+!selectedModelEnabled\(\)/);
   assert.match(script, /modelTrigger\.dataset\.configure = modelCatalog\?\.routableProviders\.length === 0/);
-  assert.match(script, /if \(effort === undefined\) return 'Provider default'/);
-  assert.match(script, /const efforts = \[\s*\{ id: undefined, name: 'Provider default' \}/);
+  assert.match(script, /return name === undefined \? 'Provider default' : `\$\{name\} \(default\)`/);
+  assert.match(script, /const efforts = \[\s*\{ id: undefined, name: effortLabel\(model, undefined\) \}/);
   assert.doesNotMatch(script, /reasoningEffort \?\? model\.reasoning\.defaultEffort/);
   assert.match(script, /function renderContextMeter/);
   assert.match(script, /getElementById\('provider-usage-trigger'\)/);
@@ -223,7 +236,7 @@ test('the editor has output, process, persistent state, composer, send, and stop
   assert.match(style, /#permission-select \{/);
   assert.match(style, /#permission-select \{[\s\S]*appearance: none;[\s\S]*background: transparent/);
   assert.match(style, /#permission-control::after \{/);
-  assert.match(style, /#effort-menu \{/);
+  assert.match(style, /#model-options-popup \{/);
   assert.match(style, /#context-panel \{/);
   assert.match(style, /#provider-usage-panel \{/);
   assert.match(style, /#session-info-panel \{/);
@@ -706,6 +719,22 @@ test('the DSH model catalog preserves provider-owned effort metadata and order',
   assert.deepEqual(catalog.failures, [{ id: 'broken', name: 'Broken Provider', message: 'Unavailable' }]);
 });
 
+test('model catalog retains complete option tuples and rejects invalid route metadata', () => {
+  const options = [{ id: 'speed', name: 'Speed', defaultValue: 'normal', values: [{ id: 'normal', name: 'Normal' }, { id: 'fast', name: 'Fast' }] }];
+  const defaults = { model: 'plain', values: { speed: 'normal' } };
+  const fast = { model: 'fast-route', values: { speed: 'fast' } };
+  const parse = optionSelections => parseModelCatalog({
+    default: { provider: 'p', model: 'plain' }, routableProviders: ['p'], failures: [],
+    groups: [{ id: 'p', name: 'Provider', models: [{ id: 'plain', name: 'Plain', options, optionSelections }] }],
+  });
+  const model = parse([defaults, fast]).groups[0].models[0];
+  assert.deepEqual(model.options, options);
+  assert.deepEqual(model.optionSelections, [defaults, fast]);
+  for (const selections of [[fast], [defaults, fast, fast], [defaults, { ...fast, values: { speed: 'unknown' } }]]) {
+    assert.throws(() => parse(selections), /invalid model option metadata/);
+  }
+});
+
 test('permission projections retain the DSH-owned options and current preset', () => {
   assert.deepEqual(parsePermissionSelection({
     options: [
@@ -978,6 +1007,34 @@ test('model selection immediately replaces stale request capacity from the DSH c
   assert.deepEqual(contextPressureForModel(
     pressure, { provider: 'alpha', model: 'unknown' }, catalog,
   ), { pressureTokens: 25_000, projectedTokens: 30_000 });
+});
+
+test('context capacity follows the exact restored or newly selected option route', () => {
+  const base = { provider: 'codex', model: 'gpt-6.2-sol' };
+  const long = { ...base, model: 'sol-fast-long' };
+  const model = {
+    id: base.model, name: 'Sol', context: { contextWindow: 500_000 },
+    options: [
+      { id: 'speed', name: 'Speed', defaultValue: 'standard', values: [{ id: 'standard', name: 'Standard' }, { id: 'fast', name: 'Fast' }] },
+      { id: 'context', name: 'Context', defaultValue: 'standard', values: [{ id: 'standard', name: 'Standard' }, { id: 'long', name: 'Long' }] },
+    ],
+    optionSelections: [
+      { model: base.model, values: { speed: 'standard', context: 'standard' } },
+      { model: long.model, values: { speed: 'fast', context: 'long' }, context: { contextWindow: 872_000 } },
+    ],
+  };
+  const parse = (entry) => parseModelCatalog({ default: base, routableProviders: ['codex'],
+    groups: [{ id: 'codex', name: 'Codex', models: [entry] }], failures: [] });
+  const pressure = { projectedTokens: 590_000, contextWindow: 500_000 };
+  const catalog = parse(model);
+  assert.deepEqual(contextPressureForModel(undefined, long, catalog), { contextWindow: 872_000 });
+  const updated = contextPressureForModel(pressure, long, catalog);
+  assert.deepEqual(updated, { projectedTokens: 590_000, contextWindow: 872_000 });
+  assert.deepEqual(contextPressureForModel(updated, base, catalog), pressure);
+  const [standard, { context: _omitted, ...olderRoute }] = model.optionSelections;
+  assert.deepEqual(contextPressureForModel(pressure, long, parse({ ...model, optionSelections: [standard, olderRoute] })),
+    { projectedTokens: 590_000 });
+  assert.throws(() => parse({ ...model, optionSelections: [standard, { ...olderRoute, context: { contextWindow: 0 } }] }), /contextWindow/);
 });
 
 test('durable compaction events project running, summary, and completed session activity', () => {

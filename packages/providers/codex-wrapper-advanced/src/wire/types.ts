@@ -9,6 +9,17 @@ export type CodexWireJson =
   | readonly CodexWireJson[]
   | { readonly [key: string]: CodexWireJson }
 
+/** One independent selector advertised by `/wire/v1/models`. */
+export interface CodexWireModelOption {
+  readonly id: string
+  readonly name: string
+  readonly defaultValue: string
+  readonly values: readonly { readonly id: string; readonly name: string; readonly description?: string }[]
+}
+
+/** Model option selections accepted by `/wire/v1/responses`. */
+export type CodexWireModelOptions = Readonly<Record<string, string>>
+
 /** One model returned by `/wire/v1/models`. */
 export interface CodexWireModel {
   /** Stable catalog identity selected by a DSH caller. */
@@ -27,6 +38,8 @@ export interface CodexWireModel {
   readonly defaultContextLength?: number
   /** Largest context budget the wrapper reports as usable. */
   readonly maxContextLength?: number
+  /** Independent selectors provided by newer wrappers. */
+  readonly options?: readonly CodexWireModelOption[]
   /** Model-specific reasoning controls. */
   readonly reasoning: {
     readonly levels: readonly string[]
@@ -109,6 +122,7 @@ export interface CodexWireRequest {
   readonly instructions?: string
   readonly tools: readonly unknown[]
   readonly effort?: string
+  readonly model_options?: CodexWireModelOptions
   readonly parallel_tool_calls: boolean
   readonly store: false
   readonly session_id?: string

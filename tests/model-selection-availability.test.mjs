@@ -33,7 +33,7 @@ function fixture({ initialCatalog = catalog, initialSelection = catalog.default,
     function applySharedTranscriptMessage() {return false;}
     function renderProviderUsage() {} function renderModelPicker() {} function closeModelPicker() {}
     function renderSendAction() {} function renderImageTray() {} function renderImageError() {} function hasWaitingQueue() {return false;}
-    ${['isRecord', 'isModelSelection', 'isModelCatalog', 'findCatalogModel', 'effortLabel', 'selectedModelEnabled',
+    ${['isRecord', 'isModelSelection', 'isModelCatalog', 'isModelOptionMetadata', 'findCatalogModel', 'optionRoute', 'modelModifiers', 'effortLabel', 'selectedModelEnabled',
       'selectedModelAcceptsImages', 'renderModelTrigger', 'updateInputAvailability', 'submitModelSelection', 'applyHostMessage'].map(sourceFunction).join('\n')}
     updateInputAvailability(); renderModelTrigger();
     fixture.deliver = message => applyHostMessage(message);

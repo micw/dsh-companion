@@ -1,3 +1,9 @@
+interface PickerOptionGroup {
+  id: string;
+  name: string;
+  values: { id: string; name: string; selected: boolean; disabled: boolean; choose: () => void }[];
+}
+
 export interface ModelPickerHost {
   trigger: HTMLButtonElement;
   panel: HTMLElement;
@@ -6,11 +12,15 @@ export interface ModelPickerHost {
   search: HTMLInputElement;
 }
 
-/** A projection of native controls; never stores canonical or draft selections. */
+/** Projects the native controls and option actions without owning a selection. */
 export class ModelPicker {
   private notice: HTMLElement;
+  private modelOptions: HTMLElement;
+  private groups: PickerOptionGroup[] = [];
   constructor(private host: ModelPickerHost, private model: HTMLSelectElement, private effort: HTMLSelectElement) {
     const { trigger, panel, choices, efforts, search } = host;
+    this.modelOptions = panel.ownerDocument.createElement('div');
+    efforts.after(this.modelOptions);
     this.notice = panel.ownerDocument.createElement('p');
     this.notice.className = 'model-draft-notice';
     this.notice.setAttribute('role', 'status');
@@ -25,7 +35,10 @@ export class ModelPicker {
       if (!panel.hidden && target && !event.composedPath().includes(panel) && !event.composedPath().includes(trigger) && !panel.contains(target) && !trigger.contains(target)) this.close();
     });
     panel.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); this.close(); } });
-    for (const container of [choices, efforts]) container.addEventListener('keydown', event => {
+    for (const container of [choices, efforts]) this.bindKeyboard(container);
+  }
+  private bindKeyboard(container: HTMLElement) {
+    container.addEventListener('keydown', event => {
       if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
       const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
       const index = buttons.indexOf(event.target as HTMLButtonElement);
@@ -41,11 +54,12 @@ export class ModelPicker {
     this.host.trigger.setAttribute('aria-expanded', 'false');
     this.host.trigger.focus();
   }
-  sync(current: string, status: string, dirty: boolean) {
+  sync(current: string, status: string, dirty: boolean, groups: PickerOptionGroup[]) {
+    this.groups = groups;
     this.host.trigger.textContent = current;
     this.host.trigger.title = `${current}\n${status}`;
     this.host.trigger.disabled = this.model.disabled;
-    this.notice.textContent = dirty ? 'Draft selection — press Apply to use this model and effort.' : '';
+    this.notice.textContent = dirty ? 'Draft selection — press Apply to use this selection.' : '';
     this.notice.hidden = !dirty;
     this.renderOptions();
   }
@@ -69,6 +83,23 @@ export class ModelPicker {
     }
     if (!choices.childElementCount) { const empty = doc.createElement('p'); empty.textContent = 'No matching models'; choices.append(empty); }
     for (const option of Array.from(this.effort.options)) efforts.append(this.button(option, this.effort, 'effort-option', `effort-${option.value}`));
+    this.modelOptions.replaceChildren();
+    for (const option of this.groups) {
+      const group = doc.createElement('div'); group.className = 'model-setting';
+      group.setAttribute('role', 'group'); group.setAttribute('aria-label', option.name);
+      const title = doc.createElement('h3'); title.className = 'model-provider'; title.textContent = option.name;
+      group.append(title);
+      for (const value of option.values) {
+        const button = doc.createElement('button'); button.type = 'button'; button.className = 'effort-option';
+        button.textContent = value.name; button.disabled = value.disabled;
+        button.dataset.modelPickerKey = JSON.stringify([option.id, value.id]);
+        button.setAttribute('aria-pressed', String(value.selected));
+        button.onclick = value.choose;
+        group.append(button);
+      }
+      this.bindKeyboard(group);
+      this.modelOptions.append(group);
+    }
     if (focusKey) for (const button of Array.from(this.host.panel.querySelectorAll<HTMLButtonElement>('button[data-model-picker-key]'))) if (button.dataset.modelPickerKey === focusKey && !button.disabled) button.focus();
   }
   private button(option: HTMLOptionElement, select: HTMLSelectElement, className: string, key: string) {

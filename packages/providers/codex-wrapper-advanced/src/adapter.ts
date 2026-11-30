@@ -58,8 +58,17 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     this.assertProvider(provider)
-    return (await this.options.generation()).catalog.listModels()
-      .filter(model => this.enabled(provider, model.id))
+    const { catalog } = await this.options.generation()
+    return catalog.listModels()
+      .filter(model => this.enabled(provider, catalog.policyModel(model.id)))
+      .map((model) => {
+        // A separately enabled legacy Long choice remains discoverable without its base.
+        if (model.catalogHidden && !this.enabled(provider, catalog.baseModel(model.id))) {
+          const { catalogHidden: _, ...standalone } = model
+          return standalone
+        }
+        return model
+      })
   }
 
   override async resolveModel(
@@ -68,8 +77,9 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
     this.assertProvider(provider)
-    this.assertModelEnabled(provider, model)
-    return (await this.options.generation(signal)).catalog.resolveModel(model)
+    const { catalog } = await this.options.generation(signal)
+    this.assertModelEnabled(provider, catalog.policyModel(model))
+    return catalog.resolveModel(model)
   }
 
   override async prepareCall(
@@ -78,8 +88,8 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
     signal?: AbortSignal,
   ): Promise<PreparedAdapterCall> {
     this.assertProvider(provider)
-    this.assertModelEnabled(provider, model)
     const generation = await this.options.generation(signal)
+    this.assertModelEnabled(provider, generation.catalog.policyModel(model))
     return {
       model: generation.catalog.resolveModel(model),
       stream: request => this.streamWithGeneration(request, generation),
@@ -88,8 +98,8 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
 
   override async * stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
     this.assertProvider(request.provider)
-    this.assertModelEnabled(request.provider, request.model)
     const generation = await this.options.generation(request.signal)
+    this.assertModelEnabled(request.provider, generation.catalog.policyModel(request.model))
     yield* this.streamWithGeneration(request, generation)
   }
 
@@ -98,8 +108,10 @@ export class CodexWrapperAdvancedAdapter extends LlmAdapter {
     generation: CodexAdapterGeneration,
   ): AsyncIterable<StreamChunk> {
     this.assertProvider(request.provider)
+    const modelOptions = generation.catalog.wireOptions(request.model)
     const wireRequest = await serializeCodexWireRequest(request, {
       wireModel: generation.catalog.wireModel(request.model),
+      ...modelOptions === undefined ? {} : { modelOptions },
       imageUrl: this.options.imageUrl,
     })
     const events = await generation.client.responses(wireRequest, request.signal)

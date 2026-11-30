@@ -1269,7 +1269,7 @@ function editorHtml(
             </button>
           </div>
           <div id="model-list"></div>
-          <div id="effort-menu" role="menu" aria-label="Choose reasoning effort" hidden></div>
+          <div id="model-options-popup" role="dialog" aria-label="Model options" hidden></div>
         </div>
       </div>
       <div id="permission-control" hidden>

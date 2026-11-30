@@ -198,6 +198,14 @@ class OpenRouterInstanceRuntime {
   private catalogRegistration: CompanionProviderCatalogRegistration<OpenRouterCatalog> | undefined
   private accountRegistration: CompanionProviderAccountRegistration | undefined
   private sourceIdentityValue: string | undefined
+  private cachedGeneration: {
+    readonly epoch: number
+    readonly identity: string
+    readonly generation: number
+    readonly payload: OpenRouterCatalog
+    readonly baseURL: string
+    readonly value: OpenRouterCatalogGeneration
+  } | undefined
   private generationQueue: Promise<void> = Promise.resolve()
   private epoch = 0
   private disposed = false
@@ -274,35 +282,58 @@ class OpenRouterInstanceRuntime {
   }
 
   private async resolveClient(): Promise<{ readonly apiKey: string; readonly client: OpenRouterClient; readonly identity: string }> {
-    if (!this.config.enabled) throw new LlmError('OpenRouter provider is disabled', 'NO_ADAPTER')
-    const credential = await this.ctx.credentials.resolve(this.config.apiKeyEnv)
+    const config = this.config
+    if (!config.enabled) throw new LlmError('OpenRouter provider is disabled', 'NO_ADAPTER')
+    const credential = await this.ctx.credentials.resolve(config.apiKeyEnv)
     if (credential === undefined) {
-      throw new LlmError(`OpenRouter has no credential for ${this.config.apiKeyEnv}`, 'MISSING_CREDENTIAL')
+      throw new LlmError(`OpenRouter has no credential for ${config.apiKeyEnv}`, 'MISSING_CREDENTIAL')
     }
-    const apiKey = assertUsableApiKey(credential.value, 'provider-openrouter', this.config.apiKeyEnv)
+    const apiKey = assertUsableApiKey(credential.value, 'provider-openrouter', config.apiKeyEnv)
     return {
       apiKey,
-      client: new OpenRouterClient({ baseURL: this.config.baseURL, apiKey }),
-      identity: sourceIdentity(this.config.baseURL, apiKey),
+      client: new OpenRouterClient({ baseURL: config.baseURL, apiKey }),
+      identity: sourceIdentity(config.baseURL, apiKey),
     }
   }
 
   private async resolveGeneration(signal?: AbortSignal): Promise<OpenRouterCatalogGeneration> {
-    signal?.throwIfAborted()
-    const { client, identity } = await this.resolveClient()
-    signal?.throwIfAborted()
-    this.ensureSources(identity, client)
-    let catalog = this.catalogRegistration?.current()
-    if (catalog === undefined) {
-      await this.ctx.companionProviderCatalog.refresh(this.config.provider)
-      catalog = this.catalogRegistration?.current()
+    while (true) {
+      signal?.throwIfAborted()
+      if (this.disposed) throw new LlmError('OpenRouter provider was disposed', 'NO_ADAPTER')
+      const epoch = this.epoch
+      const config = this.config
+      // Resolve current credentials for every operation, including cache hits. The
+      // cache owns only immutable metadata, never an API key or credential result.
+      const { client, identity } = await this.resolveClient()
+      signal?.throwIfAborted()
+      if (epoch !== this.epoch) continue
+      this.ensureSources(identity, client)
+      const registration = this.catalogRegistration
+      let catalog = registration?.current()
+      if (catalog === undefined) {
+        await this.ctx.companionProviderCatalog.refresh(config.provider)
+        signal?.throwIfAborted()
+        if (epoch !== this.epoch) continue
+        catalog = registration?.current()
+      }
+      if (catalog === undefined) throw new LlmError('OpenRouter catalog refresh produced no generation', 'INVALID_CATALOG')
+      const cached = this.cachedGeneration
+      // current() returns a fresh wrapper; use the durable generation and payload,
+      // scoped to this source/epoch, rather than that wrapper's object identity.
+      if (cached !== undefined && cached.epoch === epoch && cached.identity === identity
+        && cached.generation === catalog.generation && cached.payload === catalog.payload
+        && cached.baseURL === config.baseURL) return cached.value
+      const value = new OpenRouterCatalogGeneration(catalog.payload, config.provider, config.baseURL)
+      this.cachedGeneration = {
+        epoch, identity, generation: catalog.generation, payload: catalog.payload, baseURL: config.baseURL, value,
+      }
+      return value
     }
-    if (catalog === undefined) throw new LlmError('OpenRouter catalog refresh produced no generation', 'INVALID_CATALOG')
-    return new OpenRouterCatalogGeneration(catalog.payload, this.config.provider, this.config.baseURL)
   }
 
   private ensureSources(identity: string, client: OpenRouterClient): void {
     if (this.sourceIdentityValue === identity) return
+    this.cachedGeneration = undefined
     const catalog = catalogSource(this.config.provider, identity, client)
     const account = accountSource(this.config.provider, identity, client)
     if (this.catalogRegistration === undefined) this.catalogRegistration = this.ctx.companionProviderCatalog.register(catalog)
@@ -313,6 +344,7 @@ class OpenRouterInstanceRuntime {
   }
 
   private disposeSources(): void {
+    this.cachedGeneration = undefined
     this.catalogRegistration?.cancelRefresh()
     this.accountRegistration?.cancelRefresh()
     this.catalogRegistration?.()

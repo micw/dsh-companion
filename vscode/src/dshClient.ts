@@ -161,6 +161,12 @@ export interface DshModelCatalog {
       readonly description?: string;
       readonly inputModalities?: readonly ('text' | 'image')[];
       readonly context?: { readonly contextWindow: number };
+      readonly options?: readonly { readonly id: string; readonly name: string; readonly defaultValue: string; readonly values: readonly { readonly id: string; readonly name: string }[] }[];
+      readonly optionSelections?: readonly {
+        readonly model: string;
+        readonly values: Readonly<Record<string, string>>;
+        readonly context?: { readonly contextWindow: number };
+      }[];
       readonly reasoning?: {
         readonly efforts: readonly { readonly id: string; readonly name: string; readonly description?: string }[];
         readonly defaultEffort?: string;
@@ -881,9 +887,10 @@ export function contextPressureForModel(
   selection: DshModelSelection,
   catalog: DshModelCatalog,
 ): DshContextPressure | undefined {
-  const model = catalog.groups.find((group) => group.id === selection.provider)
-    ?.models.find((candidate) => candidate.id === selection.model);
-  const contextWindow = model?.context?.contextWindow;
+  const model = catalogModel(catalog.groups.find((group) => group.id === selection.provider), selection.model);
+  const optionRoute = model?.optionSelections?.find(route => route.model === selection.model);
+  const contextWindow = optionRoute?.context?.contextWindow
+    ?? (model?.id === selection.model ? model?.context?.contextWindow : undefined);
   if (contextWindow === undefined) {
     if (pressure === undefined) return undefined;
     const { contextWindow: _stale, ...withoutContextWindow } = pressure;
@@ -2172,7 +2179,7 @@ export class DshClient {
   private validateModelSelection(selection: DshModelSelection): void {
     if (this.modelCatalogValue === undefined) throw new Error('Models are still loading');
     const group = this.modelCatalogValue.groups.find(candidate => candidate.id === selection.provider);
-    const model = group?.models.find(candidate => candidate.id === selection.model);
+    const model = catalogModel(group, selection.model);
     if (group === undefined || model === undefined
       || !this.modelCatalogValue.routableProviders.includes(selection.provider)
       || (selection.reasoningEffort !== undefined
@@ -3334,7 +3341,15 @@ function parseModelSelection(value: unknown): DshModelSelection {
   };
 }
 
-function parseCatalogModel(value: unknown): DshModelCatalog['groups'][number]['models'][number] {
+type CatalogGroup = DshModelCatalog['groups'][number];
+type CatalogModel = CatalogGroup['models'][number];
+
+function catalogModel(group: CatalogGroup | undefined, model: string): CatalogModel | undefined {
+  return group?.models.find(candidate => candidate.id === model)
+    ?? group?.models.find(candidate => candidate.optionSelections?.some(selection => selection.model === model));
+}
+
+function parseCatalogModel(value: unknown): CatalogModel {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string'
     || (value.description !== undefined && typeof value.description !== 'string')) {
     throw new Error('DSH returned an invalid model catalog entry');
@@ -3384,7 +3399,46 @@ function parseCatalogModel(value: unknown): DshModelCatalog['groups'][number]['m
     ...(inputModalities === undefined ? {} : { inputModalities }),
     ...(context === undefined ? {} : { context }),
     ...(reasoning === undefined ? {} : { reasoning }),
+    ...parseCatalogOptions(value.options, value.optionSelections),
   };
+}
+
+function parseCatalogOptions(rawOptions: unknown, rawSelections: unknown): Pick<CatalogModel, 'options' | 'optionSelections'> {
+  if (rawOptions === undefined && rawSelections === undefined) return {};
+  const invalid = () => new Error('DSH returned invalid model option metadata');
+  if (!Array.isArray(rawOptions) || !rawOptions.length || !Array.isArray(rawSelections)) throw invalid();
+  const options = rawOptions.map((option: unknown) => {
+    if (!isRecord(option) || !Array.isArray(option.values)) throw invalid();
+    const values = option.values.map((value: unknown) => {
+      if (!isRecord(value)) throw invalid();
+      return { id: requireString(value.id), name: requireString(value.name) };
+    });
+    const defaultValue = requireString(option.defaultValue);
+    if (new Set(values.map(value => value.id)).size !== values.length
+      || !values.some(value => value.id === defaultValue)) throw invalid();
+    return { id: requireString(option.id), name: requireString(option.name), defaultValue, values };
+  });
+  if (new Set(options.map(option => option.id)).size !== options.length) throw invalid();
+  const tuples = new Set<string>();
+  const models = new Set<string>();
+  const optionSelections = rawSelections.map((selection: unknown) => {
+    if (!isRecord(selection) || !isRecord(selection.values)) throw invalid();
+    const model = requireString(selection.model);
+    const values = Object.fromEntries(Object.entries(selection.values).map(([id, value]) => [id, requireString(value)]));
+    if (Object.keys(values).length !== options.length || options.some(option =>
+      !Object.hasOwn(values, option.id) || !option.values.some(value => value.id === values[option.id]))) throw invalid();
+    const tuple = JSON.stringify(options.map(option => values[option.id]));
+    if (tuples.has(tuple) || models.has(model)) throw invalid();
+    tuples.add(tuple);
+    models.add(model);
+    if (selection.context === undefined) return { model, values };
+    if (!isRecord(selection.context)) throw invalid();
+    const contextWindow = optionalCount(selection.context.contextWindow, 'option contextWindow', true);
+    if (contextWindow === undefined) throw invalid();
+    return { model, values, context: { contextWindow } };
+  });
+  if (!tuples.has(JSON.stringify(options.map(option => option.defaultValue)))) throw invalid();
+  return { options, optionSelections };
 }
 
 function requireString(value: unknown): string {
