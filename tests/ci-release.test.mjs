@@ -442,11 +442,13 @@ test('downloaded publication assets must match commit, channel, exact inventory 
 
 test('DSH build cache selects generated outputs, never dependencies, patch source or private state', () => {
   for (const path of ['packages/core/agent/lib/index.js', 'apps/web/dist/index.html', 'lib/tsconfig.host.tsbuildinfo',
-    'packages/core/agent/.tsbuildinfo', '.dsh-build/client-build-environment.json', 'native/system/packages/linux-x64/bin/glibc/system.node']) {
+    'packages/core/agent/.tsbuildinfo', '.dsh-build/client-build-environment.json', 'native/system/packages/linux-x64/bin/glibc/system.node',
+    'apps/cli/docs/agent-lifecycle.md', 'apps/cli/docs/upgrade-guide/README.md', 'apps/cli/docs/assets/diagram.svg']) {
     assert.equal(allowedBuildOutput(path), true, path);
   }
   for (const path of ['../escape.tsbuildinfo', '/absolute/lib/index.js', 'node_modules/lib/index.js',
-    'packages/core/agent/src/index.ts', '.env', '.dev/runtime.json', 'lib/../escape', 'lib/.env.secret', 'lib/node_modules/secret']) {
+    'packages/core/agent/src/index.ts', 'apps/cli/docs/tool.js', 'apps/cli/docs/.env.json', 'apps/cli/docs/.dev/state.json',
+    'apps/cli/docs/../private.md', 'apps/desktop/docs/guide.md', '.env', '.dev/runtime.json', 'lib/../escape', 'lib/.env.secret', 'lib/node_modules/secret']) {
     assert.equal(allowedBuildOutput(path), false, path);
   }
 });

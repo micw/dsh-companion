@@ -12,6 +12,8 @@ export function allowedBuildOutput(path) {
       || ['node_modules', '.git', '.dev'].includes(part) || part === '.env' || part.startsWith('.env.'))) return false;
   return /^(?:lib\/|vendor\/[^/]+\/lib\/|packages\/[^/]+\/[^/]+\/lib\/|apps\/[^/]+\/lib\/|apps\/web\/dist\/|native\/system\/packages\/[^/]+\/(?:lib|bin)\/)/.test(path)
     || /(?:^|\/)(?:[^/]*\.tsbuildinfo|\.tsbuildinfo)$/.test(path)
+    // The pinned CLI build stages published documentation, assets and an upgrade guide index.
+    || /^apps\/cli\/docs\/.+\.(?:md|yaml|json|png|svg)$/u.test(path)
     || path === '.dsh-build/client-build-environment.json';
 }
 
