@@ -1,6 +1,7 @@
 /** Platform-neutral mount of Companion provider Remote contributions. */
 
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
+import preferencesRemote from '@dsh-companion/model-preferences/remote'
 import accountRemote from '@dsh-companion/provider-account/remote'
 import catalogRemote from '@dsh-companion/provider-catalog/remote'
 import sessionDiscoveryRemote from '@dsh-companion/session-discovery/remote'
@@ -15,7 +16,7 @@ export async function mountCompanionProviderRemotes(
 ): Promise<() => Promise<void>> {
   const disposers: Array<() => Promise<void>> = []
   try {
-    for (const contribution of [catalogRemote, accountRemote, sessionTitleRemote, sessionDiscoveryRemote, searchRemote, remoteAccessRemote, imageRemote]) {
+    for (const contribution of [catalogRemote, accountRemote, preferencesRemote, sessionTitleRemote, sessionDiscoveryRemote, searchRemote, remoteAccessRemote, imageRemote]) {
       disposers.push(await remote.$mount(contribution))
     }
   } catch (error: unknown) {

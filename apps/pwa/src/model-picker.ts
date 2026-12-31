@@ -14,13 +14,17 @@ export interface ModelPickerHost {
 
 /** Projects the native controls and option actions without owning a selection. */
 export class ModelPicker {
+  private reset: HTMLButtonElement;
   private notice: HTMLElement;
   private modelOptions: HTMLElement;
   private groups: PickerOptionGroup[] = [];
-  constructor(private host: ModelPickerHost, private model: HTMLSelectElement, private effort: HTMLSelectElement) {
+  constructor(private host: ModelPickerHost, private model: HTMLSelectElement, private effort: HTMLSelectElement, resetDraft: () => void) {
     const { trigger, panel, choices, efforts, search } = host;
     this.modelOptions = panel.ownerDocument.createElement('div');
-    efforts.after(this.modelOptions);
+    this.reset = panel.ownerDocument.createElement('button');
+    this.reset.type = 'button'; this.reset.className = 'effort-option'; this.reset.textContent = 'Reset to defaults';
+    this.reset.onclick = resetDraft;
+    efforts.after(this.modelOptions, this.reset);
     this.notice = panel.ownerDocument.createElement('p');
     this.notice.className = 'model-draft-notice';
     this.notice.setAttribute('role', 'status');
@@ -54,8 +58,9 @@ export class ModelPicker {
     this.host.trigger.setAttribute('aria-expanded', 'false');
     this.host.trigger.focus();
   }
-  sync(current: string, status: string, dirty: boolean, groups: PickerOptionGroup[]) {
+  sync(current: string, status: string, dirty: boolean, canReset: boolean, groups: PickerOptionGroup[]) {
     this.groups = groups;
+    this.reset.disabled = this.model.disabled || !canReset;
     this.host.trigger.textContent = current;
     this.host.trigger.title = `${current}\n${status}`;
     this.host.trigger.disabled = this.model.disabled;

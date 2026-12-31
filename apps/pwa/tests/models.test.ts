@@ -150,6 +150,67 @@ test('option metadata must describe unique, complete, valid combinations includi
   ]) assert.throws(() => parseCatalog(optionCatalog({ ...configurable, optionSelections })));
 });
 
+const preference = { model: 'a:fast:json', reasoningEffort: 'high' };
+const remembered = { ...catalog, groups: [
+  { id: 'p', name: 'Provider', models: [{ ...configurable, preference }] },
+  { id: 'q', name: 'Other', models: [{ ...configurable, preference }] },
+], routableProviders: ['p', 'q'] };
+
+test('preferences are detached and limited to exact routes and supported efforts of their own model', () => {
+  const raw = { ...preference, provider: 'untrusted' };
+  const parsed = parseCatalog(optionCatalog({ ...configurable, preference: raw }));
+  raw.model = 'changed';
+  assert.deepEqual(parsed.groups[0].models[0].preference, preference);
+  for (const invalid of [null, [], {}, { model: 'other' }, { model: 'a:unknown' }, { model: 'a', reasoningEffort: 'unknown' }, { model: 'a', reasoningEffort: 1 }]) {
+    assert.throws(() => parseCatalog(optionCatalog({ ...configurable, preference: invalid })));
+  }
+  assert.throws(() => parseCatalog(optionCatalog({ id: 'a', name: 'A', preference })));
+  assert.throws(() => parseCatalog(optionCatalog({ id: 'a', name: 'A', preference: { model: 'a', reasoningEffort: 'high' } })));
+  const f = fixture(); f.ready(); f.event('modelCatalog', optionCatalog({ ...configurable, preference: { model: 'bad' } }));
+  assert.equal(f.model.disabled, true); assert.match(f.label.textContent!, /Invalid model metadata/);
+});
+
+test('remembered modifiers seed other rows while canonical selection wins on restore and reselection', async () => {
+  const calls: unknown[] = [];
+  const f = fixture(async v => { calls.push(v); return { accepted: true }; }, true);
+  f.ui.reset(); f.event('modelCatalog', remembered); f.event('modelSelection', { ...canonical, model: 'a:fast' }); f.ready();
+  f.host.trigger.click();
+  const rows = () => f.host.choices.querySelectorAll('button');
+  const format = () => f.host.panel.querySelector('[aria-label=Format] [aria-pressed=true]')?.textContent;
+  assert.equal(rows()[0].textContent, 'A · <b>Fast</b>');
+  assert.equal(rows()[1].textContent, 'A · High · <b>Fast</b> · JSON');
+  assert.equal(f.host.panel.querySelector('b'), null);
+  rows()[1].click(); assert.equal(f.effort.value, 'high'); assert.equal(format(), 'JSON');
+  assert.equal(f.host.trigger.textContent, 'Provider / A · <b>Fast</b>');
+  rows()[0].click(); assert.equal(f.effort.value, ''); assert.equal(format(), 'Text'); assert.equal(f.apply.disabled, true);
+  rows()[1].click(); assert.deepEqual(calls, []); f.apply.click(); await tick();
+  const selected = { provider: 'q', ...preference };
+  assert.deepEqual(calls, [selected]);
+  f.event('modelSelection', selected); assert.equal(f.host.trigger.textContent, 'Other / A · High · <b>Fast</b> · JSON');
+  assert.equal(f.doc.defaultView!.localStorage.length, 0);
+});
+
+test('reset edits only the draft; default Apply omits effort and survives catalog refresh while pending', async () => {
+  const calls: unknown[] = [];
+  const f = fixture(async v => { calls.push(v); return { accepted: true }; }, true);
+  f.ready(); f.event('modelCatalog', remembered); f.host.trigger.click();
+  const reset = Array.from(f.host.panel.querySelectorAll('button')).find(b => b.textContent === 'Reset to defaults')!;
+  assert.equal(reset.disabled, true);
+  f.host.choices.querySelectorAll('button')[1].click();
+  f.event('running', true); assert.equal(reset.disabled, true); f.event('running', false);
+  reset.click(); assert.equal(f.effort.value, ''); assert.equal(reset.disabled, true);
+  assert.equal(f.host.panel.querySelector('[aria-label=Mode] [aria-pressed=true]')?.textContent, 'Standard');
+  assert.equal(f.host.trigger.textContent, 'Provider / A'); assert.deepEqual(calls, []);
+  f.apply.click(); await tick();
+  const selected = { provider: 'q', model: 'a' };
+  assert.deepEqual(calls, [selected]);
+  f.event('modelCatalog', remembered);
+  assert.equal(f.model.value, '1'); assert.equal(f.effort.value, ''); assert.equal(f.model.disabled, true);
+  assert.match(f.label.textContent!, /Waiting/); assert.equal(f.host.panel.hidden, false);
+  f.event('modelSelection', selected); assert.equal(f.host.panel.hidden, true);
+  assert.equal(f.host.trigger.textContent, 'Other / A'); assert.equal(f.apply.disabled, true);
+});
+
 test('generic model options compose with reasoning, submit only the existing model ID and restore from canonical state', async () => {
   const calls: unknown[] = [];
   const f = fixture(async v => { calls.push(v); return { accepted: true }; }, true);

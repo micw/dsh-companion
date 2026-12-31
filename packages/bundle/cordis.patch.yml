@@ -44,6 +44,9 @@
     - id: dsh-companion-image-generation
       name: '@dsh-companion/image-generation'
 
+    - id: dsh-companion-model-preferences
+      name: '@dsh-companion/model-preferences'
+
     - id: dsh-companion-provider-catalog
       name: '@dsh-companion/provider-catalog'
 

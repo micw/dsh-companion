@@ -159,6 +159,7 @@ export interface DshModelCatalog {
       readonly id: string;
       readonly name: string;
       readonly description?: string;
+      readonly preference?: { readonly model: string; readonly reasoningEffort?: string };
       readonly inputModalities?: readonly ('text' | 'image')[];
       readonly context?: { readonly contextWindow: number };
       readonly options?: readonly { readonly id: string; readonly name: string; readonly defaultValue: string; readonly values: readonly { readonly id: string; readonly name: string }[] }[];
@@ -1248,6 +1249,21 @@ export class DshClient {
     return DshClient.connectCanonical(cookie, cwd, sink, restoredSessionId, clientModule, origin, previewAtSeq);
   }
 
+  private static async loadModelCatalog(graph: CanonicalClientGraph): Promise<DshModelCatalog> {
+    const [result, preferences] = await Promise.all([
+      callCanonicalRemote(graph, 'session', 'modelCatalog'),
+      callCanonicalRemote(graph, 'companionModelPreferences', 'list')
+        .then(value => parseModelPreferences(unwrapCanonicalResult(value, 'companionModelPreferences.list')))
+        .catch(() => undefined), // Optional on older runtimes; never block catalog discovery on an error.
+    ]);
+    const catalog = parseModelCatalog(unwrapCanonicalResult(result, 'session.modelCatalog'));
+    if (!preferences?.size) return catalog;
+    return mapCatalogPreferences(catalog, (provider, model) => {
+      const saved = preferences.get(JSON.stringify([provider, model.id]));
+      return saved && resolveModelPreference(model, saved);
+    });
+  }
+
   private static async connectCanonical(
     cookie: string,
     cwd: string | undefined,
@@ -1277,14 +1293,12 @@ export class DshClient {
         graph.remote as unknown as Parameters<typeof mountCompanionProviderRemotes>[0],
       );
       disposeProviderRemotes = mountedProviderRemotes;
-      const [catalogResult, permissionCatalogResult] = await Promise.all([
+      const [modelCatalog, permissionCatalogResult] = await Promise.all([
         restoredSessionId === undefined
-          ? callCanonicalRemote(graph, 'session', 'modelCatalog')
+          ? DshClient.loadModelCatalog(graph)
           : Promise.resolve(undefined),
         callCanonicalRemote(graph, 'permissionPresets', 'catalog'),
       ]);
-      const modelCatalog = catalogResult === undefined ? undefined
-        : parseModelCatalog(unwrapCanonicalResult(catalogResult, 'session.modelCatalog'));
       const permissionSelection = parsePermissionCatalog(
         unwrapCanonicalResult(permissionCatalogResult, 'permissionPresets.catalog'),
       );
@@ -2198,17 +2212,37 @@ export class DshClient {
     if (!isRecord(value) || !isRecord(value.selected)) {
       throw new Error('DSH returned an invalid model-selection response');
     }
-    parseModelSelection(value.selected);
+    this.rememberModelPreference(parseModelSelection(value.selected));
+  }
+
+  /** Only called on explicit selection acknowledgement, never from a Session projection. */
+  private rememberModelPreference(selected: DshModelSelection): void {
+    const catalog = this.modelCatalogValue;
+    const graph = this.canonical?.graph;
+    if (!catalog || !graph) return;
+    const { provider, reasoningEffort } = selected;
+    const model = catalogModel(catalog.groups.find(group => group.id === provider), selected.model);
+    if (!model || (reasoningEffort !== undefined && !model.reasoning?.efforts.some(e => e.id === reasoningEffort))) return;
+    const route = model.optionSelections?.find(route => route.model === selected.model) ?? defaultOptionRoute(model);
+    const options = route?.values ?? {};
+    const reset = reasoningEffort === undefined && !model.options?.some(option => options[option.id] !== option.defaultValue);
+    const saved = { ...selected, model: model.id, options };
+    // A preference failure must not delay or undo an accepted selection (including a draft's first prompt).
+    const write = reset
+      ? callCanonicalRemote(graph, 'companionModelPreferences', 'reset', provider, model.id)
+      : callCanonicalRemote(graph, 'companionModelPreferences', 'set', saved);
+    void write.catch(() => {});
+    this.modelCatalogValue = mapCatalogPreferences(catalog, (id, candidate) =>
+      id === provider && candidate === model ? (reset ? undefined : resolveModelPreference(model, saved)) : candidate.preference);
+    this.sink.modelCatalog(this.modelCatalogValue);
   }
 
   /** Publishes only the latest live catalog request, preserving any restored Session selection. */
   async refreshModelCatalog(): Promise<void> {
     const canonical = this.requireCanonical();
     const request = ++this.modelCatalogRequest;
-    const load = () => callCanonicalRemote(canonical.graph, 'session', 'modelCatalog');
-    const result = await load();
+    const catalog = await DshClient.loadModelCatalog(canonical.graph);
     if (this.canonical !== canonical || request !== this.modelCatalogRequest) return;
-    const catalog = parseModelCatalog(unwrapCanonicalResult(result, 'session.modelCatalog'));
     const recovering = this.modelCatalogFailed;
     this.modelCatalogFailed = false;
     this.modelCatalogValue = catalog;
@@ -3345,8 +3379,58 @@ type CatalogGroup = DshModelCatalog['groups'][number];
 type CatalogModel = CatalogGroup['models'][number];
 
 function catalogModel(group: CatalogGroup | undefined, model: string): CatalogModel | undefined {
-  return group?.models.find(candidate => candidate.id === model)
-    ?? group?.models.find(candidate => candidate.optionSelections?.some(selection => selection.model === model));
+  // As in the picker, an exact option route belongs to its base even if a raw variant is also listed.
+  return group?.models.find(candidate => candidate.optionSelections?.some(selection => selection.model === model))
+    ?? group?.models.find(candidate => candidate.id === model);
+}
+
+type ModelPreference = DshModelSelection & { readonly options: Readonly<Record<string, string>> };
+
+function parseModelPreferences(value: unknown): Map<string, ModelPreference> {
+  const preferences = new Map<string, ModelPreference>();
+  if (!Array.isArray(value)) return preferences;
+  for (const item of value) {
+    if (!isRecord(item) || !isRecord(item.options)) continue;
+    try {
+      const selection = parseModelSelection(item);
+      const options = Object.fromEntries(Object.entries(item.options).map(([id, value]) => [requireString(id), requireString(value)]));
+      preferences.set(JSON.stringify([selection.provider, selection.model]), { ...selection, options });
+    } catch { /* Discard malformed entries independently of other models. */ }
+  }
+  return preferences;
+}
+
+function defaultOptionRoute(model: CatalogModel) {
+  return model.optionSelections?.find(route => model.options?.every(option => route.values[option.id] === option.defaultValue));
+}
+
+function resolveModelPreference(model: CatalogModel, saved: ModelPreference): CatalogModel['preference'] {
+  // Ignore removed options, default new or unavailable values, then require an advertised combination.
+  const values = model.options?.map(option => {
+    const value = saved.options[option.id];
+    return option.values.some(candidate => candidate.id === value) ? value : option.defaultValue;
+  });
+  const route = model.optionSelections?.find(route => model.options?.every((option, i) => route.values[option.id] === values?.[i]))
+    ?? defaultOptionRoute(model);
+  return {
+    model: route?.model ?? model.id,
+    ...(model.reasoning?.efforts.some(e => e.id === saved.reasoningEffort) ? { reasoningEffort: saved.reasoningEffort } : {}),
+  };
+}
+
+function mapCatalogPreferences(
+  catalog: DshModelCatalog,
+  preferenceFor: (provider: string, model: CatalogModel) => CatalogModel['preference'],
+): DshModelCatalog {
+  return { ...catalog, groups: catalog.groups.map(group => ({
+    ...group,
+    models: group.models.map(model => {
+      const preference = preferenceFor(group.id, model);
+      if (preference === model.preference) return model;
+      const { preference: previous, ...base } = model;
+      return preference === undefined ? base : { ...base, preference };
+    }),
+  })) };
 }
 
 function parseCatalogModel(value: unknown): CatalogModel {

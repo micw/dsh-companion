@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import { mountCompanionProviderRemotes } from '../runtime.js'
 
+export type {} from '@dsh-companion/model-preferences/remote'
 export type {} from '@dsh-companion/provider-account/remote'
 export type {} from '@dsh-companion/provider-catalog/remote'
 export type {} from '@dsh-companion/web-search/remote'

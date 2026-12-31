@@ -63,6 +63,9 @@ importers:
       '@dsh-companion/model-policy':
         specifier: workspace:*
         version: link:../model-policy
+      '@dsh-companion/model-preferences':
+        specifier: workspace:*
+        version: link:../model-preferences
       '@dsh-companion/provider-account':
         specifier: workspace:*
         version: link:../provider-account
@@ -203,6 +206,31 @@ importers:
         specifier: ~6.0.3
         version: 6.0.3
 
+  packages/model-preferences:
+    dependencies:
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: link:../../../deepseek-harness/packages/storage/storage-domain
+        version: link:../../../deepseek-harness/packages/storage/storage-domain
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: link:../../../deepseek-harness/vendor/cordis
+        version: link:../../../deepseek-harness/vendor/cordis
+      '@deepseek-ai/dsh-typert-generator':
+        specifier: link:../../../deepseek-harness/packages/typert/generator
+        version: link:../../../deepseek-harness/packages/typert/generator
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: link:../../../deepseek-harness/packages/typert/protocol
+        version: link:../../../deepseek-harness/packages/typert/protocol
+      tsdown:
+        specifier: ^0.22.2
+        version: 0.22.14(tsx@4.23.15)(typescript@6.0.3)
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+
   packages/provider-account:
     dependencies:
       zod:
@@ -264,6 +292,9 @@ importers:
       '@dsh-companion/image-generation':
         specifier: workspace:*
         version: link:../image-generation
+      '@dsh-companion/model-preferences':
+        specifier: workspace:*
+        version: link:../model-preferences
       '@dsh-companion/provider-account':
         specifier: workspace:*
         version: link:../provider-account

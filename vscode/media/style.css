@@ -832,6 +832,7 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 .model-choice,
 .model-option-trigger,
 .model-options-apply,
+.model-options-reset,
 .model-options-segments button {
   border: 0;
   cursor: pointer;
@@ -917,6 +918,13 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 }
 
 .model-options-header strong { min-width: 0; overflow-wrap: anywhere; }
+.model-options-reset {
+  margin-left: auto;
+  padding: 5px;
+  border-radius: 4px;
+  color: var(--vscode-textLink-foreground);
+}
+.model-options-reset:hover { background: var(--vscode-toolbar-hoverBackground); }
 .model-options-apply {
   flex: none;
   width: 29px;

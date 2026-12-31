@@ -24,18 +24,21 @@ function element() {
     isConnected: true, focus() { this.focused = true; }, offsetHeight: 90, getBoundingClientRect: () => ({ top: 0, bottom: 120, height: 120 }),
   };
 }
-function fixture(selection) {
+function fixture(selection, preference) {
+  const catalogGroup = { ...group, models: [{ ...model, preference }, ...group.models.slice(1)] };
   const api = {};
   const modelTrigger = element(), modelList = element(), modelPicker = element(), modelOptionsPopup = element(), messages = [];
   vm.runInNewContext(`
-    const state = {}, modelSearch = { value: '' }, running = false, compacting = false;
+    const state = {}, modelSearch = { value: '', focus() {} }, running = false, compacting = false;
+    const closeStatControls = () => {}, closeContextPanel = () => {}, closeProviderUsagePanel = () => {}, closeSessionInfoPanel = () => {};
+    api.open = openModelPicker;
     let modelSelecting = false, modelOptionsAnchor;
     const backendReady = () => true;
     const providerSettingsSnapshot = undefined;
     const vscode = { postMessage: post };
     ${rec}\n${functions}\nrenderModelTrigger(); renderModelPicker(); api.close = () => closeModelOptions(true);
   `, { api, modelTrigger, modelList, modelPicker, modelOptionsPopup, post: message => messages.push(structuredClone(message)), document: { createElement: element }, window: { innerHeight: 500 },
-    modelSelection: { provider: 'p', ...selection }, modelCatalog: { groups: [group], failures: [], routableProviders: ['p'] } });
+    modelSelection: { provider: 'p', ...selection }, modelCatalog: { groups: [catalogGroup], failures: [], routableProviders: ['p'] } });
   return { ...api, modelTrigger, modelList, modelOptionsPopup, messages };
 }
 
@@ -55,7 +58,7 @@ test('restored route IDs collapse to the base row with only nondefault modifiers
 const row = (fixture, index = 0) => fixture.modelList.children[0].children[index + 1];
 const controls = fixture => {
   const [header, body] = fixture.modelOptionsPopup.children;
-  return { apply: header.children[1], speed: body.children[0].children[1].children, reasoning: body.children[1].children[1] };
+  return { reset: header.children[1], apply: header.children[2], speed: body.children[0].children[1].children, reasoning: body.children[1].children[1] };
 };
 
 test('choosing another model with draft options submits its route and effort together', () => {
@@ -94,6 +97,58 @@ test('editing current options starts at its canonical values and cancelling disc
   controls(f).speed[0].click();
   controls(f).apply.click();
   assert.deepEqual(f.messages, [{ type: 'selectModel', provider: 'p', model: 'base', reasoningEffort: 'high' }]);
+});
+
+const remembered = { model: 'fast-route', reasoningEffort: 'high' };
+
+test('opening the picker refreshes the catalog and unselected rows show and submit remembered modifiers', () => {
+  const f = fixture({ model: 'other' }, remembered);
+  f.open();
+  assert.deepEqual(f.messages, [{ type: 'refreshModelCatalog' }]);
+  const choose = row(f).children[1];
+  assert.equal(choose.attributes['aria-pressed'], 'false');
+  assert.equal(choose.children.at(-1).textContent, 'Fast · High');
+  choose.click();
+  assert.deepEqual(f.messages.at(-1), { type: 'selectModel', provider: 'p', ...remembered });
+});
+
+test('the selected row and options always reflect the session instead of a remembered preference', () => {
+  const f = fixture({ model: 'base' }, remembered);
+  assert.equal(f.modelTrigger.title, 'Provider / Model');
+  assert.equal(row(f).children[1].children.length, 1);
+  row(f).children[2].click();
+  const { speed, reasoning } = controls(f);
+  assert.equal(speed[0].attributes['aria-pressed'], 'true');
+  assert.equal(reasoning.children[0].attributes['aria-pressed'], 'true');
+});
+
+test('reset only changes the draft until applying the default route without explicit effort', () => {
+  const f = fixture({ model: 'other' }, remembered);
+  for (const cancel of [true, false]) {
+    row(f).children[2].click();
+    const { reset, speed, reasoning, apply } = controls(f);
+    assert.equal(speed[1].attributes['aria-pressed'], 'true');
+    assert.equal(reasoning.children[2].attributes['aria-pressed'], 'true');
+    assert.equal(reset.textContent, 'Reset to defaults');
+    reset.click();
+    assert.equal(speed[0].attributes['aria-pressed'], 'true');
+    assert.equal(reasoning.children[0].attributes['aria-pressed'], 'true');
+    assert.deepEqual(f.messages, []);
+    if (cancel) f.close();
+    else apply.click();
+  }
+  assert.deepEqual(f.messages, [{ type: 'selectModel', provider: 'p', model: 'base' }]);
+});
+
+test('explicit default effort stays implicit in the label but is submitted, unlike stale preferences', () => {
+  for (const preference of [{ model: 'base', reasoningEffort: 'medium' }, { model: 'other-fast' },
+    { model: 'fast-route', reasoningEffort: 'unknown' }]) {
+    const f = fixture({ model: 'other' }, preference);
+    assert.equal(row(f).children[1].children.length, 1);
+    row(f).children[1].click();
+    const expected = preference.model === 'base' ? preference : { model: 'base' };
+    assert.deepEqual(f.messages, [{ type: 'selectModel', provider: 'p', ...expected }]);
+  }
 });
 
 test('clicking another model row uses its defaults without the options popup', () => {

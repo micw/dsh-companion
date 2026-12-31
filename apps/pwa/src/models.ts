@@ -6,7 +6,8 @@ export interface ModelSelection { provider: string; model: string; reasoningEffo
 interface NamedValue { id: string; name: string }
 interface ModelOption extends NamedValue { defaultValue: string; values: NamedValue[] }
 interface OptionSelection { model: string; values: Readonly<Record<string, string>> }
-interface Model { options?: ModelOption[]; optionSelections?: OptionSelection[]; id: string; name: string; enabled?: boolean; reasoning?: { efforts: { id: string; name: string }[]; defaultEffort?: string } }
+type ModelPreference = Omit<ModelSelection, 'provider'>;
+interface Model { preference?: ModelPreference; options?: ModelOption[]; optionSelections?: OptionSelection[]; id: string; name: string; enabled?: boolean; reasoning?: { efforts: { id: string; name: string }[]; defaultEffort?: string } }
 export interface ModelCatalog { routableProviders: string[]; groups: { id: string; name: string; models: Model[] }[] }
 const text = (v: unknown): string => { if (typeof v !== 'string' || !v.length || v.length > 512 || /[\u0000-\u001f\u007f]/.test(v)) throw new Error('Invalid model metadata'); return v; };
 const list = (v: unknown): unknown[] => { if (!Array.isArray(v) || v.length > 512) throw new Error('Invalid model metadata'); return v; };
@@ -40,6 +41,15 @@ function parseOptions(m: Record<string, unknown>, id: string): Pick<Model, 'opti
     optionSelections.some(s => s.model === id && options.some(o => s.values[o.id] !== o.defaultValue))) throw new Error('Invalid option selection routes');
   return { options, optionSelections };
 }
+function parsePreference(v: unknown, model: Model): ModelPreference {
+  if (!record(v)) throw new Error('Invalid model preference');
+  const route = text(v.model);
+  if (model.optionSelections ? !model.optionSelections.some(o => o.model === route) : route !== model.id) throw new Error('Invalid preference route');
+  if (v.reasoningEffort === undefined) return { model: route };
+  const reasoningEffort = text(v.reasoningEffort);
+  if (!model.reasoning?.efforts.some(e => e.id === reasoningEffort)) throw new Error('Invalid preference effort');
+  return { model: route, reasoningEffort };
+}
 export function parseSelection(v: unknown): ModelSelection {
   if (!record(v)) throw new Error('Invalid model selection');
   return { provider: text(v.provider), model: text(v.model), ...(v.reasoningEffort === undefined ? {} : { reasoningEffort: text(v.reasoningEffort) }) };
@@ -62,7 +72,9 @@ export function parseCatalog(v: unknown): ModelCatalog {
         reasoning = { efforts, defaultEffort };
       }
       const id = text(m.id);
-      return { id, name: text(m.name), enabled: m.enabled as boolean | undefined, reasoning, ...parseOptions(m, id) };
+      const model: Model = { id, name: text(m.name), enabled: m.enabled as boolean | undefined, reasoning, ...parseOptions(m, id) };
+      if (m.preference !== undefined) model.preference = parsePreference(m.preference, model);
+      return model;
     });
     const routes = new Set<string>();
     for (const model of models) for (const route of new Set([model.id, ...(model.optionSelections?.map(s => s.model) ?? [])])) {
@@ -82,11 +94,23 @@ export function available(c: ModelCatalog | undefined, s: ModelSelection | undef
 }
 const equal = (a: ModelSelection | undefined, b: ModelSelection) => !!a && a.provider === b.provider && a.model === b.model && a.reasoningEffort === b.reasoningEffort;
 
+function modifiers(m: Model | undefined, s: ModelPreference | undefined) {
+  const optionSelection = m?.optionSelections?.find(o => o.model === s?.model) ?? defaultSelection(m);
+  const options = m?.options?.flatMap(o => {
+    const value = o.values.find(v => v.id === optionSelection?.values[o.id]);
+    return value ? [{ name: o.name, value: value.name, isDefault: value.id === o.defaultValue }] : [];
+  }) ?? [];
+  const effortName = m?.reasoning?.efforts.find(e => e.id === s?.reasoningEffort)?.name ?? s?.reasoningEffort;
+  const nonDefaults = options.filter(o => !o.isDefault).map(o => o.value);
+  if (effortName && s?.reasoningEffort !== m?.reasoning?.defaultEffort) nonDefaults.unshift(effortName);
+  return { nonDefaults, effortName, options };
+}
+
 /** Canonical metadata is independent of the explicit, unpersisted edit draft. */
 export class ModelControls {
   private catalog?: ModelCatalog;
   private canonical?: ModelSelection;
-  private choices: { provider: string; model: Model }[] = [];
+  private choices: { provider: string; model: Model; initial?: ModelPreference }[] = [];
   private optionDraft?: OptionSelection;
   private capable = false;
   private connected = false;
@@ -101,8 +125,10 @@ export class ModelControls {
   private picker?: ModelPicker;
   constructor(private model: HTMLSelectElement, private effort: HTMLSelectElement, private apply: HTMLButtonElement, private label: HTMLElement,
     private request: (selection: ModelSelection) => Promise<unknown>, host?: ModelPickerHost) {
-    if (host) this.picker = new ModelPicker(host, model, effort);
-    model.onchange = () => { this.optionDraft = defaultSelection(this.choice()?.model); this.renderEfforts(); this.sync(); };
+    if (host) this.picker = new ModelPicker(host, model, effort, () => {
+      if (!this.locked()) this.loadDraft(undefined);
+    });
+    model.onchange = () => this.loadDraft(this.choice()?.initial);
     effort.onchange = () => this.sync();
     apply.onclick = () => void this.submit();
     this.render();
@@ -121,7 +147,7 @@ export class ModelControls {
       switch (v.type) {
         case 'remoteCapabilities': this.capable = record(v.args[0]) && v.args[0].modelSelection === true; break;
         case 'modelCatalog': this.catalog = parseCatalog(v.args[0]); this.render(); break;
-        case 'modelSelection': this.canonical = parseSelection(v.args[0]); this.revision++; this.settle(); if (!this.pending) this.render(); break;
+        case 'modelSelection': this.canonical = parseSelection(v.args[0]); this.revision++; if (!this.settle()) this.render(); break;
         case 'running': if (typeof v.args[0] === 'boolean') this.running = v.args[0]; break;
         case 'compacting': if (typeof v.args[0] === 'boolean') this.compacting = v.args[0]; break;
         case 'reset': this.reset(false); break;
@@ -154,21 +180,15 @@ export class ModelControls {
     this.model.disabled = this.locked(); this.effort.disabled = this.locked() || this.effort.options.length <= 1;
     const draft = this.draft(); this.apply.disabled = this.locked() || !available(this.catalog, draft) || (!!draft && equal(this.canonical, draft));
     const s = this.canonical, g = this.catalog?.groups.find(g => g.id === s?.provider), m = g?.models.find(m => matchesModel(m, s?.model));
-    const optionSelection = m?.optionSelections?.find(o => o.model === s?.model) ?? defaultSelection(m);
-    const options = m?.options?.flatMap(o => {
-      const value = o.values.find(v => v.id === optionSelection?.values[o.id]);
-      return value ? [{ name: o.name, value: value.name, isDefault: value.id === o.defaultValue }] : [];
-    }) ?? [];
-    const effortName = m?.reasoning?.efforts.find(e => e.id === s?.reasoningEffort)?.name ?? s?.reasoningEffort;
-    const nonDefaults = options.filter(o => !o.isDefault).map(o => o.value);
-    if (effortName && s?.reasoningEffort !== m?.reasoning?.defaultEffort) nonDefaults.unshift(effortName);
+    const { nonDefaults, effortName, options } = modifiers(m, s);
     const base = s ? `${g?.name ?? s.provider} / ${m?.name ?? s.model}` : 'Model selection';
     const current = [base, ...nonDefaults].join(' · ');
     const details = [base, effortName ?? 'Provider default', ...options.map(o => `${o.name}: ${o.value}`)].join(' · ');
     this.label.textContent = !this.capable ? 'Runtime update required' : this.pending ? 'Waiting for runtime acceptance and canonical selection…' : !s ? 'Waiting for canonical model selection…' : `Current: ${details}${available(this.catalog, s) ? '' : ' — Selection unavailable'}`;
     if (this.readonly) this.label.textContent = `${this.problem} ${this.label.textContent}`;
     const model = this.choice()?.model;
-    this.picker?.sync(current, this.label.textContent ?? '', !!draft && !equal(s, draft), model?.options?.map(o => ({
+    const canReset = !!model && (this.optionDraft !== defaultSelection(model) || !!this.effort.value);
+    this.picker?.sync(current, this.label.textContent ?? '', !!draft && !equal(s, draft), canReset, model?.options?.map(o => ({
       id: o.id, name: o.name, values: o.values.map(v => ({ ...v,
         selected: v.id === this.optionDraft?.values[o.id],
         disabled: this.locked() || !model.optionSelections?.some(s => s.values[o.id] === v.id),
@@ -181,15 +201,26 @@ export class ModelControls {
     const doc = this.model.ownerDocument;
     for (const g of this.catalog?.groups ?? []) {
       const group = doc.createElement('optgroup'); group.label = g.name;
-      for (const m of g.models) { const option = doc.createElement('option'); option.value = String(this.choices.length); option.textContent = m.name; option.disabled = !this.catalog?.routableProviders.includes(g.id) || m.enabled === false; this.choices.push({ provider: g.id, model: m }); group.append(option); }
+      for (const m of g.models) {
+        const initial = this.canonical?.provider === g.id && matchesModel(m, this.canonical.model) ? this.canonical : m.preference;
+        const option = doc.createElement('option'); option.value = String(this.choices.length);
+        option.textContent = initial ? [m.name, ...modifiers(m, initial).nonDefaults].join(' · ') : m.name;
+        option.disabled = !this.catalog?.routableProviders.includes(g.id) || m.enabled === false;
+        this.choices.push({ provider: g.id, model: m, initial }); group.append(option);
+      }
       this.model.append(group);
     }
     this.model.selectedIndex = -1;
-    const index = this.choices.findIndex(s => s.provider === this.canonical?.provider && matchesModel(s.model, this.canonical?.model));
+    // A catalog refresh during Apply must not replace the submitted draft with a preference.
+    const selection = this.pending?.selection ?? this.canonical;
+    const index = this.choices.findIndex(s => s.provider === selection?.provider && matchesModel(s.model, selection?.model));
     if (index >= 0) this.model.value = String(index);
+    this.loadDraft(selection);
+  }
+  private loadDraft(selection: ModelPreference | undefined) {
     const model = this.choice()?.model;
-    this.optionDraft = model?.optionSelections?.find(o => o.model === this.canonical?.model) ?? defaultSelection(model);
-    this.renderEfforts(this.canonical?.reasoningEffort); this.sync();
+    this.optionDraft = model?.optionSelections?.find(o => o.model === selection?.model) ?? defaultSelection(model);
+    this.renderEfforts(selection?.reasoningEffort); this.sync();
   }
   private renderEfforts(selected?: string) {
     const m = this.choice()?.model, doc = this.effort.ownerDocument;
@@ -199,7 +230,11 @@ export class ModelControls {
     for (const e of m?.reasoning?.efforts ?? []) { const option = doc.createElement('option'); option.value = e.id; option.textContent = e.name; this.effort.append(option); }
     this.effort.value = selected ?? '';
   }
-  private settle() { if (this.pending?.accepted && this.revision > this.pending.revision && equal(this.canonical, this.pending.selection)) { this.pending = undefined; this.render(); this.picker?.close(); } }
+  private settle() {
+    if (!this.pending?.accepted || this.revision <= this.pending.revision || !equal(this.canonical, this.pending.selection)) return false;
+    this.pending = undefined; this.render(); this.picker?.close();
+    return true;
+  }
   private async submit() {
     const selection = this.draft(); if (this.locked() || !available(this.catalog, selection) || !selection || equal(this.canonical, selection)) return;
     const epoch = this.epoch; this.pending = { selection, revision: this.revision, accepted: false }; this.sync();

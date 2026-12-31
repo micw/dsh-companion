@@ -144,6 +144,12 @@ try {
     && event.data.content.some(block => block.type === 'text' && block.text === fixture));
   await until(() => connectionStates.at(-1)?.phase === 'connected' && connectionStates.at(-1)?.ready === true);
   assert.equal(source.sessionId, sessionId); assert.equal(modelRequests, 0); assert.equal(userMessages().length, 0);
+  // Use the generated Remote codec against the installed plugin and an isolated home.
+  const preferences = await import(pathToFileURL(join(root, 'packages/model-preferences/lib/typert.remote-client.js')).href);
+  const unmount = await graph.remote.$mount(preferences.default);
+  const preference = { provider: provider.id, model: 'preference-smoke', options: { context: 'long' }, reasoningEffort: 'high' };
+  const saved = await bounded(graph.remote.companionModelPreferences.set(preference));
+  assert.equal(saved.ok, true, 'Runtime must accept a picker preference');
   const originalClient = source;
   const previous = state;
   const lifecycleStart = connectionStates.length;
@@ -158,6 +164,13 @@ try {
   await start(previous);
   await until(() => connectionStates.at(-1)?.phase === 'connected' && connectionStates.at(-1)?.ready === true);
   assert.equal(source, originalClient); assert.equal(source.sessionId, sessionId);
+  const restored = await bounded(graph.remote.companionModelPreferences.list());
+  assert.equal(restored.ok, true);
+  assert.deepEqual(restored.value, [preference], 'Picker preferences must survive a Runtime restart');
+  const reset = await bounded(graph.remote.companionModelPreferences.reset(preference.provider, preference.model));
+  assert.equal(reset.ok, true);
+  assert.deepEqual((await bounded(graph.remote.companionModelPreferences.list())).value, []);
+  await unmount();
   assert.equal(modelRequests, 0, 'Restart must not replay the rejected prompt'); assert.equal(userMessages().length, 0);
   assert.equal(fixtureMessages().length, 0, 'Rejected fixture must not appear in any canonical message before explicit retry');
   await bounded(source.prompt(fixture, 'explicit-restart-retry'));

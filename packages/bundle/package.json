@@ -28,6 +28,7 @@
     "@dsh-companion/tool-session-research": "workspace:*",
     "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/model-policy": "workspace:*",
+    "@dsh-companion/model-preferences": "workspace:*",
     "@dsh-companion/provider-account": "workspace:*",
     "@dsh-companion/provider-catalog": "workspace:*",
     "@dsh-companion/provider-client": "workspace:*",

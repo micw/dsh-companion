@@ -1638,12 +1638,22 @@ function renderModelPicker() {
   }
 }
 
+function modelPreference(model) {
+  const preference = model.preference;
+  if (!isRecord(preference)) return undefined;
+  const routeId = optionRoute(model, preference.model)?.model ?? model.id;
+  if (preference.model !== routeId || (preference.reasoningEffort !== undefined
+    && !model.reasoning?.efforts.some(effort => effort.id === preference.reasoningEffort))) return undefined;
+  return preference;
+}
+
 function modelRow(group, model) {
   const row = document.createElement('div');
   row.className = 'model-row';
   const selected = isCurrentModel(group, model);
   row.dataset.selected = String(Boolean(selected));
-  const route = optionRoute(model, selected ? modelSelection.model : undefined);
+  const selection = selected ? modelSelection : modelPreference(model);
+  const route = optionRoute(model, selection?.model);
   const modelId = route?.model ?? model.id;
   const mark = document.createElement('span');
   mark.className = selected ? 'model-current' : 'model-current-placeholder';
@@ -1664,7 +1674,7 @@ function modelRow(group, model) {
     description.textContent = model.description;
     choose.append(description);
   }
-  const modifiers = selected ? modelModifiers(model, modelSelection) : [];
+  const modifiers = modelModifiers(model, selection);
   if (modifiers.length > 0) {
     const summary = document.createElement('span');
     summary.className = 'model-modifiers';
@@ -1673,7 +1683,7 @@ function modelRow(group, model) {
   }
   choose.addEventListener('click', () => {
     if (selected) closeModelPicker(true);
-    else submitModelSelection(group.id, modelId);
+    else submitModelSelection(group.id, modelId, selection?.reasoningEffort);
   });
   row.append(mark, choose);
   if (model.options?.length || isRecord(model.reasoning)) {
@@ -1690,7 +1700,7 @@ function modelRow(group, model) {
     tune.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M6 2v4m4 0v4m-4 0v4"/></svg>';
     tune.addEventListener('click', () => {
       if (modelOptionsAnchor === tune) closeModelOptions(true);
-      else openModelOptions(group, model, route, selected, tune);
+      else openModelOptions(group, model, route, selection?.reasoningEffort, tune);
     });
     row.append(tune);
   }
@@ -1707,11 +1717,11 @@ function isCurrentModel(group, model) {
     || model.optionSelections?.some(route => route.model === modelSelection.model));
 }
 
-function openModelOptions(group, model, route, selected, anchor) {
+function openModelOptions(group, model, route, effort, anchor) {
   closeModelOptions();
   if (anchor.disabled) return;
   let draftRoute = route;
-  let draftEffort = selected ? modelSelection.reasoningEffort : undefined;
+  let draftEffort = effort;
   const options = model.options ?? [];
   const targetFor = (option, value) => {
     const candidates = (model.optionSelections ?? []).filter(candidate =>
@@ -1731,13 +1741,22 @@ function openModelOptions(group, model, route, selected, anchor) {
   const apply = document.createElement('button');
   apply.type = 'button';
   apply.className = 'model-options-apply';
-  apply.title = selected ? 'Apply model options' : 'Select model';
+  apply.title = isCurrentModel(group, model) ? 'Apply model options' : 'Select model';
   apply.setAttribute('aria-label', apply.title);
   apply.textContent = '✓';
   apply.addEventListener('click', () => {
     if (canApply()) submitModelSelection(group.id, draftRoute?.model ?? model.id, draftEffort);
   });
-  header.append(title, apply);
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  reset.className = 'model-options-reset';
+  reset.textContent = 'Reset to defaults';
+  reset.addEventListener('click', () => {
+    draftRoute = optionRoute(model);
+    draftEffort = undefined;
+    sync();
+  });
+  header.append(title, reset, apply);
   const body = document.createElement('div');
   body.className = 'model-options-fields';
   const updates = [];
