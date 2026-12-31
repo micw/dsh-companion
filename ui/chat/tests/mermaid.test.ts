@@ -34,16 +34,17 @@ test('failed graphs stay code without scan retry loops',async()=>{
   await controller.scan(env.root); await controller.scan(env.root); assert.equal(renders,1); assert.equal(env.block.querySelector('img'),null); assert.ok(env.block.querySelector('pre code'));
   controller.reset(); await controller.scan(env.root); assert.equal(renders,2); controller.dispose(); env.cleanup();
 });
-test('streaming reconciliation recreates removed images from cache and revokes URLs',async()=>{
+test('streaming reconciliation retains unchanged diagrams and replaces changed sources',async()=>{
   const env=setup(); let renders=0, loads=0;
   const controller=new MermaidController({load:async()=>{loads++;return {initialize:()=>{},render:async()=>{renders++;return {svg:'<svg/>'};}};},theme:()=> 'default'});
-  const renderer=new StreamingRenderer({document:env.dom.window.document,render:()=>'<div class="mermaid-block" data-mermaid-closed="true"><pre><code>graph TD; A--&gt;B</code></pre></div><p>More streamed text</p>'});
+  const renderer=new StreamingRenderer({document:env.dom.window.document,render:source=>`<div class="mermaid-block" data-mermaid-closed="true"><pre><code>graph TD; ${source}--&gt;B</code></pre></div><p>More streamed text</p>`});
   await controller.scan(env.root); const oldImage=env.block.querySelector('img')!;
-  renderer.update(env.root,'closed fence followed by more text'); renderer.flush();
-  assert.equal(env.root.firstElementChild,env.block); assert.equal(oldImage.isConnected,false);
-  await controller.scan(env.root); const newImage=env.block.querySelector('img')!;
-  assert.ok(newImage); assert.notEqual(newImage.src,oldImage.src); assert.equal(renders,1); assert.equal(loads,1); assert.equal(env.revoked.length,1);
-  await controller.scan(env.root); assert.equal(env.block.querySelector('img'),newImage);
+  renderer.update(env.root,'A'); renderer.flush(); await controller.scan(env.root);
+  assert.equal(env.root.firstElementChild,env.block); assert.equal(env.block.querySelector('img'),oldImage);
+  assert.equal(env.revoked.length,0);
+  renderer.update(env.root,'C'); renderer.flush(); await controller.scan(env.root);
+  const newImage=env.block.querySelector('img')!;
+  assert.ok(newImage); assert.notEqual(newImage.src,oldImage.src); assert.equal(renders,2); assert.equal(loads,1); assert.equal(env.revoked.length,1);
   controller.reset(); assert.equal(env.revoked.length,2); assert.equal(env.block.querySelector('img'),null);
   renderer.dispose(); controller.dispose(); env.cleanup();
 });

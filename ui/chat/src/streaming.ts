@@ -17,6 +17,14 @@ export function reconcileTranscriptNodes(parent: Node, incoming: Node): void {
         current = following;
         continue;
       }
+      // The Mermaid controller owns the image and its URL. Keep an unchanged
+      // closed fence intact when only the neighbouring Markdown grows.
+      if (old.matches('.mermaid-block[data-mermaid-closed="true"]') &&
+          fresh.matches('.mermaid-block[data-mermaid-closed="true"]') &&
+          old.querySelector('pre code')?.textContent === fresh.querySelector('pre code')?.textContent) {
+        current = following;
+        continue;
+      }
       const preserveImage = old.tagName === 'IMG' && old.getAttribute('src')?.startsWith('blob:') && old.parentElement?.matches('.markdown-image[data-image-path]') && old.getAttribute('data-local-image-path') !== null && old.getAttribute('data-local-image-path') === fresh.getAttribute('data-local-image-path');
       for (const name of old.getAttributeNames()) if (!fresh.hasAttribute(name) && !(name === 'src' && preserveImage)) old.removeAttribute(name);
       for (const name of fresh.getAttributeNames()) if (old.getAttribute(name) !== fresh.getAttribute(name)) old.setAttribute(name, fresh.getAttribute(name)!);

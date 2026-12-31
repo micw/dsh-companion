@@ -32,7 +32,16 @@ try{
  const context=await browser.newContext({viewport:{width:900,height:900}});const page=await context.newPage();const errors=[];let mermaidFetches=0;
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().includes('mermaid-bundle.js'))mermaidFetches++;});
  await page.addInitScript(()=>{window.__hostPosts=[];window.acquireVsCodeApi=()=>({getState:()=>({}),setState:()=>{},postMessage:m=>window.__hostPosts.push(m)});});
- await page.goto(base+'/vscode/');
+ await page.addInitScript(()=>{
+    window.__diagramBlobs = new Map();
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      if (blob.type === 'image/svg+xml') window.__diagramBlobs.set(url, blob);
+      return url;
+    };
+  });
+  await page.goto(base+'/vscode/');
  await page.waitForFunction(()=>window.__hostPosts.some(m=>m.type==='ready'));
  assert.equal(mermaidFetches,0,'diagram engine must remain lazy');
  const send=async message=>page.evaluate(message=>window.dispatchEvent(new MessageEvent('message',{data:message})),message);
@@ -74,15 +83,60 @@ try{
  await page.getByRole('button',{name:'Copy LaTeX'}).click();
  await page.waitForFunction(tex => window.__hostPosts.some(m=>m.type==='copyText' && m.text===tex), tex);
  assert.equal(await requests(),1);
- await send({type:'assistantRender',text:'Selected **stream** text grows\n\n```mermaid\ngraph TD\nA-->B\n```'});
- await page.locator('.mermaid-diagram').waitFor();
- await page.waitForFunction(()=>document.querySelector('.mermaid-block')?.classList.contains('mermaid-rendered'));
- assert.equal(mermaidFetches,1);
- await send({type:'assistantRender',text:'Selected **stream** text grows\n\n```mermaid\ngraph TD\nA-->B\n```\n\nAfter diagram'});
- await page.getByText('After diagram',{exact:true}).waitFor();
- await page.waitForFunction(()=>document.querySelector('.mermaid-block')?.classList.contains('mermaid-rendered'));
- assert.equal(await page.locator('.mermaid-diagram').count(),1);
- await send({type:'process',event:{type:'tool-call',turn:1,callId:'call',name:'write',summary:'Write fixture',detail:JSON.stringify({file_path:'src/a.ts',content:'hidden body'})}});
+ const graph = Array.from({length: 24}, (_, i) => `N${i}["Component ${i}: Long descriptive label"] --> N${i+1}`).join('\n');
+  for (const language of ['text', 'mermaid']) {
+    const source = 'Test paragraph.\n\n'.repeat(30) + '```' + language + '\nflowchart TB\n' + graph + '\n```\n\n';
+    await send({type:'assistantRender',text:source});
+    const diagram = page.locator('.mermaid-rendered .mermaid-diagram');
+    if (language === 'mermaid') {
+      await diagram.waitFor();
+      const labels = await diagram.evaluate(async img => {
+        const svg = new DOMParser().parseFromString(await window.__diagramBlobs.get(img.src).text(), 'image/svg+xml');
+        // Measure the synthetic fixture's labels at the exported SVG viewport.
+        const probe = document.importNode(svg.documentElement, true);
+        Object.assign(probe.style, { position:'fixed', left:'-10000px', top:'0', visibility:'hidden' });
+        document.body.append(probe);
+        try {
+          const bounds = probe.getBoundingClientRect();
+          const nodes = [...probe.querySelectorAll('.node text')];
+          return {
+            htmlLabels: probe.querySelectorAll('foreignObject').length,
+            text: nodes.map(node => [...node.querySelectorAll('tspan.text-inner-tspan')].map(span => span.textContent.trim()).join(' ')),
+            clipped: nodes.filter(node => {
+              const rect = node.getBoundingClientRect();
+              return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 || rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
+            }).length,
+          };
+        } finally { probe.remove(); }
+      });
+      assert.equal(labels.htmlLabels, 0, 'external SVG images use native labels');
+      assert.equal(labels.clipped, 0, 'label bounds fit within the SVG viewport');
+      for (let i=0;i<24;i++) {
+        assert.ok(labels.text.includes(`Component ${i}: Long descriptive label`), `complete SVG label for component ${i}`);
+      }
+    } else await page.locator('pre').first().waitFor();
+    await page.waitForFunction(() => {const e=document.querySelector('#output');return e.scrollHeight-e.scrollTop-e.clientHeight<2;});
+    const image = language === 'mermaid' ? await diagram.elementHandle() : null;
+    await page.evaluate(() => {
+      const e=document.querySelector('#output');let previous=e.scrollTop;
+      window.__largestBacktrack=0;
+      const sample=()=>{const next=e.scrollTop;window.__largestBacktrack=Math.max(window.__largestBacktrack,previous-next);previous=next;window.__scrollSample=requestAnimationFrame(sample);};
+      window.__scrollSample=requestAnimationFrame(sample);
+    });
+    let appended='';
+    for (let i=0;i<8;i++) {
+      const text=`Streaming paragraph ${i}.`;
+      appended+=text+'\n\n';
+      await send({type:'assistantRender',text:source+appended});
+      await page.getByText(text,{exact:true}).waitFor();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      if(image) assert.ok(await image.evaluate(node=>node === document.querySelector('.mermaid-rendered .mermaid-diagram')), 'unchanged diagram keeps its original image');
+    }
+    const backtrack=await page.evaluate(()=>{cancelAnimationFrame(window.__scrollSample);return window.__largestBacktrack;});
+    assert.ok(backtrack<=2, `${language} stream scrolled backwards by ${backtrack}px`);
+  }
+  assert.equal(mermaidFetches,1);
+  await send({type:'process',event:{type:'tool-call',turn:1,callId:'call',name:'write',summary:'Write fixture',detail:JSON.stringify({file_path:'src/a.ts',content:'hidden body'})}});
  await send({type:'process',event:{type:'approval-asked',turn:1,id:'durable',callId:'call',toolName:'write'}});
  await send({type:'process',event:{type:'approval-pending',turn:1,token:'00000000-0000-4000-8000-000000000001',callId:'call',toolName:'write',state:'answerable'}});
  const approval=page.locator('.approval-panel');await approval.getByRole('button',{name:'Allow once',exact:true}).waitFor();

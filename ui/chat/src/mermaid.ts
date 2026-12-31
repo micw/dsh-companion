@@ -1,5 +1,5 @@
 export interface MermaidApi {
-  initialize(options: {startOnLoad: false; securityLevel: 'strict'; suppressErrorRendering: true; theme: 'dark' | 'default'}): void;
+  initialize(options: {startOnLoad: false; securityLevel: 'strict'; suppressErrorRendering: true; theme: 'dark' | 'default'; htmlLabels: false}): void;
   render(id: string, source: string): Promise<{svg: string}>;
 }
 export interface MermaidControllerOptions { load: () => Promise<MermaidApi>; theme: () => 'dark' | 'default'; onLayoutChanged?: () => void }
@@ -50,7 +50,8 @@ export class MermaidController {
           const api = await this.loader; if (!valid()) return;
           let svg = this.cache.get(key);
           if (svg === undefined) {
-            api.initialize({startOnLoad:false,securityLevel:'strict',suppressErrorRendering:true,theme});
+            // Native SVG labels do not depend on HTML layout inside an SVG image.
+            api.initialize({startOnLoad:false,securityLevel:'strict',suppressErrorRendering:true,htmlLabels:false,theme});
             svg = (await api.render(`dsh-mermaid-${++sequence}`,source)).svg;
             if (!valid()) return;
             this.cache.set(key,svg); if (this.cache.size > 32) this.cache.delete(this.cache.keys().next().value!);
