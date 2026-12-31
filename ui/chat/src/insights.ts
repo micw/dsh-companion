@@ -1,3 +1,4 @@
+import { validCostCoverage } from './contracts';
 import { steeringFirst } from './queue';
 
 /** Browser-only projections of canonical sink metadata. No backend actions or local authority. */
@@ -18,7 +19,8 @@ function money(value: unknown): string | undefined {
   const v = record(value);
   const currency = text(v?.currency);
   const nanos = number(v?.nanos);
-  return currency && /^[A-Z]{3}$/.test(currency) && nanos !== undefined ? `${currency} ${nanos / 1e9}` : undefined;
+  return currency && /^[A-Z]{3,12}$/.test(currency) && nanos !== undefined && Number.isSafeInteger(nanos) && !Object.is(nanos, -0)
+    ? `${currency} ${nanos / 1e9}` : undefined;
 }
 
 /** A read-only disclosure; only explicit sink fields enter the DOM. */
@@ -59,15 +61,23 @@ export class SessionInsights {
         this.set('Context', v ? `Current estimate: ${numeric(v.pressureTokens)} tokens; projected: ${numeric(v.projectedTokens)} tokens; limit: ${numeric(v.contextWindow)} tokens` : undefined); break;
       }
       case 'sessionCost': {
-        const totals = Array.isArray(v?.totals) ? v.totals.slice(0, MAX_ITEMS).map(money).filter(Boolean) : [];
-        const coverage = record(v?.coverage);
-        const unknown = number(coverage?.unaccountedTurns);
-        const partial = unknown === undefined || unknown > 0;
-        const lines = totals.length ? [`${partial ? 'Known subtotal' : 'Total'}: ${totals.join(' + ')}`] : [UNAVAILABLE];
-        if (coverage) lines.push(`Accounted turns: ${numeric(coverage.accountedTurns)}; unaccounted turns: ${numeric(coverage.unaccountedTurns)}`);
+        if (!v || !validCostCoverage(v) || v.callCoverage) { this.set('Session cost', undefined); break; }
+        const totals = Array.isArray(v.totals) ? v.totals.slice(0, MAX_ITEMS).map(money).filter(Boolean) : [];
+        const { coverage } = v;
+        const partial = !coverage || coverage.unaccountedTurns > 0 || !!coverage.partiallyAccountedTurns;
+        const lines = totals.length ? [partial ? `Known subtotal: ≥${totals.join(' known; ≥')} known` : `Total: ${totals.join(' + ')}`] : [UNAVAILABLE];
+        if (coverage) {
+          const counts = [`Accounted turns: ${numeric(coverage.accountedTurns)}`];
+          if (coverage.partiallyAccountedTurns !== undefined) counts.push(`partially accounted turns: ${numeric(coverage.partiallyAccountedTurns)}`);
+          counts.push(`unaccounted turns: ${numeric(coverage.unaccountedTurns)}`);
+          lines.push(counts.join('; '));
+        }
         if (Array.isArray(v?.breakdown)) for (const item of v.breakdown.slice(0, MAX_ITEMS)) {
           const b = record(item); const amount = money(b);
-          if (amount && ['reported', 'estimated', 'virtual'].includes(String(b?.kind))) lines.push(`${b!.kind}: ${amount}`);
+          if (amount && typeof b?.kind === 'string' && ['reported', 'estimated', 'virtual'].includes(b.kind)) {
+            const calls = typeof b.calls === 'number' && Number.isSafeInteger(b.calls) && b.calls > 0 ? ` · ${numeric(b.calls)} call${b.calls === 1 ? '' : 's'}` : '';
+            lines.push(`${b.kind}${calls}: ${amount}`);
+          }
         }
         this.set('Session cost', lines.join('\n')); break;
       }

@@ -87,6 +87,24 @@ export type TranscriptOperation = {
 export const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const string = (v: unknown) => typeof v === 'string';
 const integer = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+type CostCoverage = {
+    coverage?: { accountedTurns: number; partiallyAccountedTurns?: number; unaccountedTurns: number };
+    callCoverage?: { accountedCalls: number; unaccountedCalls: number };
+};
+const costCount = (value: unknown): value is number => integer(value) && !Object.is(value, -0);
+/** Never silently downgrade malformed partial coverage to a complete total. */
+export function validCostCoverage(cost: Record<string, unknown>): cost is Record<string, unknown> & CostCoverage {
+    const { coverage, callCoverage } = cost;
+    if (callCoverage !== undefined) {
+        return coverage === undefined && record(callCoverage) && Object.keys(callCoverage).length === 2
+            && costCount(callCoverage.accountedCalls) && costCount(callCoverage.unaccountedCalls)
+            && callCoverage.accountedCalls > 0 && callCoverage.unaccountedCalls > 0;
+    }
+    return coverage === undefined || (record(coverage)
+        && Object.keys(coverage).every(key => ['accountedTurns', 'partiallyAccountedTurns', 'unaccountedTurns'].includes(key))
+        && costCount(coverage.accountedTurns) && costCount(coverage.unaccountedTurns)
+        && (coverage.partiallyAccountedTurns === undefined || costCount(coverage.partiallyAccountedTurns)));
+}
 /** Unknown extensions are ignored; malformed recognized operations throw at the boundary. */
 export function decodeTranscriptEvent(value: unknown): TranscriptOperation | undefined {
     if (!record(value) || !string(value.type) || !Array.isArray(value.args))
@@ -188,7 +206,7 @@ export function decodeTranscriptEvent(value: unknown): TranscriptOperation | und
                                 require(item.components === undefined || record(item.components));
                             }
                         }
-                    require(s.cost.coverage === undefined || record(s.cost.coverage));
+                    require(validCostCoverage(s.cost));
                 }
             }
             return { type, event: e as ProcessOperation };

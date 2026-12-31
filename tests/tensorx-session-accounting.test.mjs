@@ -70,7 +70,7 @@ for (const failed of [false, true]) {
   });
 }
 
-test('TensorX turn accounting falls back to persisted stream and omits incomplete coverage', () => {
+test('TensorX turn accounting falls back to persisted stream and labels incomplete coverage', () => {
   const streamOnly = settlement(3, 1, 123);
   delete streamOnly.event.data.accounting;
   const complete = [...start(), streamOnly, end(4)];
@@ -79,7 +79,45 @@ test('TensorX turn accounting falls back to persisted stream and omits incomplet
   delete missing.event.data.accounting;
   missing.event.data.stream = [];
   const partial = [...start(), streamOnly, record(4, 'step/start', { turn: 1, step: 2 }), missing, end(6)];
-  for (const restored of [false, true]) assert.equal(replay(partial, restored).summary().cost, undefined);
+  for (const restored of [false, true]) {
+    const cost = replay(partial, restored).summary().cost;
+    assert.deepEqual(cost.totals, [{ currency: 'USD', nanos: 123 }]);
+    assert.deepEqual(cost.callCoverage, { accountedCalls: 1, unaccountedCalls: 1 });
+  }
+});
+
+test('same-step overflow recovery preserves priced calls and does not price the failed attempt', () => {
+  const failed = settlement(6, 2, 0, true);
+  delete failed.event.data.accounting;
+  failed.event.data.stream = [{ type: 'chunk', chunk: { type: 'finish', reason: {
+    kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' },
+  } } }];
+  const recovered = settlement(10, 2, 456);
+  delete recovered.event.data.accounting;
+  recovered.event.data.stream = [{ type: 'chunk', chunk: { type: 'usage', usage, accounting: accounting(456) } }];
+  const entries = [...start(), settlement(3, 1, 123), record(4, 'step/end', { turn: 1, step: 1 }),
+    record(5, 'step/start', { turn: 1, step: 2 }), failed, record(7, 'compaction/prune', {}),
+    record(8, 'compaction/end', {}), record(9, 'request/header', { header: { config: { provider: 'tensorx', model: 'synthetic-model' } } }),
+    recovered, record(11, 'step/end', { turn: 1, step: 2 }), end(12)];
+  for (const restored of [false, true]) {
+    const cost = replay(entries, restored).summary().cost;
+    assert.deepEqual(cost.totals, [{ currency: 'USD', nanos: 579 }]);
+    assert.deepEqual(cost.callCoverage, { accountedCalls: 2, unaccountedCalls: 1 });
+  }
+});
+
+test('conflicting or duplicate evidence cannot turn into a plausible partial amount', () => {
+  const entries = [...start(), settlement(3, 1, 123), record(4, 'step/start', { turn: 1, step: 2 })];
+  const conflict = settlement(5, 2, 400);
+  conflict.event.data.accounting = accounting(401);
+  const duplicate = settlement(5, 2, 400);
+  duplicate.event.data.stream.push({ type: 'chunk', chunk: { type: 'finish', accounting: accounting(400) } });
+  const invalidAttempt = settlement(5, 2, 400, true);
+  invalidAttempt.event.data.accounting.scope = 'turn';
+  invalidAttempt.event.data.stream = [];
+  for (const entry of [conflict, duplicate, invalidAttempt]) {
+    assert.equal(replay([...entries, entry, end(6)], true).summary().cost, undefined);
+  }
 });
 
 test('DSH modelCost projection retains estimated classification and coverage independently of loaded history', () => {

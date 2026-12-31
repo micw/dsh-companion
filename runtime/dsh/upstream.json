@@ -22,7 +22,7 @@
     {
       "id": "companion-model-runtime-semantics",
       "file": "patches/0002-add-companion-model-runtime-semantics.patch",
-      "sha256": "cd55da9336359666fb299b7cfa7a4947fbdef978d0b6c7446463818be1a88585",
+      "sha256": "bf3ef64ac8c379bf6f0a5f089f6cb005885ccc79df96e0cffc7c7dad4adb286d",
       "assessment": "patches/companion-model-runtime-semantics.md",
       "upstreamDiscussion": null,
       "affectedModules": [

@@ -573,13 +573,31 @@ test('settlement accounting rejects direct and stream disagreement', () => {
   assert.equal(reconcileSettlementAccounting({ ...direct, extra: true }, undefined), undefined);
 });
 
-test('turn statistics omit a partial cost when any settled attempt lacks accounting', () => {
+test('turn statistics reject malformed accounting rather than treating it as missing', () => {
   const stats = new TurnStats(0);
   stats.addAttempt(1, 1, { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, undefined, {
     costs: [{ kind: 'reported', amount: { currency: 'USD', nanos: 1 }, source: 'provider' }],
   });
   stats.addAttempt(2, 2, { inputTokens: 1, outputTokens: 1, totalTokens: 2 });
   assert.equal(stats.finish(3, 'completed').cost, undefined);
+});
+
+test('missing pricing is not zero; known cost coverage counts calls rather than currencies', () => {
+  const stats = new TurnStats(0);
+  stats.addAttempt(1, 1, undefined);
+  assert.equal(stats.finish(2, 'error').cost, undefined);
+  stats.addAttempt(2, 2, undefined, undefined, { scope: 'call', costs: [
+    { kind: 'reported', amount: { currency: 'USD', nanos: 0 }, source: 'free' },
+    { kind: 'estimated', amount: { currency: 'EUR', nanos: 123 }, source: 'fixture' },
+  ] });
+  const cost = stats.finish(3, 'completed').cost;
+  assert.deepEqual(cost.callCoverage, { accountedCalls: 1, unaccountedCalls: 1 });
+  assert.deepEqual(cost.totals, [{ currency: 'EUR', nanos: 123 }, { currency: 'USD', nanos: 0 }]);
+  const coverage = { accountedTurns: 0, partiallyAccountedTurns: 1, unaccountedTurns: 0 };
+  assert.deepEqual(parseCostSummary({ ...cost, coverage }).coverage, coverage);
+  for (const n of [-1, -0, 0.1, null, '1', 2 ** 53]) {
+    assert.throws(() => parseCostSummary({ ...cost, coverage: { ...coverage, partiallyAccountedTurns: n } }), /invalid model-cost projection/);
+  }
 });
 
 test('turn statistics accept one final cumulative turn-cost snapshot', () => {

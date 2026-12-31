@@ -84,7 +84,8 @@ export type DshCostKind = 'reported' | 'estimated' | 'virtual';
 
 export interface DshCostSummary {
   readonly totals: readonly { readonly currency: string; readonly nanos: number }[];
-  readonly coverage?: { readonly accountedTurns: number; readonly unaccountedTurns: number };
+  readonly coverage?: { readonly accountedTurns: number; readonly partiallyAccountedTurns?: number; readonly unaccountedTurns: number };
+  readonly callCoverage?: { readonly accountedCalls: number; readonly unaccountedCalls: number };
   readonly breakdown: readonly {
     readonly kind: DshCostKind;
     readonly currency: string;
@@ -994,7 +995,8 @@ export class TurnStats {
     const costs = normalizeCosts(accounting, route);
     if (costs.length === 0) {
       this.missingAccounting += 1;
-      if (this.turnCosts !== undefined) this.invalidAccounting = true;
+      // Absence permits a known subtotal. Malformed or contradictory evidence does not.
+      if (accounting !== undefined || this.turnCosts !== undefined) this.invalidAccounting = true;
     } else if (costs[0]?.scope === 'turn') {
       if (this.turnCosts !== undefined) this.invalidAccounting = true;
       this.turnCosts = costs;
@@ -1015,13 +1017,19 @@ export class TurnStats {
 
   finish(completedAt: number, reason: string): DshTurnSummary {
     const usage = aggregateUsage(this.attempts);
-    const cost = this.invalidAccounting || this.settledAttempts === 0
-      ? undefined
-      : this.turnCosts !== undefined && this.turnCostSettlement === this.settledAttempts
-        ? aggregateCosts(this.turnCosts, this.settledAttempts)
-        : this.turnCosts === undefined && this.missingAccounting === 0
-          ? aggregateCosts(this.callCosts)
-          : undefined;
+    let cost: DshCostSummary | undefined;
+    if (!this.invalidAccounting && this.settledAttempts > 0) {
+      if (this.turnCosts !== undefined) {
+        if (this.turnCostSettlement === this.settledAttempts) cost = aggregateCosts(this.turnCosts, this.settledAttempts);
+      } else {
+        cost = aggregateCosts(this.callCosts);
+        if (cost && this.missingAccounting > 0) {
+          cost = { ...cost, callCoverage: {
+            accountedCalls: this.settledAttempts - this.missingAccounting, unaccountedCalls: this.missingAccounting,
+          } };
+        }
+      }
+    }
     const firstStep = [...this.stepStarts.keys()].sort((left, right) => left - right)[0];
     const stepStart = firstStep === undefined ? undefined : this.stepStarts.get(firstStep);
     const firstToken = firstStep === undefined ? undefined : this.firstTokens.get(firstStep);
@@ -2961,7 +2969,7 @@ export class DshClient {
         event.time,
         usage,
         route,
-        reconcileSettlementAccounting(event.data.accounting, accountingFromStream(event.data.stream)),
+        settlementCost(event.data.accounting, event.data.stream, event.type),
       );
       if (this.hasLiveAssistantText) {
         this.hasLiveAssistantText = false;
@@ -3048,7 +3056,7 @@ export class DshClient {
         event.time,
         usage,
         undefined,
-        reconcileSettlementAccounting(event.data.accounting, accountingFromStream(event.data.stream)),
+        settlementCost(event.data.accounting, event.data.stream, event.type),
       );
     }
   }
@@ -3751,11 +3759,14 @@ export function parseCostSummary(value: unknown): DshCostSummary {
   if (!isRecord(value) || !Array.isArray(value.totals) || !Array.isArray(value.breakdown)
     || !isRecord(value.coverage) || !isCount(value.coverage.accountedTurns)
     || Object.is(value.coverage.accountedTurns, -0) || !isCount(value.coverage.unaccountedTurns)
+    || (value.coverage.partiallyAccountedTurns !== undefined
+      && (!isCount(value.coverage.partiallyAccountedTurns) || Object.is(value.coverage.partiallyAccountedTurns, -0)))
     || Object.is(value.coverage.unaccountedTurns, -0)) {
     throw new Error('DSH returned an invalid model-cost projection');
   }
   const coverage = {
     accountedTurns: value.coverage.accountedTurns,
+    ...(value.coverage.partiallyAccountedTurns === undefined ? {} : { partiallyAccountedTurns: value.coverage.partiallyAccountedTurns }),
     unaccountedTurns: value.coverage.unaccountedTurns,
   };
   const totalsByCurrency = new Map<string, number>();
@@ -3976,14 +3987,29 @@ function usageFromStream(stream: unknown): unknown {
   return undefined;
 }
 
+/** Undefined is missing pricing; null marks invalid evidence and suppresses unsafe totals. */
+function settlementCost(direct: unknown, stream: unknown, type: 'assistant/message' | 'assistant/attempt'): unknown {
+  const streamed = accountingFromStream(stream);
+  if (direct === undefined && streamed === undefined) return undefined;
+  const value = reconcileSettlementAccounting(direct, streamed);
+  if (type === 'assistant/attempt' && isRecord(value) && value.scope === 'turn') return null;
+  return value ?? null;
+}
+
 function accountingFromStream(stream: unknown): unknown {
   if (!Array.isArray(stream)) return undefined;
-  for (let index = stream.length - 1; index >= 0; index--) {
-    const item = stream[index];
-    if (isRecord(item) && item.type === 'chunk' && isRecord(item.chunk)
-      && item.chunk.type === 'accounting') return item.chunk.accounting;
+  let evidence: unknown;
+  let finished = false;
+  for (const item of stream) {
+    if (!isRecord(item) || item.type !== 'chunk' || !isRecord(item.chunk)) continue;
+    const chunk = item.chunk;
+    if (chunk.type === 'accounting' || ((chunk.type === 'usage' || chunk.type === 'finish') && chunk.accounting !== undefined)) {
+      if (finished || evidence !== undefined || chunk.accounting === undefined) return null;
+      evidence = chunk.accounting;
+    }
+    if (chunk.type === 'finish') finished = true;
   }
-  return undefined;
+  return evidence;
 }
 
 function firstVisibleStreamTime(stream: unknown): number | undefined {

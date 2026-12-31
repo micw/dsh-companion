@@ -6550,7 +6550,7 @@ diff --git a/packages/llm/token-meter/src/cost-projection.ts b/packages/llm/toke
 new file mode 100644
 --- /dev/null
 +++ b/packages/llm/token-meter/src/cost-projection.ts
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,171 @@
 +/** Replayable Session projection for additive normal-Turn model costs. */
 +
 +import { z } from 'zod'
@@ -6568,7 +6568,7 @@ new file mode 100644
 +interface ModelCostState {
 +  readonly totals: readonly ModelCostTotal[]
 +  readonly breakdown: readonly ModelCostBucket[]
-+  readonly coverage: { readonly accountedTurns: number; readonly unaccountedTurns: number }
++  readonly coverage: ModelCostProjection['coverage']
 +  readonly fold: ModelCostTurnFold | null
 +}
 +
@@ -6587,7 +6587,7 @@ new file mode 100644
 +const callSchema = z.object({ accounting: accountingSchema, route: routeSchema.optional() }).strict()
 +const foldSchema: z.ZodType<ModelCostTurnFold> = z.object({
 +  turn: z.number().int().nonnegative(),
-+  phase: z.enum(['idle', 'open', 'finishClosed', 'settled']),
++  phase: z.enum(['idle', 'open', 'finishClosed', 'overflow', 'reduced', 'settled']),
 +  step: z.number().int().nonnegative().optional(),
 +  settledBy: z.enum(['message', 'retry']).optional(),
 +  route: routeSchema.optional(),
@@ -6607,8 +6607,10 @@ new file mode 100644
 +}).strict()
 +const coverageSchema = z.object({
 +  accountedTurns: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
++  partiallyAccountedTurns: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 +  unaccountedTurns: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-+}).strict()
++}).strict().transform(({ partiallyAccountedTurns, ...counts }) => partiallyAccountedTurns === undefined
++  ? counts : { ...counts, partiallyAccountedTurns })
 +
 +function canonicalSummary(value: Pick<ModelCostProjection, 'totals' | 'breakdown'>): boolean {
 +  for (let index = 1; index < value.totals.length; index++) {
@@ -6650,10 +6652,10 @@ new file mode 100644
 +  }
 +}
 +
-+/** Cumulative monetary accounting for complete normal Turns in one Session log. */
++/** Cumulative monetary accounting for closed normal Turns in one Session log. */
 +export const modelCostProjectionDefinition = {
 +  key: 'modelCost',
-+  stateVersion: 3,
++  stateVersion: 4,
 +  stateSchema,
 +  init: (): ModelCostState => ({
 +    totals: [], breakdown: [], coverage: { accountedTurns: 0, unaccountedTurns: 0 }, fold: null,
@@ -6665,17 +6667,12 @@ new file mode 100644
 +      return fold === state.fold ? state : { ...state, fold }
 +    }
 +    if (!advanced.closed.hadSettlement) return { ...state, fold: null }
-+    const coverage = advanced.completed === undefined
-+      ? {
-+        ...state.coverage,
-+        unaccountedTurns: requiredAdd(state.coverage.unaccountedTurns, 1),
-+      }
-+      : {
-+        ...state.coverage,
-+        accountedTurns: requiredAdd(state.coverage.accountedTurns, 1),
-+      }
-+    if (advanced.completed === undefined) return { ...state, coverage, fold: null }
-+    const cumulative = addSummary(state.totals, state.breakdown, advanced.completed)
++    const summary = advanced.completed ?? advanced.partial
++    const key = summary === undefined ? 'unaccountedTurns'
++      : advanced.partial === undefined ? 'accountedTurns' : 'partiallyAccountedTurns'
++    const coverage = { ...state.coverage, [key]: requiredAdd(state.coverage[key] ?? 0, 1) }
++    if (summary === undefined) return { ...state, coverage, fold: null }
++    const cumulative = addSummary(state.totals, state.breakdown, summary)
 +    return { ...cumulative, coverage, fold: null }
 +  },
 +  wire: {
@@ -6750,14 +6747,14 @@ index 8b4f7fff94..f4cd50e6b8 100644
      this.contextPressureProjectionHandle = await ctx.sessionProjections.register(contextPressureProjectionDefinition)
      await ctx.sessionProjections.register(contextBreakdownProjectionDefinition)
 diff --git a/packages/llm/token-meter/src/projection.ts b/packages/llm/token-meter/src/projection.ts
-index d26fc72506..1834d50ca8 100644
+index d26fc72506..fe4215fa49 100644
 --- a/packages/llm/token-meter/src/projection.ts
 +++ b/packages/llm/token-meter/src/projection.ts
-@@ -19,6 +19,27 @@ export interface TokenUsageProjection {
+@@ -19,6 +19,31 @@ export interface TokenUsageProjection {
    cacheWriteTokens: number
  }
  
-+/** Cumulative monetary totals for complete normal Turns, without currency conversion. */
++/** Cumulative monetary totals for closed normal Turns, without currency conversion. */
 +export interface ModelCostProjection {
 +  /** Additive totals per currency, sorted by currency. */
 +  readonly totals: readonly {
@@ -6773,7 +6770,11 @@ index d26fc72506..1834d50ca8 100644
 +  }[]
 +  /** Coverage of normal Turns that settled at least one model call. */
 +  readonly coverage: {
++    /** All settlements covered, including by a final Turn snapshot. */
 +    readonly accountedTurns: number
++    /** Some settlements lack accounting. Omitted when zero. */
++    readonly partiallyAccountedTurns?: number
++    /** No trustworthy totals. */
 +    readonly unaccountedTurns: number
 +  }
 +}
@@ -6781,11 +6782,11 @@ index d26fc72506..1834d50ca8 100644
  /**
   * Approximate context occupancy for a status display.
   *
-@@ -71,6 +92,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
+@@ -71,6 +96,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
    interface SessionProjectionMap {
      /** Provider-reported usage accumulated across the complete durable log. */
      tokenUsage: TokenUsageProjection
-+    /** Complete normal-Turn monetary totals. */
++    /** Known monetary totals for closed normal Turns. */
 +    modelCost: ModelCostProjection
      /** Newest request pressure paired with the newest known route capacity. */
      contextPressure: SessionProjectionSummaryExcluded<ContextPressureProjection>
@@ -6794,7 +6795,7 @@ diff --git a/packages/llm/token-meter/src/turn-cost.ts b/packages/llm/token-mete
 new file mode 100644
 --- /dev/null
 +++ b/packages/llm/token-meter/src/turn-cost.ts
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,336 @@
 +import type { ModelCallAccounting, ModelCallCost, ModelCostBreakdown, ModelCostKind } from '@deepseek-ai/dsh-llm'
 +import { validateModelCallAccounting } from '@deepseek-ai/dsh-llm/accounting'
 +import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
@@ -6836,7 +6837,7 @@ new file mode 100644
 +/** Replayable normal-Turn lifecycle state used by the helper and Session projection. */
 +export interface ModelCostTurnFold {
 +  readonly turn: number
-+  readonly phase: 'idle' | 'open' | 'finishClosed' | 'settled'
++  readonly phase: 'idle' | 'open' | 'finishClosed' | 'overflow' | 'reduced' | 'settled'
 +  readonly step?: number
 +  readonly settledBy?: 'message' | 'retry'
 +  readonly route?: TurnTokenUsageRoute
@@ -6851,6 +6852,7 @@ new file mode 100644
 +export interface ModelCostTurnAdvance {
 +  readonly fold?: ModelCostTurnFold
 +  readonly completed?: TurnModelCost
++  readonly partial?: TurnModelCost
 +  readonly closed?: { readonly hadSettlement: boolean }
 +}
 +
@@ -6881,11 +6883,10 @@ new file mode 100644
 +  if (current === undefined) return {}
 +  if (event.type === 'turn/end') {
 +    const valid = !current.invalid && current.turn === event.data.turn && current.phase === 'idle'
-+      && (!current.missingAccounting || current.turnScoped)
-+    const completed = valid ? summarizeCalls(current.calls) : undefined
++    const summary = valid ? summarizeCalls(current.calls) : undefined
 +    return {
 +      closed: { hadSettlement: current.hadSettlement },
-+      ...(completed === undefined ? {} : { completed }),
++      ...(summary === undefined ? {} : current.missingAccounting ? { partial: summary } : { completed: summary }),
 +    }
 +  }
 +  if (current.invalid) return { fold: current }
@@ -6894,10 +6895,16 @@ new file mode 100644
 +      ? { fold: { ...current, phase: 'open', step: event.data.step } }
 +      : { fold: { ...current, invalid: true } }
 +  }
++  // Overflow recovery can retry the same Step without llm/retry. As in
++  // compaction-basic, require durable surface progress before a fresh request.
++  if (current.phase === 'overflow' && (event.type === 'tool/result' || event.type === 'user/message')
++    && event.surfaceOp !== 'append' && event.surfaceOp?.op === 'replace') {
++    return { fold: { ...current, phase: 'reduced' } }
++  }
 +  if (event.type === 'request/header') {
-+    if (current.phase !== 'open') return { fold: current }
++    if (current.phase !== 'open' && current.phase !== 'reduced') return { fold: current }
 +    const { provider, model } = event.data.header.config
-+    return { fold: { ...current, route: { provider, model } } }
++    return { fold: { ...current, phase: 'open', route: { provider, model } } }
 +  }
 +  if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
 +    if (current.phase !== 'open' || event.data.turn !== current.turn || event.data.step !== current.step) {
@@ -6907,7 +6914,8 @@ new file mode 100644
 +    if (settlement.kind === 'invalid') {
 +      return { fold: { ...current, hadSettlement: true, invalid: true } }
 +    }
-+    const phase: ModelCostTurnFold['phase'] = event.type === 'assistant/message' ? 'settled' : 'finishClosed'
++    const phase: ModelCostTurnFold['phase'] = event.type === 'assistant/message' ? 'settled'
++      : settlement.overflow ? 'overflow' : 'finishClosed'
 +    const settlementState = {
 +      phase,
 +      ...(event.type === 'assistant/message' ? { settledBy: 'message' as const } : {}),
@@ -6934,9 +6942,9 @@ new file mode 100644
 +      turnScoped,
 +    } }
 +  }
++  const attemptClosed = current.phase === 'finishClosed' || current.phase === 'overflow' || current.phase === 'reduced'
 +  if (event.type === 'llm/retry') {
-+    const settled = current.phase === 'finishClosed'
-+      || (current.phase === 'settled' && current.settledBy === 'message')
++    const settled = attemptClosed || (current.phase === 'settled' && current.settledBy === 'message')
 +    return event.data.turn === current.turn && event.data.step === current.step && settled
 +      && !current.turnScoped
 +      ? { fold: { ...current, phase: 'settled', settledBy: 'retry' } }
@@ -6951,7 +6959,7 @@ new file mode 100644
 +    return { fold: { ...withoutSettlement, phase: 'open' } }
 +  }
 +  if (event.type === 'step/end') {
-+    const settled = current.phase === 'finishClosed' || current.phase === 'settled'
++    const settled = attemptClosed || current.phase === 'settled'
 +    return event.data.turn === current.turn && event.data.step === current.step && settled
 +      ? { fold: {
 +        turn: current.turn,
@@ -6989,23 +6997,29 @@ new file mode 100644
 +}
 +
 +type SettlementAccounting =
-+  | { readonly kind: 'missing' }
++  | { readonly kind: 'missing'; readonly overflow: boolean }
 +  | { readonly kind: 'invalid' }
-+  | { readonly kind: 'accounting'; readonly accounting: ModelCallAccounting }
++  | { readonly kind: 'accounting'; readonly overflow: boolean; readonly accounting: ModelCallAccounting }
 +
 +function settlementAccounting(
 +  event: SessionEvent<'assistant/message'> | SessionEvent<'assistant/attempt'>,
 +): SettlementAccounting {
 +  let stream: ModelCallAccounting | undefined
 +  let finished = false
++  let overflow = false
 +  for (const record of event.data.stream) {
 +    if (record.type !== 'chunk') continue
++    if (finished) return { kind: 'invalid' }
 +    if ((record.chunk.type === 'usage' || record.chunk.type === 'finish')
 +      && record.chunk.accounting !== undefined) {
-+      if (stream !== undefined || finished) return { kind: 'invalid' }
++      if (stream !== undefined) return { kind: 'invalid' }
 +      stream = record.chunk.accounting
 +    }
-+    if (record.chunk.type === 'finish') finished = true
++    if (record.chunk.type === 'finish') {
++      finished = true
++      const { reason } = record.chunk
++      overflow = reason?.kind === 'error' && reason.failure?.code === 'CONTEXT_WINDOW_EXCEEDED'
++    }
 +  }
 +  const direct = event.data.accounting
 +  try {
@@ -7018,7 +7032,7 @@ new file mode 100644
 +    return { kind: 'invalid' }
 +  }
 +  const accounting = direct ?? stream
-+  return accounting === undefined ? { kind: 'missing' } : { kind: 'accounting', accounting }
++  return accounting === undefined ? { kind: 'missing', overflow } : { kind: 'accounting', accounting, overflow }
 +}
 +
 +function accountingEquals(left: ModelCallAccounting, right: ModelCallAccounting): boolean {
@@ -7122,14 +7136,15 @@ diff --git a/packages/llm/token-meter/tests/cost-projection.spec.ts b/packages/l
 new file mode 100644
 --- /dev/null
 +++ b/packages/llm/token-meter/tests/cost-projection.spec.ts
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,205 @@
 +import { describe, expect, it } from 'vitest'
 +import { Context } from '@deepseek-ai/cordis'
 +import { createMessage, type ModelCallAccounting } from '@deepseek-ai/dsh-llm'
-+import SessionStore, { type Session } from '@deepseek-ai/dsh-session'
++import SessionStore, { SessionLogOffset, type Session } from '@deepseek-ai/dsh-session'
 +import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 +import TokenMeter from '@deepseek-ai/dsh-token-meter'
 +import type { ModelCostProjection } from '@deepseek-ai/dsh-token-meter/client'
++import { modelCostProjectionDefinition } from '../src/cost-projection.ts'
 +
 +const ZERO: ModelCostProjection = {
 +  totals: [], breakdown: [], coverage: { accountedTurns: 0, unaccountedTurns: 0 },
@@ -7221,7 +7236,7 @@ new file mode 100644
 +    const checkpoint = JSON.parse(JSON.stringify(
 +      ctx.sessionProjections.checkpoint(session),
 +    )) as ReturnType<typeof ctx.sessionProjections.checkpoint>
-+    expect(checkpoint.modelCost?.ver).toBe(3)
++    expect(checkpoint.modelCost?.ver).toBe(4)
 +    expect(ctx.sessionProjections.viewCheckpoint(checkpoint).modelCost).toEqual(expected)
 +    const row = checkpoint.modelCost!
 +    const duplicate = {
@@ -7240,6 +7255,46 @@ new file mode 100644
 +    expect(ctx.sessionProjections.snapshot(session).values.modelCost).toBeUndefined()
 +    await ctx.plugin(TokenMeter)
 +    expect(projected(ctx, session)).toEqual(expected)
++    await ctx.fiber.dispose()
++  })
++
++  it('retains priced calls from partial Turns and rebuilds obsolete checkpoints from history', async () => {
++    const { ctx, session } = await harness()
++    session.append('turn/start', { turn: 1 })
++    for (const step of [1, 2, 3]) {
++      session.append('step/start', { turn: 1, step })
++      settleMessage(session, 1, step, step === 2 ? undefined : accounting('reported', step))
++      session.append('step/end', { turn: 1, step })
++    }
++    expect(projected(ctx, session)).toEqual(ZERO)
++    const prefix = ctx.sessionProjections.checkpoint(session)
++    const cut = SessionLogOffset(session.snapshotEvents().length)
++    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
++    const expected = {
++      totals: [{ currency: 'USD', nanos: 4 }],
++      breakdown: [{ kind: 'reported', currency: 'USD', nanos: 4, calls: 2 }],
++      coverage: { accountedTurns: 0, partiallyAccountedTurns: 1, unaccountedTurns: 0 },
++    }
++    expect(projected(ctx, session)).toEqual(expected)
++    const checkpoint = ctx.sessionProjections.checkpoint(session)
++    expect(ctx.sessionProjections.viewCheckpoint(checkpoint).modelCost).toEqual(expected)
++    const events = session.snapshotEvents()
++    const zero = SessionLogOffset(0)
++    expect(ctx.sessionProjections.restore(prefix, events.slice(cut), cut, session.header, zero)
++      .snapshot.values.modelCost).toEqual(expected)
++    const old = { ...checkpoint, modelCost: { ...checkpoint.modelCost!, ver: 3, val: {
++      ...ZERO, coverage: { accountedTurns: 0, unaccountedTurns: 1 }, fold: null,
++    } } }
++    expect(ctx.sessionProjections.viewCheckpoint(old)).not.toHaveProperty('modelCost')
++    expect(ctx.sessionProjections.restore(old, events, zero, session.header, zero)
++      .snapshot.values.modelCost).toEqual(expected)
++    const schema = modelCostProjectionDefinition.wire.viewSchema
++    expect(schema.parse(expected)).toEqual(expected)
++    for (const partiallyAccountedTurns of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1']) {
++      const invalid = { ...expected, coverage: { ...expected.coverage, partiallyAccountedTurns } }
++      expect(schema.safeParse(invalid).success).toBe(false)
++      expect(modelCostProjectionDefinition.stateSchema.safeParse({ ...invalid, fold: null }).success).toBe(false)
++    }
 +    await ctx.fiber.dispose()
 +  })
 +
@@ -7304,10 +7359,12 @@ diff --git a/packages/llm/token-meter/tests/turn-cost.spec.ts b/packages/llm/tok
 new file mode 100644
 --- /dev/null
 +++ b/packages/llm/token-meter/tests/turn-cost.spec.ts
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,269 @@
 +import { describe, expect, it } from 'vitest'
 +import type { ModelCallAccounting } from '@deepseek-ai/dsh-llm'
 +import type { SessionEvent } from '@deepseek-ai/dsh-session'
++import { SessionSeq } from '@deepseek-ai/dsh-session'
++import { modelCostProjectionDefinition as projection } from '../src/cost-projection.ts'
 +import { deriveTurnCost } from '../src/turn-cost.ts'
 +
 +function event(seq: number, type: string, data: unknown): SessionEvent {
@@ -7450,6 +7507,54 @@ new file mode 100644
 +        source: 'turn-total', tariffVersion: 'v1', route: { provider: 'route', model: 'model' },
 +      }],
 +    })
++  })
++
++  it('retains costs across same-Step context recovery but not arbitrary duplicate settlements', () => {
++    const price = accounting('reported', 'USD', 7, 'wire')
++    const overflow = event(4, 'assistant/attempt', {
++      turn: 1, step: 104, stream: [
++        { type: 'chunk', time: 3, chunk: { type: 'usage', usage: { inputTokens: 0, outputTokens: 0 } } },
++        { type: 'chunk', time: 4, chunk: { type: 'finish', reason: {
++          kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'too large' },
++        } } },
++      ],
++    })
++    const reduction = Array.from({ length: 29 }, (_, index) => [
++      event(5 + index * 2, 'compaction/prune', {}),
++      { ...event(6 + index * 2, 'tool/result', {}),
++        surfaceOp: { op: 'replace', startSeq: SessionSeq(index), endSeq: SessionSeq(index) } } as SessionEvent,
++    ]).flat()
++    const compact = [
++      ...reduction,
++      event(63, 'compaction/start', { turn: 1, compactionId: 'compact' }),
++      event(64, 'compaction/end', { turn: 1, compactionId: 'compact' }),
++    ]
++    const request = header(65, 'route', 'model')
++    const events = (...recovery: SessionEvent[]) => complete(
++      start(2, 104), ...recovery, message(66, 104, price), end(67, 104),
++    )
++    const project = (slice: SessionEvent[]) => projection.wire.view(slice.reduce((state, item) =>
++      projection.stateSchema.parse(projection.apply(state, item)), projection.init()))
++    const recovered = events(overflow, ...compact, request)
++    expect(deriveTurnCost(recovered)).toBeUndefined()
++    expect(project(recovered)).toEqual({
++      totals: [{ currency: 'USD', nanos: 7 }],
++      breakdown: [{ currency: 'USD', kind: 'reported', calls: 1, nanos: 7 }],
++      coverage: { accountedTurns: 0, partiallyAccountedTurns: 1, unaccountedTurns: 0 },
++    })
++    for (const invalid of [
++      events(overflow, request),
++      events(overflow, ...compact),
++      events(event(3, 'assistant/attempt', { turn: 1, step: 104, stream: [] }), ...compact, request),
++      events(message(3, 104, price), ...compact, request),
++      events(overflow, ...compact, request, message(66, 104, price)),
++      complete(start(2, 1), message(3, 1, price), end(4, 1), start(5, 2),
++        message(6, 2, accounting('reported', 'USD', -1, 'wire')), end(7, 2)),
++    ]) {
++      expect(project(invalid)).toEqual({
++        totals: [], breakdown: [], coverage: { accountedTurns: 0, unaccountedTurns: 1 },
++      })
++    }
 +  })
 +
 +  it('rejects accounting without the required scope', () => {

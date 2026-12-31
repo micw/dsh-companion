@@ -37,10 +37,31 @@ test('insights uses canonical current selection, whitelist fields, no raw metada
   insights.reset(); assert.doesNotMatch(root.textContent!, /Safe|123|pro|Reasoning: high/); assert.equal(root.querySelectorAll('dd').length, 5);
   insights.dispose(); event('modelSelection', {provider:'p',model:'m'}); assert.equal(root.children.length, 0);
 });
+test('partially accounted turns alone keep session insights incomplete until a complete snapshot', () => {
+  const root = fixture(); const insights = new SessionInsights(root);
+  const amount = { currency: 'USD', nanos: 12000000 };
+  const show = (coverage: unknown) => insights.event({ type: 'sessionCost', args: [{
+    coverage, totals: [amount], breakdown: [{ ...amount, kind: 'virtual', calls: 2 }],
+  }] });
+  const coverage = { accountedTurns: 0, partiallyAccountedTurns: 1, unaccountedTurns: 0 };
+  show(coverage);
+  assert.match(root.textContent!, /Known subtotal: ≥USD 0\.012 known/);
+  assert.match(root.textContent!, /Accounted turns: 0; partially accounted turns: 1; unaccounted turns: 0/);
+  assert.match(root.textContent!, /virtual · 2 calls: USD 0\.012/);
+  insights.reset(); show(coverage);
+  assert.match(root.textContent!, /≥USD 0\.012 known/);
+  show({ accountedTurns: 1, unaccountedTurns: 0 });
+  assert.match(root.textContent!, /Total: USD 0\.012/);
+  assert.doesNotMatch(root.textContent!, /known|partially accounted/);
+  for (const invalid of [-1, -0, 0.1, '1', null, Number.MAX_SAFE_INTEGER + 1]) {
+    show({ ...coverage, partiallyAccountedTurns: invalid });
+    assert.doesNotMatch(root.textContent!, /USD|Total:/);
+  }
+});
 test('cost keeps currencies and incomplete coverage explicit, malformed metadata never invents zero', () => {
   const root = fixture(); const insights = new SessionInsights(root);
   insights.event({ type: 'sessionCost', args: [{ totals: [{currency:'USD',nanos:12000000},{currency:'EUR',nanos:2000000000}], coverage:{accountedTurns:2,unaccountedTurns:1}, breakdown:[{kind:'estimated',currency:'USD',nanos:12000000}] }] });
-  assert.match(root.textContent!, /Known subtotal: USD 0\.012 \+ EUR 2/); assert.match(root.textContent!, /unaccounted turns: 1/);
+  assert.match(root.textContent!, /Known subtotal: ≥USD 0\.012 known; ≥EUR 2 known/); assert.match(root.textContent!, /unaccounted turns: 1/);
   for (const type of ['modelSelection','permissionSelection','contextPressure','sessionCost','providerAccounts']) {
     for (const value of [null, [], 'SECRET', {unknownSecret:'SECRET',pressureTokens:NaN,totals:[{currency:'USD',nanos:Infinity}]}]) assert.doesNotThrow(() => insights.event({type,args:[value]}));
   }

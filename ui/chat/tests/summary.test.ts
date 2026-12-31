@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { decodeTranscriptEvent } from '../src/contracts';
 import { renderTurnSummary, updateTurnSummary } from '../src/summary';
 function fixture(summary: unknown) {
   const dom = new JSDOM('<main></main>', { pretendToBeVisual: true });
@@ -42,6 +43,28 @@ test('known subtotal keeps currencies separate and includes estimated virtual re
   assert.match(f.button('cost').textContent!, /2 currencies · known subtotal/);
   for (const text of ['Known subtotal (USD)', 'Known subtotal (EUR)', 'Unaccounted turns1', 'Estimated', 'Virtual', 'Reported', 'Model call', 'public-rate', 'v1', 'Cache read']) assert.ok(f.panel('cost').textContent!.includes(text), text);
   assert.doesNotMatch(f.panel('cost').textContent!, /Complete turn snapshot|Cache write|Output/);
+});
+test('partial call coverage survives restore and live updates without labeling a subtotal as exact', () => {
+  const amount = { currency: 'USD', nanos: 12999999 };
+  const cost = { totals: [amount], breakdown: [{ ...amount, kind: 'estimated', calls: 2 }] };
+  const partial = { ...cost, callCoverage: { accountedCalls: 2, unaccountedCalls: 3 } };
+  const decode = (value: unknown) => decodeTranscriptEvent({ type: 'process', args: [{ type: 'turn-summary', turn: 1, summary: { cost: value } }] });
+  assert.ok(decode(partial));
+  const f = fixture({ cost: partial });
+  assert.equal(f.button('cost').textContent, '≥$0.012 known');
+  assert.match(f.panel('cost').textContent!, /Known subtotal \(USD\)≥\$0\.012999999 knownAccounted calls2Unaccounted calls3Estimated · 2 calls/);
+  assert.doesNotMatch(f.panel('cost').textContent!, /Total \(/);
+  f.button('cost').click(); updateTurnSummary(f.root, { cost });
+  assert.equal(f.button('cost').textContent, '~$0.013');
+  assert.equal(f.panel('cost').hidden, false);
+  assert.match(f.panel('cost').textContent!, /Total \(USD\)/);
+  assert.doesNotMatch(f.panel('cost').textContent!, /known|Unaccounted/);
+  for (const invalid of [null, {}, { accountedCalls: 2 }, ...[-1, -0, 0, '1', 0.1, Infinity, Number.MAX_SAFE_INTEGER + 1].map(unaccountedCalls => ({ accountedCalls: 2, unaccountedCalls }))]) {
+    const malformed = { ...cost, callCoverage: invalid };
+    assert.throws(() => decode(malformed), /Invalid process event/);
+    updateTurnSummary(f.root, { cost: malformed }); assert.equal(f.button('cost'), null);
+  }
+  assert.throws(() => decode({ ...partial, coverage: { accountedTurns: 1, unaccountedTurns: 0 } }));
 });
 test('low cost compact labels use three decimals while details retain exact small cost', () => {
   const f = fixture({cost:{totals:[{currency:'USD',nanos:1234}],breakdown:[{kind:'estimated',currency:'USD',nanos:1234,calls:1}]}});

@@ -1,3 +1,5 @@
+import { validCostCoverage } from './contracts';
+
 /** Browser-only turn statistics. Wire values are projected onto an allowlist;
  * model text and arbitrary metadata are never interpreted as HTML. */
 type RecordValue = Record<string, unknown>;
@@ -13,7 +15,7 @@ const entries = (value: unknown): unknown[] => Array.isArray(value) ? value.slic
 const names = (value: unknown): string => entries(value).filter((item): item is string => typeof item === 'string').map(item => item.slice(0, 256)).join(', ');
 function amount(value: unknown): Amount | undefined {
   const item = record(value);
-  return typeof item.currency === 'string' && /^[A-Z]{3}$/.test(item.currency) && count(item.nanos)
+  return typeof item.currency === 'string' && /^[A-Z]{3,12}$/.test(item.currency) && count(item.nanos) && !Object.is(item.nanos, -0)
     ? { currency: item.currency, nanos: item.nanos } : undefined;
 }
 function kind(value: unknown): string | undefined {
@@ -126,19 +128,36 @@ function costData(value: unknown): { label: string; rows: Row[] } | undefined {
   const breakdown = entries(cost.breakdown).map(record).filter(item => amount(item) && kind(item.kind) && count(item.calls));
   const details = entries(cost.details).map(record).filter(item => amount(item) && kind(item.kind) && count(item.calls) && (item.scope === 'call' || item.scope === 'turn'));
   if (!totals.length && !breakdown.length && !details.length) return undefined;
-  const coverage = record(cost.coverage);
-  const incomplete = count(coverage.unaccountedTurns) && coverage.unaccountedTurns > 0;
-  let label = totals.length === 1 ? money(totals[0], true) : totals.length ? `${totals.length} currencies` : 'Known cost details';
+  if (!validCostCoverage(cost)) return undefined;
+  const { coverage, callCoverage } = cost;
+  const incomplete = !!callCoverage || !!coverage?.partiallyAccountedTurns || !!coverage?.unaccountedTurns;
+  // Never round a lower bound upward, even in a compact label.
+  const first = totals[0];
+  const unit = first && first.nanos < 100_000_000 ? 1_000_000 : 100_000;
+  const compact = first && incomplete ? { ...first, nanos: first.nanos - first.nanos % unit } : first;
+  let label = totals.length === 1 ? money(compact, true) : totals.length ? `${totals.length} currencies` : 'Known cost details';
   const kinds = new Set(breakdown.map(item => item.kind));
   if (totals.length !== 1) { if (incomplete) label += ' · known subtotal'; }
   else if (incomplete) label = `≥${label} known`;
   else if (kinds.size > 1) label = `Σ ${label}`;
   else if (kinds.has('estimated')) label = `~${label}`;
   else if (kinds.has('virtual')) label = `${label} equivalent`;
-  const result: Row[] = totals.map(total => [`${incomplete ? 'Known subtotal' : 'Total'} (${total.currency})`, money(total)]);
-  if (count(coverage.accountedTurns)) result.push(['Accounted turns', integers.format(coverage.accountedTurns)]);
-  if (count(coverage.unaccountedTurns)) result.push(['Unaccounted turns', integers.format(coverage.unaccountedTurns)]);
-  for (const bucket of breakdown) result.push([`${kind(bucket.kind)} · ${integers.format(bucket.calls as number)} call${bucket.calls === 1 ? '' : 's'}`, money(amount(bucket)!)]);
+  const result: Row[] = totals.map(total => [
+    `${incomplete ? 'Known subtotal' : 'Total'} (${total.currency})`, incomplete ? `≥${money(total)} known` : money(total),
+  ]);
+  if (callCoverage) {
+    result.push(['Accounted calls', integers.format(callCoverage.accountedCalls)]);
+    result.push(['Unaccounted calls', integers.format(callCoverage.unaccountedCalls)]);
+  }
+  if (coverage) {
+    result.push(['Accounted turns', integers.format(coverage.accountedTurns)]);
+    if (coverage.partiallyAccountedTurns !== undefined) result.push(['Partially accounted turns', integers.format(coverage.partiallyAccountedTurns)]);
+    result.push(['Unaccounted turns', integers.format(coverage.unaccountedTurns)]);
+  }
+  for (const bucket of breakdown) {
+    const calls = `${integers.format(bucket.calls as number)} call${bucket.calls === 1 ? '' : 's'}`;
+    result.push([`${kind(bucket.kind)} · ${calls}${incomplete ? ` (${bucket.currency})` : ''}`, money(amount(bucket)!)]);
+  }
   for (const detail of details) {
     result.push([`${kind(detail.kind)} detail (${detail.currency})`, money(amount(detail)!)]);
     result.push(['Coverage', detail.scope === 'turn' ? 'Complete turn snapshot' : 'Model call']);

@@ -1366,19 +1366,29 @@ function syncPendingAgentRows() {
   sharedTranscript.event({ type: 'queue', args: [hostQueue] });
 }
 
+function incompleteSessionCost(cost) {
+  return cost.coverage?.partiallyAccountedTurns > 0 || cost.coverage?.unaccountedTurns > 0;
+}
+
 function appendCostBreakdown(panel, cost) {
   const rows = [];
-  for (const total of cost.totals) rows.push([`Total (${total.currency})`, formatMoney(total)]);
+  const partial = incompleteSessionCost(cost);
+  for (const total of cost.totals) {
+    rows.push([`${partial ? 'Known subtotal' : 'Total'} (${total.currency})`, partial ? `≥${formatMoney(total, undefined, true)} known` : formatMoney(total)]);
+  }
   if (isRecord(cost.coverage)) {
     rows.push(['Accounted turns', String(cost.coverage.accountedTurns)]);
-    if (cost.coverage.unaccountedTurns > 0) {
+    if (cost.coverage.partiallyAccountedTurns !== undefined) {
+      rows.push(['Partially accounted turns', String(cost.coverage.partiallyAccountedTurns)]);
+    }
+    if (partial) {
       rows.push(['Unaccounted turns', String(cost.coverage.unaccountedTurns)]);
     }
   }
   for (const bucket of cost.breakdown) {
     rows.push([
-      `${titleCase(bucket.kind)} · ${String(bucket.calls)} call${bucket.calls === 1 ? '' : 's'}`,
-      formatMoney(bucket),
+      `${titleCase(bucket.kind)} · ${String(bucket.calls)} call${bucket.calls === 1 ? '' : 's'}${partial ? ` (${bucket.currency})` : ''}`,
+      formatMoney(bucket, undefined, partial),
     ]);
   }
   for (const detail of cost.details ?? []) {
@@ -1410,12 +1420,15 @@ function appendCostBreakdown(panel, cost) {
 }
 
 function compactCostSummary(cost, smallAmountDigits) {
+  const partial = incompleteSessionCost(cost);
   if (cost.totals.length !== 1) {
-    const suffix = cost.coverage?.unaccountedTurns > 0 ? ' · known subtotal' : '';
+    const suffix = partial ? ' · known subtotal' : '';
     return `${String(cost.totals.length)} currencies${suffix}`;
   }
-  const amount = formatMoney(cost.totals[0], smallAmountDigits);
-  if (cost.coverage?.unaccountedTurns > 0) return `≥${amount} known`;
+  const total = cost.totals[0];
+  const unit = total.nanos < 100_000_000 ? 1_000_000 : 100_000;
+  const amount = formatMoney(partial ? { ...total, nanos: total.nanos - total.nanos % unit } : total, smallAmountDigits);
+  if (partial) return `≥${amount} known`;
   const kinds = new Set(cost.breakdown.map((bucket) => bucket.kind));
   if (kinds.size > 1) return `Σ ${amount}`;
   if (kinds.has('estimated')) return `~${amount}`;
@@ -1423,10 +1436,11 @@ function compactCostSummary(cost, smallAmountDigits) {
   return amount;
 }
 
-function formatMoney(amount, smallAmountDigits) {
+function formatMoney(amount, smallAmountDigits, fullPrecision = false) {
   const value = amount.nanos / 1_000_000_000;
-  const digits = value > 0 && value < 0.000001 ? 9 : value < 0.01 ? 6 : 4;
-  const fixedDigits = smallAmountDigits !== undefined && value < 0.1 ? smallAmountDigits : undefined;
+  // Rounding up a known subtotal would overstate the lower bound.
+  const digits = fullPrecision || (value > 0 && value < 0.000001) ? 9 : value < 0.01 ? 6 : 4;
+  const fixedDigits = !fullPrecision && smallAmountDigits !== undefined && value < 0.1 ? smallAmountDigits : undefined;
   try {
     return new Intl.NumberFormat(amount.currency === 'USD' ? 'en-US' : undefined, {
       style: 'currency',
@@ -2924,8 +2938,10 @@ function isCostSummary(value) {
   if (!isRecord(value) || Object.keys(value).some((key) => (
     !['totals', 'breakdown', 'details', 'coverage'].includes(key)
   )) || (value.coverage !== undefined && (!isRecord(value.coverage)
-    || Object.keys(value.coverage).length !== 2
+    || Object.keys(value.coverage).some((key) => !['accountedTurns', 'partiallyAccountedTurns', 'unaccountedTurns'].includes(key))
     || !isCount(value.coverage.accountedTurns) || Object.is(value.coverage.accountedTurns, -0)
+    || (value.coverage.partiallyAccountedTurns !== undefined
+      && (!isCount(value.coverage.partiallyAccountedTurns) || Object.is(value.coverage.partiallyAccountedTurns, -0)))
     || !isCount(value.coverage.unaccountedTurns) || Object.is(value.coverage.unaccountedTurns, -0)))
     || !Array.isArray(value.totals) || !value.totals.every(isMonetaryAmount)
     || !Array.isArray(value.breakdown)) return false;
