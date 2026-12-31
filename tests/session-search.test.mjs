@@ -55,8 +55,18 @@ async function providerHarness(t) {
   await flush();
   posts.length = 0;
   let requestId = 0;
-  return { posts, calls, search: async (query, allWorkspaces = false) => { receive({ type: 'search', query, requestId: ++requestId, allWorkspaces }); await flush(); } };
+  return { provider, posts, calls, search: async (query, allWorkspaces = false) => { receive({ type: 'search', query, requestId: ++requestId, allWorkspaces }); await flush(); } };
 }
+
+test('armed goals bridge idle rounds on the existing sidebar indicator without changing foreground state', async t => {
+  const f = await providerHarness(t);
+  f.provider.setGoalContinuing('second', true);
+  await flush();
+  assert.deepEqual(Array.from(f.posts.at(-1).sessions, s => [s.running, !!s.backgroundRunning]), [[false, false], [false, true]]);
+  f.provider.setGoalContinuing('second', false);
+  await flush();
+  assert.equal(f.posts.at(-1).sessions[1].backgroundRunning, undefined);
+});
 
 test('sidebar waits for DSH and publishes exactly its ordered results and hasMore', async t => {
   const f = await providerHarness(t);

@@ -23,6 +23,7 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
   private view: vscode.WebviewView | undefined;
   private receive: vscode.Disposable | undefined;
   private activeSessionId: string | undefined;
+  private readonly continuingGoals = new Set<string>();
   private readonly outlineRequests = new Map<string, { requestId: number; controller: AbortController }>();
   private searchRequest = 0;
   private searchController: AbortController | undefined;
@@ -137,6 +138,14 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     });
   }
 
+  /** Keep an open editor's existing activity marker through gaps between autonomous rounds. */
+  setGoalContinuing(sessionId: string, active: boolean): void {
+    if (this.disposed || this.continuingGoals.has(sessionId) === active) return;
+    if (active) this.continuingGoals.add(sessionId);
+    else this.continuingGoals.delete(sessionId);
+    if (this.view) void this.publish();
+  }
+
   /** Marks the Session shown by the active Companion editor. */
   setActiveSession(sessionId: string | undefined): void {
     if (sessionId === this.activeSessionId) return;
@@ -240,6 +249,7 @@ export class SessionSidebarProvider implements vscode.WebviewViewProvider, vscod
     const roots = vscode.workspace.workspaceFolders?.map(folder => folder.uri.fsPath) ?? [];
     return {
       ...session,
+      ...(this.continuingGoals.has(session.sessionId) ? { backgroundRunning: true } : {}),
       workspaceKind: sessionWorkspaceKind(session.cwd, roots),
       ...(session.cwd === undefined ? {} : { workspaceLabel: basename(session.cwd) || session.cwd }),
     };

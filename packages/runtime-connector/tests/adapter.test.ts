@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAdapter, type AdapterClients } from '../src/adapter.ts';
 
-function fixture() {
+function fixture(executeGoalCommand?: (line: string) => Promise<{kind: 'success' | 'error'; text?: string}>) {
   const events: unknown[] = [];
   const calls: unknown[] = [];
   let disposed = 0;
@@ -13,7 +13,8 @@ function fixture() {
       calls.push(sessionId);
       sink.reset();
       sink.history('assistant', 'Restored');
-      return { prompt: async (text, requestId) => { calls.push({ text, requestId }); },
+      return { ...(executeGoalCommand ? { executeGoalCommand } : {}),
+        prompt: async (text, requestId) => { calls.push({ text, requestId }); },
         cancel: async () => { calls.push('cancel'); }, loadOlder: async () => { calls.push('older'); },
         selectModel: async selection => { calls.push(selection); },
         answerApproval: token => token === 'live', dispose: () => { disposed++; } };
@@ -23,6 +24,41 @@ function fixture() {
     emit: (clientId, channelId, event) => events.push({ clientId, channelId, event }) }, constructors);
   return { adapter, events, calls, disposed: () => disposed };
 }
+
+test('/goal requires explicit command mode, matching text and an attached capable client', async () => {
+  const commands: string[] = [];
+  const f = fixture(async line => {
+    commands.push(line);
+    if (line === '/goal bad') return { kind: 'error', text: 'Rejected' };
+    if (line === '/goal malformed') return { kind: 'success', text: 42 as unknown as string };
+    return { kind: 'success', text: 'Done', privateField: true };
+  });
+  const send = (text: string, mode?: string) => f.adapter.execute('a', 'session.send', {
+    channelId: 'c', text, ...(mode ? { mode } : {}),
+  });
+  await f.adapter.execute('a', 'session.attach', { sessionId: 's1', channelId: 'c' });
+  assert.equal((f.events.at(-1) as any).event.args[0].goalCommand, true);
+  for (const mode of [undefined, 'steer', 'queue']) await assert.rejects(send('  /goal clear ', mode), /explicit/);
+  for (const text of ['/goals', '/goal\u00a0x', '/Goal', '/other']) {
+    await assert.rejects(send(text, 'goal'), /explicit/);
+    await send(text);
+  }
+  assert.equal(f.calls.length, 5);
+  for (const line of ['/goal', '/goal\tpause', '/goal\nresume', '/goal\redit', '/goal x']) {
+    assert.deepEqual(await send(`  ${line} `, 'goal'), { kind: 'success', text: 'Done' });
+  }
+  assert.deepEqual(commands, ['/goal', '/goal\tpause', '/goal\nresume', '/goal\redit', '/goal x']);
+  assert.deepEqual(await send('/goal bad', 'goal'), { kind: 'error', text: 'Rejected' });
+  await assert.rejects(send('/goal malformed', 'goal'), /Invalid/);
+  assert.equal(f.calls.length, 5);
+  await f.adapter.dispose();
+  const legacy = fixture();
+  await legacy.adapter.execute('a', 'session.attach', { sessionId: 's1', channelId: 'c' });
+  assert.equal((legacy.events.at(-1) as any).event.args[0].goalCommand, false);
+  await assert.rejects(legacy.adapter.execute('a', 'session.send', { channelId: 'c', text: '/goal', mode: 'goal' }), /unsupported/);
+  assert.deepEqual(legacy.calls, ['s1']);
+  await legacy.adapter.dispose();
+});
 
 test('construction is lazy; list and attached sessions use DSH facade and replay sink events', async () => {
   const f = fixture();
@@ -144,7 +180,7 @@ test('capability follows replay before attach acknowledgement; selection waits w
   const f = modelFixture();
   await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's1' });
   assert.deepEqual(f.events.map(event => event.type), ['reset', 'modelCatalog', 'remoteCapabilities']);
-  assert.deepEqual(f.events[2].args, [{ modelSelection: true, queue: false, steering: false, stopClearsQueue: false }]);
+  assert.deepEqual(f.events[2].args, [{ goalCommand: false, modelSelection: true, queue: false, steering: false, stopClearsQueue: false }]);
   let settled = false;
   const selecting = f.adapter.execute('a', 'session.model.select', { channelId: 'c', provider: 'p', model: 'm' })
     .then(result => { settled = true; return result; });
@@ -274,7 +310,7 @@ function queueFixture(partial = false) {
 test('queue capabilities require every method; send validates modes and forwards idle steer unchanged', async () => {
   const f = queueFixture();
   await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's' });
-  assert.deepEqual(f.events.at(-1)?.args, [{ modelSelection: true, queue: true, steering: true, stopClearsQueue: true }]);
+  assert.deepEqual(f.events.at(-1)?.args, [{ goalCommand: false, modelSelection: true, queue: true, steering: true, stopClearsQueue: true }]);
   const send = (mode?: unknown) => f.adapter.execute('a', 'session.send', { channelId: 'c', text: 'hello', mode });
   await f.adapter.execute('a', 'session.send', { channelId: 'c', text: 'hello' });
   assert.equal((f.calls.at(-1) as { mode: string }).mode, 'queue');
@@ -292,7 +328,7 @@ test('queue capabilities require every method; send validates modes and forwards
   await f.adapter.dispose();
   const old = queueFixture(true);
   await old.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 's' });
-  assert.deepEqual(old.events.at(-1)?.args, [{ modelSelection: true, queue: false, steering: false, stopClearsQueue: false }]);
+  assert.deepEqual(old.events.at(-1)?.args, [{ goalCommand: false, modelSelection: true, queue: false, steering: false, stopClearsQueue: false }]);
   assert.deepEqual(await old.adapter.execute('a', 'session.stop', { channelId: 'c' }), {});
   assert.deepEqual(old.calls, ['cancel']);
   await old.adapter.dispose();

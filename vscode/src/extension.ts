@@ -8,8 +8,8 @@ import { isOpenFileMessage, resolveLocalFilePath, uriForLocalFile } from './file
 import type { OpenFileMessage } from './fileLinks';
 import { isLoadMarkdownImageMessage, readSessionMarkdownImage } from './localMarkdownImages';
 import { isCopyTextMessage } from './clipboardMessages';
-import { isLoadImageMessage, isQueueActionMessage, isStopMessage, isSubmitMessage } from './queueMessages';
-import type { LoadImageMessage, QueueActionMessage, SubmitMessage } from './queueMessages';
+import { isGoalCommandMessage, isLoadImageMessage, isQueueActionMessage, isStopMessage, isSubmitMessage } from './queueMessages';
+import type { GoalCommandMessage, LoadImageMessage, QueueActionMessage, SubmitMessage } from './queueMessages';
 import { isAnswerApprovalMessage, isApproveWithFullAccessMessage } from './approvalMessages';
 import { createFullAccessApprovalHandler } from './fullAccessApproval';
 import type { AnswerApprovalMessage } from './approvalMessages';
@@ -25,7 +25,8 @@ import { companionLifecycleRoot } from './runtimeInstaller';
 import { installRestoreTraceSink, isDiagnosticBatchMessage, isDiagnosticScrollMessage, restoreTrace } from './restoreDiagnostics';
 import { TabStatusProjection } from './tabStatus';
 import { BackgroundOutput } from './backgroundOutput';
-import type { DshBackgroundItem } from './dshClient';
+import type { DshBackgroundItem, DshGoalActivity } from './dshClient';
+import { applyGoalAction, isGoalActionMessage, type GoalActionMessage } from './goalActions';
 import { WebviewMessenger } from './webviewMessenger';
 import { SettingsEditor } from './settingsEditor';
 
@@ -361,7 +362,9 @@ function configureChatEditor(
   });
   const seenKey = (sessionId: string) => `sessionSeenThrough:${sessionId}`;
   const seenThrough = restoredSessionId === undefined ? 0 : context.globalState.get<number>(seenKey(restoredSessionId), 0);
-  const tabStatus = new TabStatusProjection(seenThrough, restoredSessionId !== undefined && initialForkDraft === undefined);
+  const restoring = restoredSessionId !== undefined && initialForkDraft === undefined;
+  const tabStatus = new TabStatusProjection(seenThrough, restoring, restoring);
+  let currentGoal: DshGoalActivity | null | undefined;
   const mediaRoot = vscode.Uri.joinPath(context.extensionUri, 'media');
   let disposed = false;
   let sessionCwd: string | undefined;
@@ -485,6 +488,15 @@ function configureChatEditor(
       if (items.length === 0) acknowledge();
       post(panel, { type: 'backgroundActivity', items });
     },
+    goal => {
+      if (initialForkDraft !== undefined || disposed) return;
+      currentGoal = goal;
+      tabStatus.setGoal(goal?.phase, goal?.activation ?? 'unknown');
+      if (traceSessionId) sessionTree.setGoalContinuing(traceSessionId, goal?.phase === 'active' && goal.activation === 'armed');
+      renderTab();
+      acknowledge();
+      post(panel, { type: 'goalActivity', goal });
+    },
   ).then((connected) => {
     // A closed panel must release a late graph without publishing readiness or sending its draft.
     if (disposed) {
@@ -573,7 +585,45 @@ function configureChatEditor(
       if (current()) post(panel, { type: 'markdownImageFailed', requestId: message.requestId });
     } finally { markdownImageRequests.delete(message.requestId); }
   };
+  let goalPending = false;
+  const runGoal = async (message: GoalCommandMessage) => {
+    if (goalPending) {
+      post(panel, { type: 'goalResult', requestId: message.requestId, kind: 'error', text: 'A goal action is already pending.' });
+      return;
+    }
+    goalPending = true;
+    try {
+      if (initialForkDraft !== undefined) throw new Error('Start the fork before using /goal.');
+      const bound = await ready;
+      if (disposed || bound !== client) return;
+      const result = await bound.executeGoalCommand(message.text, message.images);
+      if (!disposed) post(panel, { type: 'goalResult', requestId: message.requestId, ...result });
+    } catch (error) {
+      if (!disposed) post(panel, { type: 'goalResult', requestId: message.requestId, kind: 'error',
+        text: error instanceof Error ? error.message : 'Goal command failed. Check /goal before retrying.' });
+    } finally { goalPending = false; }
+  };
+  const runGoalAction = async (message: GoalActionMessage) => {
+    const reply = (kind: 'success' | 'error' | 'cancelled', text?: string) => {
+      if (!disposed) post(panel, { type: 'goalActionResult', requestId: message.requestId, kind, text });
+    };
+    if (goalPending) return reply('error', 'A goal action is already pending.');
+    goalPending = true;
+    try {
+      if (initialForkDraft !== undefined) throw new Error('Cannot change a goal from a fork preview.');
+      const bound = await ready;
+      const outcome = await applyGoalAction(message, bound,
+        () => !disposed && bound === client ? currentGoal : undefined,
+        async () => await vscode.window.showWarningMessage(
+          'Clear the goal for this Session? Automatic continuation will stop. Session history is retained.',
+          { modal: true }, 'Clear goal') === 'Clear goal');
+      reply(outcome);
+    } catch (error) {
+      reply('error', error instanceof Error ? error.message : 'Goal action failed. Check /goal before retrying.');
+    } finally { goalPending = false; }
+  };
   const receive = panel.webview.onDidReceiveMessage((message: unknown) => {
+    if (isGoalActionMessage(message)) { void runGoalAction(message); return; }
     if (backgroundOutput.receive(message, client)) return;
     if (isLoadMarkdownImageMessage(message)) { void loadMarkdownImage(message); return; }
     if (typeof message === 'object' && message !== null && !Array.isArray(message)
@@ -622,6 +672,7 @@ function configureChatEditor(
         if (!disposed) void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
       });
     }
+    if (isGoalCommandMessage(message)) { void runGoal(message); return; }
     if (isSubmitMessage(message)) {
       if (initialForkDraft === undefined) void submitCurrent(message);
       else void activateForkDraft(message);
@@ -721,7 +772,10 @@ function configureChatEditor(
     panelFileLinks.delete(panel);
     cancelCurrentRender();
     const sessionId = client?.sessionId ?? restoredSessionId;
-    if (sessionId !== undefined && panelsBySessionId.get(sessionId) === panel) panelsBySessionId.delete(sessionId);
+    if (sessionId !== undefined && panelsBySessionId.get(sessionId) === panel) {
+      panelsBySessionId.delete(sessionId);
+      sessionTree.setGoalContinuing(sessionId, false);
+    }
     sessionTree.setActiveSession(activeCompanionSessionId());
     client?.dispose();
   });
@@ -747,6 +801,7 @@ async function connect(
   onBranchTitle?: (seq: number, title: string) => void,
   previewAtSeq?: number,
   onBackgroundActivity?: (items: readonly DshBackgroundItem[]) => void,
+  onGoalActivity?: (goal: DshGoalActivity | null) => void,
 ): Promise<ConnectedChat> {
   let cookie = await context.secrets.get(COOKIE_SECRET_KEY);
   let runtime = await runtimeControlPromise;
@@ -844,6 +899,7 @@ async function connect(
       post(panel, { type: 'process', event });
     },
     backgroundActivity: (items: readonly DshBackgroundItem[]) => onBackgroundActivity?.(items),
+    goalActivity: (goal: DshGoalActivity | null) => onGoalActivity?.(goal),
     queue: (items: readonly import('./dshClient').DshQueuedPrompt[]) => post(panel, { type: 'queue', items }),
     running: (value: boolean) => {
       if (!value) flushRender();
@@ -1270,6 +1326,10 @@ function editorHtml(
   </button>
   <section id="queue" aria-label="Pending messages" hidden></section>
   <div id="fork-draft-banner" hidden>Fork draft · Source history ends at the selected turn. Your first message creates a new Session.</div>
+  <section id="goal-result" aria-label="Goal command result" hidden>
+    <button id="goal-dismiss" type="button" aria-label="Dismiss goal result">×</button>
+    <div role="status"></div>
+  </section>
   <section id="background-panel" aria-label="Background activity" hidden></section>
   <div id="activity-line">
     <div id="status" role="status">Connecting…</div>

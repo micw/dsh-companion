@@ -46,6 +46,8 @@ nav label { font-size: .75rem; margin: 8px 0 4px; }
 #scroll-bottom svg { display: block; width: 20px; height: 20px; }
 #queue-preview { flex-shrink: 0; max-height: 140px; overflow: auto; }
 #queue-preview:empty { display: none; }
+#goal-result { display: flex; align-items: flex-start; gap: 6px; flex-shrink: 0; padding: 6px 8px; border: 1px solid #cdd6e2; border-radius: 6px; background: #fff; }
+#goal-message { flex: 1; max-height: 20dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
 #queue-preview .queue-row { padding: 5px 8px; border: 1px solid #dce3ee; border-radius: 5px; margin-bottom: 4px; background: #fff; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #queue-preview .queue-actions { display: flex; gap: 4px; margin-top: 4px; }
 #queue-preview button { min-height: 26px; margin: 3px 3px 0 0; padding: 2px 6px; font-size: 11px; }

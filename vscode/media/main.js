@@ -284,17 +284,41 @@ transcriptThemeObserver.observe(document.body, { attributes: true, attributeFilt
 
 requestAnimationFrame(autoGrowPrompt);
 
+const goalResult = document.getElementById('goal-result');
+let goalRequestId;
+function goalDraft(text) { return /^\/goal(?=$|[\t\n\r ])/u.test(text.trim()); }
+function showGoalResult(kind, text) {
+  goalResult.dataset.kind = kind;
+  goalResult.querySelector('[role="status"]').textContent = text;
+  goalResult.hidden = !text;
+}
+document.getElementById('goal-dismiss').addEventListener('click', () => showGoalResult('success', ''));
+
 composer.addEventListener('submit', (event) => {
   event.preventDefault();
   const mode = submitModeForGesture(running, nextSubmitMode === 'steer', prompt.value, compacting);
   nextSubmitMode = 'queue';
   const text = submittedPromptText(prompt.value);
   if ((text.length === 0 && pendingImages.length === 0) || !backendReady() || stopping || send.disabled || imageReading) return;
+  const requestId = crypto.randomUUID();
+  if (goalDraft(text)) {
+    if (!goalDraft(prompt.value)) {
+      showGoalResult('error', 'Use /goal directly, without a steering prefix.');
+      return;
+    }
+    goalRequestId = requestId;
+    sending = true;
+    updateInputAvailability();
+    showGoalResult('success', 'Running /goal…');
+    vscode.postMessage({ type: 'goalCommand', requestId, text,
+      images: pendingImages.map(({ mediaType, data, name }) => ({ mediaType, data, name })) });
+    return;
+  }
+  showGoalResult('success', '');
   unconfirmedSubmissions.clear();
   connectionRecovered = false;
   renderActivityStatus();
   setOutputFollow();
-  const requestId = crypto.randomUUID();
   pendingSubmissions.set(requestId, {
     requestId, text, mode, submittedAt: Date.now(),
     images: pendingImages.map(image => ({ previewUrl: image.url, name: image.name })),
@@ -314,6 +338,7 @@ composer.addEventListener('submit', (event) => {
 prompt.addEventListener('input', () => {
   autoGrowPrompt();
   renderQueue();
+  updateSendAvailability();
   renderSendAction();
 });
 
@@ -742,6 +767,14 @@ function applyHostMessage(message) {
     if (message.trace) reportDiagnosticBatch(message.batchId, processed, false);
     return;
   }
+  if (message.type === 'goalActivity') {
+    backgroundActivity.updateGoal(message.goal);
+    return;
+  }
+  if (message.type === 'goalActionResult') {
+    backgroundActivity.goalResult(message);
+    return;
+  }
   if (message.type === 'backgroundActivity') {
     backgroundActivity.update(message.items);
     return;
@@ -776,7 +809,7 @@ function applyHostMessage(message) {
   if (message.type === 'forkDraft' && isRecord(message.draft)
     && typeof message.draft.sourceSessionId === 'string'
     && Number.isSafeInteger(message.draft.atSeq)) {
-    backgroundActivity.update([]);
+    backgroundActivity.reset();
     state.forkDraft = message.draft;
     sharedTranscript.refreshHostCapabilities?.();
     clearMarkdownImageRequests();
@@ -792,7 +825,7 @@ function applyHostMessage(message) {
   }
   if (message.type === 'session') {
     if (state.sessionId !== message.sessionId) {
-      backgroundActivity.update([]);
+      backgroundActivity.reset();
       clearMarkdownImageRequests();
     }
     state.sessionId = message.sessionId;
@@ -1065,6 +1098,22 @@ function applyHostMessage(message) {
     renderQueue();
     return;
   }
+  if (message.type === 'goalResult') {
+    if (!goalRequestId || message.requestId !== goalRequestId || !['success', 'error'].includes(message.kind)
+      || (message.text !== undefined && typeof message.text !== 'string')) return;
+    goalRequestId = undefined;
+    sending = false;
+    if (message.kind === 'success') {
+      prompt.value = '';
+      pendingImages.forEach(image => URL.revokeObjectURL(image.url));
+      pendingImages = [];
+      showImageError('');
+      autoGrowPrompt();
+    }
+    showGoalResult(message.kind, message.text ?? (message.kind === 'success' ? 'Goal command completed.' : 'Goal command failed.'));
+    updateInputAvailability();
+    return;
+  }
   if (message.type === 'submissionAccepted') {
     if (typeof message.requestId !== 'string') return;
     if (activeSubmissionId === message.requestId) {
@@ -1139,7 +1188,7 @@ function applySharedTranscriptMessage(message) {
   let event;
   switch (message.type) {
     case 'resetTranscript':
-      backgroundActivity.update([]);
+      backgroundActivity.reset();
       clearFullAccessRequests();
       clearMarkdownImageRequests();
       committedAgentIds.clear();
@@ -2301,19 +2350,26 @@ function setControlHeld(value) {
 }
 
 function renderSendAction() {
-  const action = sendActionForGesture(running, controlHeld, prompt.value, compacting);
+  const action = goalDraft(prompt.value)
+    ? { mode: 'send', label: 'Run', title: 'Run /goal directly in DSH' }
+    : sendActionForGesture(running, controlHeld, prompt.value, compacting);
   send.dataset.mode = action.mode;
   sendLabel.textContent = action.label;
   send.title = action.title;
   send.setAttribute('aria-label', action.title);
 }
 
+function updateSendAvailability() {
+  send.disabled = !backendReady() || sending || stopping || prompt.readOnly || compactionSubmitGate.locked || imageReading
+    || state.forkDraft === undefined && ((!goalDraft(prompt.value) && !selectedModelEnabled())
+      || pendingImages.length > 0 && !selectedModelAcceptsImages());
+}
+
 function updateInputAvailability() {
+  backgroundActivity.refreshGoalControls();
   prompt.disabled = compactionSubmitGate.locked;
   prompt.readOnly = sending || [...pendingQueueActions.values()].includes('takeBack');
-  send.disabled = !backendReady() || sending || stopping || prompt.readOnly || compactionSubmitGate.locked || imageReading
-    || state.forkDraft === undefined && (!selectedModelEnabled()
-      || pendingImages.length > 0 && !selectedModelAcceptsImages());
+  updateSendAvailability();
   stop.hidden = state.forkDraft !== undefined || !running && !compacting && !hasWaitingQueue();
   stop.disabled = !backendReady() || stopping;
   compactButton.disabled = !backendReady() || running || compacting || compactionSubmitGate.locked;
@@ -2322,6 +2378,129 @@ function updateInputAvailability() {
   renderSendAction();
   renderImageTray();
   renderImageError();
+}
+
+function validGoal(goal) {
+  return isRecord(goal) && typeof goal.id === 'string' && goal.id.length <= 256 && goal.id.trim() !== ''
+    && Number.isSafeInteger(goal.revision) && goal.revision > 0
+    && typeof goal.objective === 'string' && goal.objective.length <= 65536 && goal.objective.trim() !== ''
+    && ['active', 'paused', 'blocked', 'complete'].includes(goal.phase)
+    && ['armed', 'disarmed', 'unknown'].includes(goal.activation)
+    && Number.isSafeInteger(goal.roundsStarted) && goal.roundsStarted >= 0
+    && Number.isSafeInteger(goal.maxGoalRounds) && goal.maxGoalRounds > 0
+    && (goal.blockedReason === undefined || isRecord(goal.blockedReason)
+      && typeof goal.blockedReason.code === 'string' && typeof goal.blockedReason.message === 'string');
+}
+
+function goalPresentation(goal) {
+  const state = goal.phase === 'active' ? goal.activation : goal.phase;
+  const [label, glyph] = {
+    armed: ['Goal active', 'M8 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6M8 8h.1'],
+    paused: ['Goal paused', 'M6.5 5.5v5M9.5 5.5v5'],
+    blocked: ['Goal blocked', 'M8 5v3.5M8 11v.1'],
+    disarmed: ['Goal needs Resume', 'M6 5l5 3-5 3z'],
+    unknown: ['Goal activation unknown', 'M6.3 6a1.8 1.8 0 1 1 3 1.4L8 8.6V9M8 11v.1'],
+  }[state];
+  const rounds = `${goal.roundsStarted}/${goal.maxGoalRounds}`;
+  return { state, glyph, rounds, title: `${label} · Rounds ${rounds}` };
+}
+
+// Keep one editor per goal identity. A newer snapshot must not rebase an open draft.
+function createGoalSection(panel) {
+  const root = document.createElement('section');
+  root.className = 'goal-activity';
+  const heading = document.createElement('strong');
+  const objective = document.createElement('details');
+  const summary = document.createElement('summary');
+  objective.append(summary);
+  const reason = document.createElement('div');
+  const editor = document.createElement('textarea');
+  editor.setAttribute('aria-label', 'Goal objective');
+  editor.rows = 3;
+  editor.maxLength = 65536;
+  const controls = document.createElement('div');
+  controls.className = 'goal-actions';
+  const result = document.createElement('div');
+  result.setAttribute('role', 'status');
+  root.append(heading, objective, reason, editor, controls, result);
+  panel.prepend(root);
+  let goal;
+  let editRevision;
+  let pending;
+
+  function button(label, click) {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = label;
+    element.addEventListener('click', () => {
+      if (!element.hidden && !element.disabled && !panel.hidden && panel.contains(root)) click();
+    });
+    controls.append(element);
+    return element;
+  }
+  const edit = button('Edit', () => {
+    editRevision = goal.revision;
+    editor.value = goal.objective;
+    result.textContent = '';
+    refresh();
+    editor.focus();
+  });
+  const pause = button('Pause', () => submit('pause'));
+  const resume = button('Resume', () => submit('resume'));
+  const clear = button('Clear', () => submit('clear'));
+  const save = button('Save', () => submit('edit'));
+  const cancel = button('Cancel', () => {
+    editRevision = undefined;
+    result.textContent = '';
+    refresh();
+    edit.focus();
+  });
+  editor.addEventListener('input', refresh);
+
+  function refresh() {
+    const editing = editRevision !== undefined;
+    const unknown = goal.phase === 'active' && goal.activation === 'unknown';
+    const armed = goal.phase === 'active' && goal.activation === 'armed';
+    objective.hidden = editing;
+    editor.hidden = save.hidden = cancel.hidden = !editing;
+    editor.readOnly = cancel.disabled = !!pending;
+    edit.hidden = clear.hidden = editing || unknown;
+    pause.hidden = edit.hidden || !armed;
+    resume.hidden = edit.hidden || armed;
+    edit.disabled = pause.disabled = resume.disabled = clear.disabled = !!pending || !backendReady();
+    save.disabled = edit.disabled || unknown || !editor.value.trim() || editor.value.length > editor.maxLength;
+  }
+
+  function submit(action) {
+    if (pending || panel.hidden || !panel.contains(root) || !backendReady()) return;
+    const requestId = crypto.randomUUID();
+    pending = { requestId, action };
+    result.textContent = '';
+    refresh();
+    vscode.postMessage({ type: 'goalAction', requestId, id: goal.id, action,
+      revision: editRevision ?? goal.revision, ...(action === 'edit' ? { objective: editor.value } : {}) });
+  }
+
+  function acknowledge(message) {
+    if (!pending || message.requestId !== pending.requestId || !['success', 'error', 'cancelled'].includes(message.kind)
+      || (message.text !== undefined && typeof message.text !== 'string')) return;
+    if (message.kind === 'success' && pending.action === 'edit') editRevision = undefined;
+    pending = undefined;
+    result.dataset.kind = message.kind;
+    result.textContent = message.text ?? (message.kind === 'error' ? 'Goal action failed.' : '');
+    refresh();
+  }
+
+  function update(next) {
+    goal = next;
+    const presentation = goalPresentation(goal);
+    heading.dataset.goalState = presentation.state;
+    heading.textContent = presentation.title;
+    if (summary.textContent !== goal.objective) summary.textContent = goal.objective;
+    reason.textContent = goal.phase === 'blocked' ? goal.blockedReason?.message || goal.blockedReason?.code || '' : '';
+    refresh();
+  }
+  return { root, refresh, update, acknowledge };
 }
 
 // Activity and output belong to the live host snapshot, never to saved webview state.
@@ -2335,15 +2514,35 @@ function createBackgroundActivity() {
   let watching = null;
   let timer;
   let revealTimer;
+  let goal;
+  let goalSection;
+
+  function updateGoal(next) {
+    if (next !== null && !validGoal(next)) return;
+    if (goal && next?.id === goal.id && next.revision < goal.revision) return;
+    const focused = toggle === document.activeElement || panel.contains(document.activeElement);
+    if (next?.phase === 'complete') next = null;
+    if (goal?.id !== next?.id) {
+      goalSection?.root.remove();
+      goalSection = next ? createGoalSection(panel) : undefined;
+    }
+    goal = next;
+    goalSection?.update(goal);
+    renderToggle(focused);
+  }
 
   function icon(agent) {
+    return activityIcon(agent
+      ? 'M8 1v3M3 4h10v9H3zM1 7v3m14-3v3M6 7v1m4-1v1m-4 3h4'
+      : 'M1 2.5h14v11H1zM4 6l2 2-2 2m4 0h4');
+  }
+
+  function activityIcon(shape) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 16 16');
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS(svg.namespaceURI, 'path');
-    path.setAttribute('d', agent
-      ? 'M8 1v3M3 4h10v9H3zM1 7v3m14-3v3M6 7v1m4-1v1m-4 3h4'
-      : 'M1 2.5h14v11H1zM4 6l2 2-2 2m4 0h4');
+    path.setAttribute('d', shape);
     svg.append(path);
     return svg;
   }
@@ -2449,9 +2648,7 @@ function createBackgroundActivity() {
         rows.delete(id);
       }
     }
-    let agents = 0;
     for (const item of next.values()) {
-      if (item.kind === 'agent') agents++;
       const row = rows.get(item.id) ?? createRow(item);
       rows.set(item.id, row);
       row.item = item;
@@ -2464,14 +2661,22 @@ function createBackgroundActivity() {
       } else row.follow.remove();
     }
     if (!panel.hidden) refreshElapsed();
-    const tasks = next.size - agents;
-    backgroundStatus = agents && tasks ? 'Background activity…'
+    renderToggle(focused);
+  }
+
+  function renderToggle(focused) {
+    let agents = 0;
+    for (const { item } of rows.values()) if (item.kind === 'agent') agents++;
+    const tasks = rows.size - agents;
+    backgroundStatus = goal?.phase === 'active' && goal.activation === 'armed' ? 'Continuing goal…'
+      : agents && tasks ? 'Background activity…'
       : agents ? (agents === 1 ? 'Subagent running…' : 'Subagents running…')
         : tasks ? (tasks === 1 ? 'Background job running…' : 'Background jobs running…') : '';
     renderActivityStatus();
-    toggle.hidden = !next.size;
+    toggle.hidden = !rows.size && !goal;
     if (toggle.hidden) expand(false);
-    const counts = [];
+    const presentation = goal && goalPresentation(goal);
+    const counts = presentation ? [presentation.title] : [];
     if (agents) counts.push(`${agents} subagent${agents === 1 ? '' : 's'}`);
     if (tasks) counts.push(`${tasks} terminal task${tasks === 1 ? '' : 's'}`);
     const title = `Background activity: ${counts.join(', ')}`;
@@ -2479,6 +2684,15 @@ function createBackgroundActivity() {
       toggle.title = title;
       toggle.setAttribute('aria-label', title);
       toggle.replaceChildren();
+      if (presentation) {
+        const indicator = document.createElement('span');
+        indicator.className = 'goal-indicator';
+        indicator.dataset.goalState = presentation.state;
+        indicator.title = presentation.title;
+        const target = 'M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M8 1v2m0 10v2M1 8h2m10 0h2';
+        indicator.append(activityIcon(target + presentation.glyph), presentation.rounds);
+        toggle.append(indicator);
+      }
       if (agents) toggle.append(icon(true), String(agents));
       if (tasks) toggle.append(icon(false), String(tasks));
     }
@@ -2504,7 +2718,12 @@ function createBackgroundActivity() {
     clearTimeout(revealTimer);
     expand(false);
   });
-  return { update, output };
+  return {
+    update, output, updateGoal,
+    refreshGoalControls: () => goalSection?.refresh(),
+    goalResult: message => goalSection?.acknowledge(message),
+    reset() { updateGoal(null); update([]); },
+  };
 }
 
 function renderActivityStatus() {

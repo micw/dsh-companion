@@ -22,11 +22,12 @@ function fixture({ initialCatalog = catalog, initialSelection = catalog.default,
     const providerSettingsSnapshot = { providers: [{id:'provider',models:[{id:'disabled',enabled:false},{id:'enabled',enabled:true}]}] };
     const modelTrigger = fixture.trigger, modelPicker = {hidden:true};
     let modelSelecting = false, running = false, compacting = false, sending = false, stopping = false, imageReading = false;
-    const state = {}, send = fixture.send, prompt = {}, stop = {}, composer = {dataset:{}};
+    const state = {}, send = fixture.send, prompt = {value:''}, stop = {}, composer = {dataset:{}};
     const pendingQueueActions = new Map(), pendingImages = fixture.images, compactionSubmitGate = {locked:false};
     let clientReady = fixture.ready;
     function backendReady() { return clientReady; }
     function updateApprovalAvailability() {}
+    const backgroundActivity = { refreshGoalControls() {} };
     const compactButton = {};
     const vscode = {postMessage: message => fixture.posts.push(message)};
     // This fixture owns model/composer projections only; transcript routing is tested with the real presenter elsewhere.
@@ -34,7 +35,7 @@ function fixture({ initialCatalog = catalog, initialSelection = catalog.default,
     function renderProviderUsage() {} function renderModelPicker() {} function closeModelPicker() {}
     function renderSendAction() {} function renderImageTray() {} function renderImageError() {} function hasWaitingQueue() {return false;}
     ${['isRecord', 'isModelSelection', 'isModelCatalog', 'isModelOptionMetadata', 'findCatalogModel', 'optionRoute', 'modelModifiers', 'effortLabel', 'selectedModelEnabled',
-      'selectedModelAcceptsImages', 'renderModelTrigger', 'updateInputAvailability', 'submitModelSelection', 'applyHostMessage'].map(sourceFunction).join('\n')}
+      'selectedModelAcceptsImages', 'renderModelTrigger', 'goalDraft', 'updateSendAvailability', 'updateInputAvailability', 'submitModelSelection', 'applyHostMessage'].map(sourceFunction).join('\n')}
     updateInputAvailability(); renderModelTrigger();
     fixture.deliver = message => applyHostMessage(message);
     fixture.choose = (provider, model) => submitModelSelection(provider, model);

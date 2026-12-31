@@ -29,6 +29,13 @@ const status = (text: string) => {
   if (get('dismiss-status').hidden !== hidden) get('dismiss-status').hidden = hidden;
 };
 get('dismiss-status').addEventListener('click', () => status(''));
+const goalPattern = /^\/goal(?=$|[\t\n\r ])/u;
+let goalChannel = '';
+function goalResult(message = '') {
+  get('goal-message').textContent = message;
+  get('goal-result').hidden = !message;
+}
+get('dismiss-goal').addEventListener('click', () => goalResult());
 const activity = new ActivityController();
 let connectionPhase: ConnectionPhase = 'connecting';
 function updateActivity() { renderActivity(get('activity'), activity.presentation(connectionPhase, connected && !!channelId && !recoveringView)); }
@@ -75,7 +82,7 @@ const models = new ModelControls(get('model'), get('effort'), get('model-apply')
   } finally { pendingModelChanges--; }
 }, { trigger: get('model-trigger'), panel: get('model-picker'), choices: get('model-options'), efforts: get('effort-options'), search: get('model-search') });
 const closeSessionInfo = setupPopover(get('session-info-trigger'), get('session-info-panel'));
-const resetView = () => { activity.reset(); updateActivity(); closeSessionInfo(); models.reset(); models.connection(connected, !!channelId); historyScroll.reset(); view.reset(); queue.reset(); historyScroll.layout(); };
+const resetView = () => { goalResult(); activity.reset(); updateActivity(); closeSessionInfo(); models.reset(); models.connection(connected, !!channelId); historyScroll.reset(); view.reset(); queue.reset(); historyScroll.layout(); };
 const view = new ChatView(get('chat'), async (token, outcome) => {
   const owner = connectionGeneration, runtimeId = selectedRuntime, activeChannel = channelId;
   if (!transport || !activeChannel || !connected || recoveringView) return false;
@@ -101,7 +108,8 @@ function updateQueueControls() {
   const ready = connected && !!channelId && !recoveringView;
   get<HTMLButtonElement>('stop').disabled = !ready || !!pendingStops || !!queue.pending || !(queue.running || queue.hasQueue);
   get<HTMLButtonElement>('send').disabled = !ready || busy || !!pendingStops || !!queue.pending;
-  const action = sendActionForGesture(queue.running, false, composer.value);
+  const action = goalPattern.test(composer.value.trim()) ? { label: 'Goal', title: 'Run /goal' }
+    : sendActionForGesture(queue.running, false, composer.value);
   get('send').textContent = action.label; get('send').title = action.title;
 }
 const queue = new QueueController(get('queue-preview'), composer, {
@@ -162,7 +170,12 @@ async function connect() {
     transport = new Transport(socket, frame => {
       if (!owns()) return;
       if (frame.type === 'runtimes') runtimeList(frame.runtimes);
-      else if (frame.runtimeId === selectedRuntime && frame.channelId === channelId && channelId) { if (record(frame.event) && frame.event.type === 'reset') { recoveringView = false; historyScroll.reset(); } historyScroll.beforeEvent(frame.event); queue.connection(connected && !recoveringView); queue.event(frame.event); models.event(frame.event); view.event(frame.event); activity.event(frame.event); updateActivity(); queue.suppressContext(view.pendingContextIds); updateQueueControls(); historyScroll.afterEvent(frame.event); }
+      else if (frame.runtimeId === selectedRuntime && frame.channelId === channelId && channelId) {
+        if (record(frame.event) && frame.event.type === 'remoteCapabilities') {
+          const args = frame.event.args;
+          goalChannel = Array.isArray(args) && record(args[0]) && args[0].goalCommand === true ? channelId : '';
+        }
+        if (record(frame.event) && frame.event.type === 'reset') { recoveringView = false; historyScroll.reset(); } historyScroll.beforeEvent(frame.event); queue.connection(connected && !recoveringView); queue.event(frame.event); models.event(frame.event); view.event(frame.event); activity.event(frame.event); updateActivity(); queue.suppressContext(view.pendingContextIds); updateQueueControls(); historyScroll.afterEvent(frame.event); }
     }, text => { if (!owns()) return; status(text); if (socket.readyState !== WebSocket.OPEN) { controls(false); get<HTMLButtonElement>('stop').disabled = true; } });
     const openTimeout = setTimeout(() => { if (owns() && connecting) lost(); }, 10000);
     const lost = () => {
@@ -186,6 +199,7 @@ get('login').addEventListener('submit', async e => {
 runtime.onchange = async () => { const owner = connectionGeneration, choice = runtime.value; saveDraft(); wantedRuntime = ''; wantedSession = ''; persistSelection(window, choice, ''); await detach(); if (owner !== connectionGeneration) return; selectedRuntime = choice; selectedSession = ''; session.replaceChildren(); composer.value = ''; resetView(); syncNavigation(); if (selectedRuntime) await refreshSessions(); };
 async function attachSelected() {
   if (!recoveringView) resetView(); restoreDraft(); if (!selectedSession || !connected) return;
+  goalChannel = ''; goalResult();
   const current = crypto.randomUUID(); channelId = current; models.connection(connected, true);
   try { await run('session.attach', { sessionId: selectedSession, channelId: current }); if (channelId === current) updateActivity(); } catch { if (channelId === current) { channelId = ''; models.reset(); models.connection(connected, false); } }
 }
@@ -193,7 +207,32 @@ session.onchange = async () => { const owner = connectionGeneration, choice = se
 async function send(controlHeld = false) {
   if (!connected || recoveringView || busy || pendingStops || queue.pending || !channelId || !submittedPromptText(composer.value)) return;
   const owner = connectionGeneration; const text = composer.value, key = draftKey(selectedRuntime, selectedSession), activeChannel = channelId; busy = true; get<HTMLButtonElement>('send').disabled = true;
-  try { const mode = submitModeForGesture(queue.running, controlHeld, text);
+  try {
+    const line = submittedPromptText(text);
+    if (goalPattern.test(line)) {
+      // Steering strips a leading '!'; never turn that gesture into a command or prompt.
+      if (text.startsWith('!')) return goalResult('Enter /goal without the steering prefix.');
+      if (goalChannel !== activeChannel || !transport) return goalResult('/goal is unsupported by this runtime.');
+      goalResult();
+      try {
+        const result = await transport.request(selectedRuntime, 'session.send', { channelId: activeChannel, text: line, mode: 'goal' });
+        if (owner !== connectionGeneration || channelId !== activeChannel) return;
+        if (!record(result) || (result.kind !== 'success' && result.kind !== 'error') ||
+          Object.keys(result).some(key => key !== 'kind' && key !== 'text') ||
+          (result.text !== undefined && (typeof result.text !== 'string' || result.text.length > 64 * 1024))) {
+          return goalResult('/goal outcome indeterminate. Check the goal before retrying.');
+        }
+        if (result.kind === 'error') return goalResult(`/goal failed: ${result.text || 'Command rejected.'}`);
+        goalResult(result.text || '/goal succeeded.');
+        if (composer.value === text) { composer.value = ''; saveDraft(); }
+      } catch (error) {
+        if (owner === connectionGeneration && channelId === activeChannel) {
+          goalResult(error instanceof Error ? error.message : '/goal failed.');
+        }
+      }
+      return;
+    }
+    const mode = submitModeForGesture(queue.running, controlHeld, text);
     if (mode === 'steer' && !queue.capabilities.steering) throw new Error('Steering is unsupported by this runtime.');
    const result = await run('session.send', { channelId: activeChannel, text: submittedPromptText(text), ...(queue.capabilities.steering ? { mode } : {}) });
     if (owner !== connectionGeneration) return;

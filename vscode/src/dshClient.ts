@@ -1,6 +1,8 @@
 import { readIndexedSessionOutline, type SessionOutlineResult } from './sessionOutline';
 import { BackgroundActivity, backgroundRoots, watchJobOwners, type DshBackgroundItem, type StreamFactory } from './backgroundActivity';
 export type { DshBackgroundItem } from './backgroundActivity';
+import { goalUpdateArgs, validateGoalUpdate, watchGoalActivity, type DshGoalActivity, type DshGoalUpdateRequest } from './goalActivity';
+export type { DshGoalActivity, DshGoalUpdateRequest } from './goalActivity';
 import { compatibleProtocolSchema, modelOverridesSchema, type CompatibleProtocol, type CompatibleModelOverride } from './settingsProtocol';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +12,8 @@ import { decodeSearchCommand, decodeSearchSnapshot } from '@dsh-companion/web-se
 import { eventWindowTrace, permissionProjectionTrace, restoreTrace } from './restoreDiagnostics';
 import { decodeRemoteCommand, decodeRemoteSnapshot, type RemoteCommand, type RemoteSnapshot } from '@dsh-companion/remote-access/protocol';
 import { branchTitleRevision, hasCompletedTurnAt, includesForkPreviewEvent, isForkChildId, readForkTitlePage } from './forkDraft';
-import type { UserImageUpload } from './queueMessages';
+import { isGoalCommand, type UserImageUpload } from './queueMessages';
+export { isGoalCommand };
 import { assertForkChild, assertForkRemovalAccepted, ForkInboxJournalPending, forkInboxIds } from './forkInbox';
 
 /** Fixed source-development DSH Web origin. */
@@ -237,10 +240,12 @@ export interface DshProviderAccountSnapshot {
   };
 }
 
-export interface DshCompactResult {
+export interface DshCommandResult {
   readonly kind: 'success' | 'error';
   readonly text?: string;
 }
+
+export type DshCompactResult = DshCommandResult;
 
 export interface DshProviderSettingsModel {
   readonly id: string;
@@ -359,6 +364,7 @@ export class DshPromptSubmissionError extends Error {
 
 export interface DshOutputSink {
   backgroundActivity?(items: readonly DshBackgroundItem[]): void;
+  goalActivity?(goal: DshGoalActivity | null): void;
   backendConnection?(snapshot: BackendConnectionSnapshot): void;
   sessionCreated(sessionId: string): void;
   sessionSummary(summary: DshSessionListEntry | undefined): void;
@@ -460,6 +466,7 @@ export interface CanonicalClientGraph {
   };
   readonly remote: Record<string, unknown> & {
     readonly $stream?: StreamFactory;
+    $on(event: 'goal/activation-changed', listener: (event: unknown) => void): () => void;
     $on(event: 'approval/request', listener: (this: unknown, request: unknown, next: () => Promise<ApprovalOutcome>) => Promise<ApprovalOutcome>): () => void;
   };
   readonly connection: { readonly state: ObservableValue };
@@ -1174,6 +1181,7 @@ export class DshClient {
   private connectionInterruption = 0;
   private sessionRunning = false;
   private background?: BackgroundActivity;
+  private goals?: ReturnType<typeof watchGoalActivity>;
   private sessionCreation: Promise<void> | undefined;
   private pendingModelSelection: DshModelSelection | undefined;
   private pendingPermissionPreset: string | undefined;
@@ -1362,7 +1370,7 @@ export class DshClient {
           throw new Error(`DSH Session ${restoredSessionId} is not available`);
         }
         await client.attachSession(restoredSessionId);
-      }
+      } else sink.goalActivity?.(null);
       try {
         await client.publishProviderAccounts();
       } catch (error) {
@@ -1374,6 +1382,7 @@ export class DshClient {
     } catch (error) {
       if (connectingClient !== undefined) {
         connectingClient.background?.dispose();
+        connectingClient.goals?.dispose();
         connectingClient.canonical = undefined;
       }
       try {
@@ -1958,6 +1967,52 @@ export class DshClient {
     return title;
   }
 
+  /** Send this exact displayed revision once, without starting or reopening a Session. */
+  async updateGoal(request: DshGoalUpdateRequest): Promise<void> {
+    if (this.previewAtSeq !== undefined) throw new Error('Cannot change a goal from a fork preview');
+    const sessionId = this.requireSessionId();
+    const { graph } = this.requireCanonical();
+    const { session } = this.requireBinding();
+    this.assertBackendReady();
+    if (session.sessionId !== sessionId || graph.sessions.subagentAddress?.(sessionId) !== undefined) {
+      throw new Error('Goals require the current root Session.');
+    }
+    const args = goalUpdateArgs(session, request);
+    let result: unknown;
+    try {
+      result = await callCanonicalRemote(graph, 'goals', request.action, sessionId, ...args);
+    } catch (error) {
+      throw new Error('Goal update not confirmed. Check /goal before retrying.', { cause: error });
+    }
+    validateGoalUpdate(request, unwrapCanonicalResult(result, `goals.${request.action}`));
+  }
+
+  /** Execute only an explicitly submitted /goal line. Never create an optimistic inbox entry or retry it. */
+  async executeGoalCommand(line: string, images: readonly UserImageUpload[] = []): Promise<DshCommandResult> {
+    if (!isGoalCommand(line)) throw new Error('Expected a /goal command');
+    if (this.previewAtSeq !== undefined) throw new Error('Cannot change a goal from a fork preview');
+    this.assertBackendReady();
+    if (!this.sessionIdValue && /^\/goal(?:\s+(?:pause|resume|clear|edit))?\s*$/iu.test(line)) {
+      return { kind: 'error', text: 'No Session yet. Start one with /goal <objective> or a message.' };
+    }
+    const interruption = this.connectionInterruption;
+    await this.ensureSession();
+    this.assertBackendReady();
+    if (interruption !== this.connectionInterruption) throw new Error('Connection interrupted. Goal command not sent.');
+    const graph = this.requireCanonical().graph;
+    const sessionId = this.requireSessionId();
+    if (graph.sessions.subagentAddress(sessionId) !== undefined) throw new Error('Goals require a root Session.');
+    try {
+      const response = await callCanonicalRemote(graph, 'commands', 'execute', sessionId, line,
+        images.map(image => ({ ...image, type: 'image' })));
+      const execution = unwrapCanonicalResult(response, 'commands.execute');
+      if (execution === undefined || execution === null) return { kind: 'error', text: '/goal is unavailable in this Session.' };
+      return parseCommandResult(execution);
+    } catch (error) {
+      throw new Error('Goal command not confirmed. Check /goal before retrying.', { cause: error });
+    }
+  }
+
   /** Runs DSH's canonical `/compact` command with this Session's selected model route. */
   async compact(): Promise<DshCompactResult> {
     const selection = this.modelSelectionState?.current;
@@ -2397,6 +2452,14 @@ export class DshClient {
     projectCost();
     projectPermission();
     await waitForCanonicalSession(session);
+    if (this.sink.goalActivity && this.canonical === canonical) {
+      const { graph } = canonical;
+      if (this.previewAtSeq === undefined && graph.sessions.subagentAddress?.(session.sessionId) === undefined) {
+        this.goals = watchGoalActivity(graph, session, () => callCanonicalRemote(graph, 'goals', 'get', session.sessionId),
+          goal => this.sink.goalActivity?.(goal));
+        canonical.disposers.push(this.goals.dispose);
+      } else this.sink.goalActivity(null);
+    }
     restoreTrace(this.sessionIdValue, 'ready', {});
   }
 
@@ -2491,6 +2554,7 @@ export class DshClient {
     this.sink.compacting(this.compactionActive());
     this.sink.historyState(hasMore);
     this.background?.refresh();
+    this.goals?.reset();
   }
 
   private receiveCanonicalEntry(
@@ -3385,14 +3449,14 @@ function parseAllowanceMoney(value: unknown): NonNullable<DshAllowanceWindow['mo
   return { currency: value.currency, limitNanos: value.limitNanos, remainingNanos: value.remainingNanos };
 }
 
-function parseCommandResult(value: unknown): DshCompactResult {
-  if (!isRecord(value) || typeof value.commandId !== 'string' || !isRecord(value.result)
-    || !['success', 'error'].includes(String(value.result.kind))
+function parseCommandResult(value: unknown): DshCommandResult {
+  if (!isRecord(value) || typeof value.commandId !== 'string' || !value.commandId || !isRecord(value.result)
+    || (value.result.kind !== 'success' && value.result.kind !== 'error')
     || (value.result.text !== undefined && typeof value.result.text !== 'string')) {
     throw new Error('DSH returned an invalid command response');
   }
   return {
-    kind: value.result.kind as DshCompactResult['kind'],
+    kind: value.result.kind,
     ...(value.result.text === undefined ? {} : { text: value.result.text }),
   };
 }

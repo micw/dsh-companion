@@ -230,6 +230,30 @@ try {
     reference.release(); reference = undefined;
     client.dispose(); client = undefined;
   }
+  // Exercise the same projection, typed actions and user commands as the VS Code panel.
+  let goal;
+  const watch = sessionId => bounded(DshClient.connect(cookie, workspace,
+    sink({ goalActivity: value => { goal = value; } }), sessionId, clientModule, origin));
+  client = await watch();
+  await bounded(client.selectModel({ provider: provider.id, model: modelId }));
+  const created = await bounded(client.executeGoalCommand('/goal Local activity smoke'));
+  assert.equal(created.kind, 'success');
+  await until('armed goal', () => goal?.phase === 'active' && goal.activation === 'armed');
+  const sessionId = client.sessionId;
+  const id = goal.id;
+  const update = (action, objective) => bounded(client.updateGoal({ id, revision: goal.revision, action, objective }));
+  await update('pause');
+  await until('paused goal', () => goal?.phase === 'paused');
+  await update('edit', 'Revised smoke objective');
+  await until('edited goal', () => goal?.objective === 'Revised smoke objective');
+  client.dispose(); goal = undefined;
+  client = await watch(sessionId);
+  await until('restored paused goal', () => goal?.phase === 'paused' && goal.id === id);
+  await update('resume');
+  await until('rearmed goal', () => goal?.phase === 'active' && goal.activation === 'armed');
+  await update('clear');
+  await until('cleared goal', () => goal === null);
+  console.log('Goal activity smoke passed: create, pause, edit, restore, resume, clear.');
 } finally {
   clearTimeout(deadline);
   releaseChild?.();

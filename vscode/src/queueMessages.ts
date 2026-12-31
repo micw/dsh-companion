@@ -15,6 +15,8 @@ export interface SubmitMessage {
   readonly images?: readonly UserImageUpload[];
 }
 
+export type GoalCommandMessage = Omit<SubmitMessage, 'type' | 'mode'> & { readonly type: 'goalCommand' };
+
 export interface StopMessage {
   readonly type: 'stop';
 }
@@ -55,10 +57,23 @@ function imageUpload(value: unknown): value is UserImageUpload {
 /** Accept one text-and-image prompt with an explicit DSH delivery mode. */
 export function isSubmitMessage(value: unknown): value is SubmitMessage {
   return record(value) && Object.keys(value).every(key => ['type', 'requestId', 'text', 'mode', 'images'].includes(key))
-    && value.type === 'submit'
-    && typeof value.requestId === 'string' && value.requestId.length > 0
+    && value.type === 'submit' && (value.mode === 'queue' || value.mode === 'steer')
+    && validContent(value) && !isGoalCommand(value.text.trim());
+}
+
+/** Only an exact DSH goal command, never an arbitrary slash command. */
+export function isGoalCommand(line: string): boolean {
+  return /^\/goal(?=$|[\t\n\r ])/u.test(line);
+}
+
+export function isGoalCommandMessage(value: unknown): value is GoalCommandMessage {
+  return record(value) && Object.keys(value).every(key => ['type', 'requestId', 'text', 'images'].includes(key))
+    && value.type === 'goalCommand' && validContent(value) && isGoalCommand(value.text);
+}
+
+function validContent(value: Record<string, unknown>): value is Record<string, unknown> & Pick<SubmitMessage, 'requestId' | 'text' | 'images'> {
+  return typeof value.requestId === 'string' && value.requestId.length > 0
     && typeof value.text === 'string'
-    && (value.mode === 'queue' || value.mode === 'steer')
     && (value.images === undefined || Array.isArray(value.images)
       && value.images.length <= 20 && value.images.every(imageUpload)
       && value.images.reduce((bytes, image) => bytes + encodedBytes(image.data), 0)

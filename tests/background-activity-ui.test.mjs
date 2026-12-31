@@ -46,6 +46,37 @@ function fixture(t) {
     output: (id, text) => receive({ type: 'backgroundOutput', id, text }) };
 }
 
+test('goal commands bypass Queue and Steer, match acknowledgements and display only plain text', t => {
+  const f = fixture(t);
+  const result = f.document.getElementById('goal-result');
+  const submit = () => {
+    f.prompt.dispatchEvent(new f.window.Event('input'));
+    f.document.getElementById('composer').dispatchEvent(new f.window.Event('submit', { cancelable: true }));
+  };
+  f.receive({ type: 'running', value: true });
+  f.prompt.value = '  /goal resume  ';
+  submit();
+  const command = f.posts.at(-1);
+  assert.equal(command.type, 'goalCommand');
+  assert.equal(command.text, '/goal resume');
+  assert.doesNotMatch(f.queue.textContent, /goal/);
+  assert.equal(f.prompt.readOnly, true);
+  f.receive({ type: 'goalResult', requestId: 'stale', kind: 'success' });
+  assert.equal(f.prompt.readOnly, true);
+  f.receive({ type: 'goalResult', requestId: command.requestId, kind: 'error', text: 'Not accepted' });
+  assert.equal(f.prompt.readOnly, false);
+  assert.equal(f.prompt.value, '  /goal resume  ');
+  submit();
+  f.receive({ type: 'goalResult', requestId: f.posts.at(-1).requestId, kind: 'success', text: 'Goal resumed\n<img src=x>' });
+  assert.equal(f.prompt.value, '');
+  assert.equal(result.hidden, false);
+  assert.match(result.textContent, /Goal resumed/);
+  assert.equal(result.querySelector('img'), null);
+  f.document.getElementById('goal-dismiss').click();
+  assert.equal(result.hidden, true);
+  assert.deepEqual(f.posts.map(p => p.type), ['goalCommand', 'goalCommand']);
+});
+
 test('only idle status yields to active subagents and jobs without locking the composer', t => {
   const f = fixture(t);
   f.receive({ type: 'status', text: 'Connected' });

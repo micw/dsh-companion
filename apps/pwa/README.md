@@ -44,7 +44,8 @@ All HTTP requests are same-origin, credentialed and `cache: no-store`.
 - `sessions.list {}` returns the browser snapshot `{sessions:[{sessionId,title,cwd?,running?}]}` (a direct array and legacy `displayTitle` are also accepted). Titles normalize to the UI display title; absent cwd becomes “Unknown directory” and absent running becomes false. Supplied fields are validated.
 - `session.attach {sessionId,channelId}` acknowledges `{channelId,sessionId}` and emits reset plus replay/snapshot sink events on that channel. The frontend does not infer history from the acknowledgment.
 - `session.detach`, `session.stop`, `session.history` use `{channelId}`. History must emit `historyPrependStart`, `history`, `historyPrependEnd` when prepending older entries.
-- `session.send {channelId,text}` acknowledges `{requestId}`. Only this successful acknowledgment clears an unchanged draft.
+- `session.send {channelId,text}` acknowledges `{requestId}`. Only this successful acknowledgment clears an unchanged prompt draft.
+- When the attached Runtime advertises `goalCommand`, explicit `/goal` lines use `session.send {channelId,text,mode:'goal'}`. The connector invokes DSH's Goal command and returns `{kind:'success'|'error',text?}` directly, never a queue entry. Only success clears an unchanged command draft. Unsupported or uncertain commands are never forwarded as prompts or automatically retried.
 - `session.approval {channelId,token,outcome}` uses `allowed-once` or `rejected` and returns `{accepted:boolean}`. UI buttons are available only for `process` `approval-pending` with `state:'answerable'`. This is a projection, never a locally invented permission decision.
 
 ## Safety and behavior

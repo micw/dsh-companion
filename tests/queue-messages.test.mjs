@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isLoadImageMessage, isQueueActionMessage, isStopMessage, isSubmitMessage } from '../vscode/out/queueMessages.js';
+import { isGoalCommandMessage, isLoadImageMessage, isQueueActionMessage, isStopMessage, isSubmitMessage } from '../vscode/out/queueMessages.js';
+
+test('goal commands and prompts require separate explicit envelopes', () => {
+  const goal = { type: 'goalCommand', requestId: 'goal-1', text: '/goal resume' };
+  assert.ok(isGoalCommandMessage(goal));
+  assert.ok(!isSubmitMessage(goal));
+  assert.ok(!isSubmitMessage({ ...goal, type: 'submit', mode: 'queue' }));
+  assert.ok(isSubmitMessage({ ...goal, type: 'submit', mode: 'queue', text: '/goals' }));
+  for (const patch of [{ text: '/compact' }, { text: '/goal-file' }, { mode: 'steer' }, { sessionId: 'other' }, { images: [{}] }]) {
+    assert.equal(isGoalCommandMessage({ ...goal, ...patch }), false);
+  }
+});
 
 test('Webview prompt admission accepts only explicit DSH queue or steering modes', () => {
   const base = { type: 'submit', requestId: 'request-1', text: 'Do this' };

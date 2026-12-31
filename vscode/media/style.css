@@ -1363,6 +1363,20 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 #send:disabled,
 #stop:disabled { cursor: default; opacity: 0.6; }
 
+#goal-result {
+  margin: 0 20px 4px;
+  padding: 8px 10px;
+  max-height: 25vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--vscode-focusBorder);
+  background: var(--vscode-editorWidget-background);
+  user-select: text;
+}
+#goal-result[data-kind='error'] { border-color: var(--vscode-errorForeground); }
+#goal-dismiss { float: right; position: sticky; top: 0; cursor: pointer; color: inherit; background: var(--vscode-editorWidget-background); border: 0; }
+
 #activity-line,
 #status,
 #background-toggle:not([hidden]),
@@ -1459,6 +1473,63 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
   overflow-wrap: anywhere;
 }
 
+.goal-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 3px;
+  white-space: nowrap;
+}
+
+[data-goal-state='armed'] { color: var(--vscode-charts-blue, var(--vscode-textLink-foreground)); }
+[data-goal-state='paused'] { color: var(--vscode-charts-yellow, var(--vscode-editorWarning-foreground)); }
+[data-goal-state='blocked'] { color: var(--vscode-notificationsWarningIcon-foreground, var(--vscode-editorWarning-foreground)); }
+[data-goal-state='disarmed'] { color: var(--vscode-textLink-foreground); }
+[data-goal-state='unknown'] { color: var(--vscode-descriptionForeground); }
+
+.goal-activity {
+  padding: 7px 9px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.goal-activity summary {
+  cursor: pointer;
+  margin-block: 4px;
+  white-space: pre-wrap;
+}
+
+.goal-activity details:not([open]) summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal-activity textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-block: 4px;
+  resize: vertical;
+  font: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+}
+
+.goal-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.goal-actions button {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+}
+.goal-actions button:enabled:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.goal-actions button:disabled { opacity: 0.6; cursor: default; }
+.goal-activity [data-kind='error'] { color: var(--vscode-errorForeground); }
+.goal-activity + .background-row,
 .background-row + .background-row { border-top: 1px solid var(--vscode-panel-border); }
 .background-state, .background-detail {
   color: var(--vscode-descriptionForeground);

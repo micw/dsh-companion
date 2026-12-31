@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DshClient, DshSessionBrowser, type DshQueuedPrompt, type DshOutputSink } from '../../../vscode/src/dshClient';
+import { DshClient, DshSessionBrowser, isGoalCommand, type DshCommandResult, type DshQueuedPrompt, type DshOutputSink } from '../../../vscode/src/dshClient';
 
 /** Connector-owned projection adapter; DSH remains the authoritative state owner. */
 export interface AdapterOptions {
@@ -10,6 +10,7 @@ export interface AdapterOptions {
 }
 
 interface Chat {
+  executeGoalCommand?(line: string): Promise<DshCommandResult>;
   prompt(text: string, requestId: string, mode?: 'queue' | 'steer'): Promise<void>;
   removeQueued?(itemId: string, takeBack: boolean): Promise<DshQueuedPrompt>;
   steerQueued?(itemId: string): Promise<void>;
@@ -166,6 +167,7 @@ export function createAdapter(options: AdapterOptions, constructors: AdapterClie
           options.emit(clientId, channelId, { type: 'remoteCapabilities', args: [{
             modelSelection: typeof chat.selectModel === 'function', queue: queueSupported,
             steering: queueSupported, stopClearsQueue: queueSupported,
+            goalCommand: typeof chat.executeGoalCommand === 'function',
           }] });
           return { channelId, sessionId };
         } catch (error) {
@@ -204,8 +206,21 @@ export function createAdapter(options: AdapterOptions, constructors: AdapterClie
       }
       if (operation === 'session.send') {
         const text = string(payload.text, 'text', 64 * 1024);
-        if (!text.trim()) throw new Error('Prompt text must not be blank');
+        const line = text.trim();
+        if (!line) throw new Error('Prompt text must not be blank');
         const mode = Object.hasOwn(payload, 'mode') ? payload.mode : 'queue';
+        // Both signals are required: legacy senders must neither mutate goals nor prompt the model.
+        if (mode === 'goal' || isGoalCommand(line)) {
+          if (mode !== 'goal' || !isGoalCommand(line)) throw new Error('Expected explicit /goal command mode and text');
+          const chat = await activeChat(clientId, entry);
+          if (typeof chat.executeGoalCommand !== 'function') throw new Error('/goal is unsupported by this runtime');
+          const result = record(await chat.executeGoalCommand(line));
+          if ((result.kind !== 'success' && result.kind !== 'error') ||
+            (result.text !== undefined && (typeof result.text !== 'string' || result.text.length > 64 * 1024))) {
+            throw new Error('Invalid /goal result');
+          }
+          return { kind: result.kind, ...(result.text === undefined ? {} : { text: result.text }) };
+        }
         if (mode !== 'queue' && mode !== 'steer') throw new Error('Invalid prompt mode');
         const chat = await activeChat(clientId, entry);
         const requestId = randomUUID();

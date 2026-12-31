@@ -4,10 +4,17 @@ export type TabStatus = 'running' | 'finished' | 'seen' | 'error';
 export class TabStatusProjection {
   private running = false;
   private backgroundActive = false;
+  private goalArmed = false;
   private latestEnd = 0;
   private failed = false;
 
-  constructor(private seenThrough: number = 0, private backgroundPending = false) {}
+  constructor(private seenThrough: number = 0, private backgroundPending = false, private goalPending = false) {}
+
+  /** A durable active goal alone cannot continue after a restart. */
+  setGoal(phase: 'active' | 'paused' | 'blocked' | 'complete' | undefined, activation: 'armed' | 'disarmed' | 'unknown'): void {
+    this.goalPending = phase === 'active' && activation === 'unknown';
+    this.goalArmed = phase === 'active' && activation === 'armed';
+  }
 
   /** A finished root Turn is not ready to acknowledge while owned work is still active. */
   setBackgroundActive(active: boolean): void {
@@ -26,14 +33,14 @@ export class TabStatusProjection {
   }
 
   acknowledge(): number | undefined {
-    if (this.running || this.backgroundActive || this.backgroundPending || this.latestEnd <= this.seenThrough) return undefined;
+    if (this.status === 'running' || this.status === 'seen') return undefined;
     this.seenThrough = this.latestEnd;
     return this.seenThrough;
   }
 
   get status(): TabStatus {
-    if (this.running || this.backgroundActive) return 'running';
-    if (this.backgroundPending || this.latestEnd <= this.seenThrough) return 'seen';
+    if (this.running || this.backgroundActive || this.goalArmed) return 'running';
+    if (this.backgroundPending || this.goalPending || this.latestEnd <= this.seenThrough) return 'seen';
     return this.failed ? 'error' : 'finished';
   }
 }

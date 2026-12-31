@@ -31,6 +31,58 @@ async function shell() {
   return {dom,w,requests,sockets,timers,setOnline:(v:boolean)=>online=v,setVisible:(v:boolean)=>visible=v,setStatus:(v:number)=>httpStatus=v,meCalls:()=>meCalls,
     tick:async()=>{const entry=[...timers].find(([,v])=>v.ms>=800&&v.ms<=30000);assert.ok(entry,'bounded retry exists');timers.delete(entry[0]);entry[1].fn();await flush();}};
 }
+test('/goal is capability gated, never queued or replayed, and acknowledges only validated success', async () => {
+  const s = await shell(), d = s.w.document, socket = s.sockets[0];
+  const composer = d.getElementById('composer') as HTMLTextAreaElement;
+  const channelId = s.requests.at(-1).payload.channelId;
+  const submit = (text: string) => {
+    composer.value = text;
+    composer.dispatchEvent(new s.w.Event('input'));
+    d.getElementById('send')!.click();
+  };
+  const sends = () => s.requests.filter(r => r.operation === 'session.send');
+  const reply = async (result: unknown) => {
+    socket.emit({ type: 'response', id: sends().at(-1).id, ok: true, result });
+    await flush();
+  };
+  const message = d.getElementById('goal-message')!;
+  submit('/goal');
+  assert.match(message.textContent!, /unsupported/);
+  assert.equal(composer.value, '/goal');
+  socket.emit({ type: 'event', runtimeId: 'r', channelId, event: { type: 'remoteCapabilities', args: [{ goalCommand: true }] } });
+  submit('!/goal clear');
+  assert.equal(sends().length, 0);
+  submit('  /goal\nobjective  ');
+  assert.deepEqual(sends().at(-1).payload, { channelId, text: '/goal\nobjective', mode: 'goal' });
+  await reply({ kind: 'error', text: 'Not available' });
+  assert.equal(composer.value, '  /goal\nobjective  ');
+  assert.match(message.textContent!, /Not available/);
+  submit('/goal');
+  await reply({ kind: 'success', text: 1 });
+  assert.equal(composer.value, '/goal');
+  assert.match(message.textContent!, /indeterminate/);
+  submit('/goal');
+  await reply({ kind: 'success', text: '<img src=x>\nDone' });
+  assert.equal(composer.value, '');
+  assert.equal(message.textContent, '<img src=x>\nDone');
+  assert.equal(message.children.length, 0);
+  assert.equal(d.getElementById('queue-preview')!.textContent, '');
+  assert.doesNotMatch(d.getElementById('chat')!.textContent!, /Done/);
+  d.getElementById('dismiss-goal')!.click();
+  assert.equal(d.getElementById('goal-result')!.hidden, true);
+  submit('/goals');
+  assert.deepEqual(sends().at(-1).payload, { channelId, text: '/goals' });
+  await reply({ requestId: 'regular' });
+  submit('/goal pause');
+  const count = sends().length;
+  socket.close(); await flush(); await s.tick();
+  assert.equal(composer.value, '/goal pause');
+  submit('/goal pause');
+  assert.match(message.textContent!, /unsupported/);
+  assert.equal(sends().length, count);
+  s.dom.window.close();
+});
+
 test('automatic recovery is read-only, retains denied-storage drafts and fences late sends',async()=>{
   const s=await shell(),d=s.w.document,c=d.getElementById('composer') as HTMLTextAreaElement;
   c.value='original';c.dispatchEvent(new s.w.Event('input'));(d.getElementById('send') as HTMLButtonElement).click();await flush();

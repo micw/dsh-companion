@@ -72,6 +72,33 @@ test('replayed completion waits for the restored background baseline even when t
   assert.equal(status.acknowledge(), 100);
 });
 
+test('an armed goal bridges idle rounds independently of the Turn and other background work', () => {
+  const status = new TabStatusProjection(0, true, true);
+  status.end(100, 'completed');
+  status.setBackgroundActive(false);
+  assert.equal(status.acknowledge(), undefined);
+  status.setGoal('active', 'unknown');
+  assert.equal(status.status, 'seen');
+  assert.equal(status.acknowledge(), undefined);
+  status.setGoal('active', 'armed');
+  status.setRunning(true);
+  status.end(200, 'completed');
+  status.setRunning(false);
+  assert.equal(status.status, 'running');
+  assert.equal(status.acknowledge(), undefined);
+  status.setBackgroundActive(true);
+  status.setGoal('paused', 'unknown');
+  assert.equal(status.status, 'running');
+  status.setBackgroundActive(false);
+  for (const phase of ['paused', 'blocked', 'complete', undefined]) {
+    status.setGoal(phase, 'unknown');
+    assert.equal(status.status, 'finished');
+  }
+  status.setGoal('active', 'disarmed');
+  assert.equal(status.status, 'finished');
+  assert.equal(status.acknowledge(), 200);
+});
+
 test('restore reconstructs the last unseen result without rewinding on older history', () => {
   const status = new TabStatusProjection(100);
   status.end(200, 'error');
