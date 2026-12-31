@@ -142,6 +142,68 @@ test('one model without reasoning efforts does not hide other OpenRouter models'
   assert.ok((await route.resolveModel('openrouter', 'acme/reasoner')).reasoning)
 })
 
+test('both direct and prepared calls preserve provider defaults and encode explicit Off as none', async t => {
+  const server = await mockServer(Array.from({ length: 10 }, () => ({ events: textEvents })))
+  t.after(() => server.close())
+  const source = catalogPayload()
+  source.data[0].reasoning.supported_efforts = ['max', 'high', 'low', 'none']
+  source.data[0].reasoning.default_effort = 'max'
+  const provider = 'openrouter-instance', model = 'acme/reasoner'
+  const generation = new OpenRouterCatalogGeneration(decodeOpenRouterCatalog(source), provider, server.url)
+  const route = adapter(generation, provider)
+  const prepared = await route.prepareCall(provider, model)
+  assert.deepEqual(prepared.model.reasoning.efforts.map(e => e.id), ['off', 'low', 'high', 'max'])
+  for (const call of [route, prepared]) {
+    for (const effort of [undefined, 'off', 'low', 'max', undefined]) {
+      const chunks = await collect(call.stream({ provider, model, messages: TEXT,
+        ...(effort ? { reasoningEffort: effort } : {}) }))
+      assert.equal(chunks.at(-1)?.type, 'finish')
+      const body = server.requests.at(-1)
+      assert.equal(body.model, model)
+      assert.equal(Object.hasOwn(body, 'reasoning_effort'), false)
+      if (effort === undefined) assert.equal(Object.hasOwn(body, 'reasoning'), false)
+      else assert.deepEqual(body.reasoning, { effort: effort === 'off' ? 'none' : effort })
+    }
+  }
+  assert.equal(server.requests.length, 10)
+});
+
+test('OpenRouter omits implicit output limits and preserves explicit DSH caps per request', async t => {
+  const server = await mockServer(Array.from({ length: 6 }, () => ({ events: textEvents })))
+  t.after(() => server.close())
+  const source = catalogPayload()
+  source.data[0].context_length = source.data[0].top_provider.context_length = 1_048_576
+  source.data[0].top_provider.max_completion_tokens = 943_718
+  const provider = 'openrouter-instance', model = 'acme/reasoner'
+  const generation = new OpenRouterCatalogGeneration(decodeOpenRouterCatalog(source), provider, server.url)
+  const route = adapter(generation, provider)
+  const prepared = await route.prepareCall(provider, model)
+  for (const call of [route, prepared]) {
+    for (const options of [{}, { maxTokens: 512 }, { reasoningEffort: 'low' }]) {
+      await collect(call.stream({ provider, model, messages: TEXT, ...options }))
+      const body = server.requests.at(-1)
+      assert.equal(Object.hasOwn(body, 'max_tokens'), false)
+      if (options.maxTokens !== undefined) assert.equal(body.max_completion_tokens, 512)
+      else assert.equal(Object.hasOwn(body, 'max_completion_tokens'), false)
+      if (options.reasoningEffort) assert.deepEqual(body.reasoning, { effort: 'low' })
+    }
+  }
+  assert.equal(server.requests.length, 6)
+  assert.equal(generation.model(model).maxTokens, 943_718)
+  assert.equal(prepared.model.context.contextWindow, 1_048_576)
+})
+
+test('mandatory reasoning never advertises Off, even for an unrestricted effort list', async () => {
+  const source = catalogPayload()
+  source.data[0].reasoning.mandatory = true
+  source.data[0].reasoning.supported_efforts = null
+  const generation = new OpenRouterCatalogGeneration(decodeOpenRouterCatalog(source), 'openrouter')
+  const route = adapter(generation)
+  const info = await route.resolveModel('openrouter', 'acme/reasoner')
+  assert.deepEqual(info.reasoning.efforts.map(e => e.id), ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(generation.model('acme/reasoner').thinkingLevelMap.off, null)
+})
+
 test('reuses PiAiAdapter for reasoning and a tool call', async (t) => {
   const server = await mockServer([{ events: reasoningToolEvents }])
   t.after(() => server.close())

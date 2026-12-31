@@ -51,6 +51,7 @@ export interface OpenRouterAdapterOptions {
 /** Dedicated OpenRouter route over DSH's canonical pi-ai data plane. */
 export class OpenRouterAdapter extends LlmAdapter {
   private readonly adapters = new WeakMap<OpenRouterCatalogGeneration, PiAiAdapter>()
+  private readonly defaultAdapters = new WeakMap<OpenRouterCatalogGeneration, PiAiAdapter>()
 
   constructor(private readonly options: OpenRouterAdapterOptions) {
     super()
@@ -92,18 +93,27 @@ export class OpenRouterAdapter extends LlmAdapter {
     this.owned(provider)
     this.allowed(provider, model)
     const generation = await this.options.generation(signal)
-    return this.adapter(generation).prepareCall(provider, model, signal)
+    const explicit = await this.adapter(generation).prepareCall(provider, model, signal)
+    if (!explicit.model.reasoning?.efforts.some(level => level.id === 'off')) return explicit
+    const implicit = await this.adapter(generation, true).prepareCall(provider, model, signal)
+    return {
+      model: explicit.model,
+      stream: options => (options.reasoningEffort === undefined ? implicit : explicit).stream(options),
+    }
   }
 
   override async * stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
     this.owned(request.provider)
     this.allowed(request.provider, request.model)
     const generation = await this.options.generation(request.signal)
-    yield* this.adapter(generation).stream(request)
+    yield* this.adapter(generation, request.reasoningEffort === undefined).stream(request)
   }
 
-  private adapter(generation: OpenRouterCatalogGeneration): PiAiAdapter {
-    const current = this.adapters.get(generation)
+  // PiAiAdapter drops explicit 'off' before streamSimple. Preserve the distinction
+  // from an unset effort per dispatch, never by mutating the shared model descriptor.
+  private adapter(generation: OpenRouterCatalogGeneration, implicit = false): PiAiAdapter {
+    const cache = implicit ? this.defaultAdapters : this.adapters
+    const current = cache.get(generation)
     if (current !== undefined) return current
     const base = withOpenRouterAccounting(openrouterProvider())
     const limits = this.options.limits()
@@ -114,7 +124,23 @@ export class OpenRouterAdapter extends LlmAdapter {
       auth: base.auth,
       getModels: () => generation.models,
       stream: (model, context, options) => base.stream(model, context, options),
-      streamSimple: (model, context, options) => base.streamSimple(model, context, options),
+      streamSimple: (model, context, options) => base.streamSimple(
+        implicit && model.reasoning ? { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, off: null } } : model,
+        context, options?.maxTokens !== undefined ? options : {
+          ...options,
+          // pi-ai fills an absent cap from the catalog. Leave output sizing to OpenRouter
+          // without changing model capabilities or an explicit DSH request limit.
+          onPayload: (payload, descriptor) => {
+            if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+              throw new Error('Invalid OpenRouter chat payload')
+            }
+            const body = { ...payload }
+            Reflect.deleteProperty(body, 'max_tokens')
+            Reflect.deleteProperty(body, 'max_completion_tokens')
+            return options?.onPayload ? Promise.resolve(options.onPayload(body, descriptor)).then(result => result ?? body) : body
+          },
+        },
+      ),
     }
     const profile: ResolvedPiAiProviderProfile = {
       provider: this.provider,
@@ -140,7 +166,7 @@ export class OpenRouterAdapter extends LlmAdapter {
         resolveAttachments: this.options.resolveAttachments,
       },
     })
-    this.adapters.set(generation, adapter)
+    cache.set(generation, adapter)
     return adapter
   }
 

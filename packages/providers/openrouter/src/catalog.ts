@@ -172,10 +172,10 @@ function usableReasoning(value: unknown, label: string): OpenRouterReasoning | u
 
 function decodeReasoning(value: unknown, label: string): OpenRouterReasoning {
   const source = record(value, `${label} reasoning`)
-  const reportedEfforts = source.supported_efforts === undefined || source.supported_efforts === null
-    ? []
-    : strings(source.supported_efforts, `${label} reasoning.supported_efforts`)
-  const efforts = reportedEfforts.map(normalizeEffort)
+  // OpenRouter distinguishes an unrestricted list (null) from absent capabilities.
+  const reportedEfforts = source.supported_efforts === null ? [...THINKING_LEVELS]
+    : source.supported_efforts === undefined ? [] : strings(source.supported_efforts, `${label} reasoning.supported_efforts`)
+  const efforts = reportedEfforts.map(normalizeEffort).filter(level => level !== 'off' || source.mandatory !== true)
   if (new Set(efforts).size !== efforts.length) {
     throw new Error(`${label} has duplicate normalized reasoning efforts`)
   }
@@ -203,7 +203,11 @@ function toPiModel(source: OpenRouterModel, provider: string, apiBaseURL: string
   const efforts = source.reasoning?.supported_efforts
   const thinkingLevelMap = efforts === undefined || efforts.length === 0
     ? undefined
-    : Object.fromEntries([...THINKING_LEVELS].map(level => [level, efforts.includes(level) ? level : null]))
+    : Object.fromEntries([...THINKING_LEVELS].map(level => {
+      if (!efforts.includes(level)) return [level, null]
+      if (level === 'off') return [level, source.reasoning?.mandatory ? null : 'none']
+      return [level, level]
+    }))
   return {
     id: source.id,
     name: source.name,
