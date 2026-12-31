@@ -18,7 +18,8 @@ function fixture({ bound = true, phase = 'connected', openState = 'open' } = {})
   Object.assign(session, { beginSubmission(input) { begins++; retire = input.onRetire;
     return { requestId: `native-${begins}`, abandon() { abandoned++; } }; },
     prompt(...args) { calls++; return dispatch(...args); } });
-  const graph = { connection: { state: connection }, dispose: async () => {}, sessions: {} };
+  const graph = { connection: { state: connection }, dispose: async () => {}, remote: {},
+    sessions: { list: observable({ ids: [], byId: {}, phase: 'ready' }) } };
   const canonical = { graph, disposers: [], requestAliases: new Map(), disposeProviderRemotes: async () => {},
     ...(bound ? { binding: { session, eventSource: observable({ entries: [] }) } } : {}) };
   const client = new DshClient(undefined, sink, { groups: [], default: {}, routableProviders: [] }, canonical);
@@ -128,6 +129,7 @@ test('Session and Connection observers both publish readiness and dispose cleanl
   f.client.dispose();
   assert.equal(f.connection.listeners.size, 0);
   assert.equal(f.session.listeners.size, 0);
+  assert.equal(f.canonical.graph.sessions.list.listeners.size, 0);
   assert.equal(projection.listeners.size, 0);
 });
 

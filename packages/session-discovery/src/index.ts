@@ -3,7 +3,8 @@ import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 
-import type { DiscoveryRequest, DiscoveryItem, DiscoveryPage, OutlineRequest, OutlinePage } from './types.js'
+import { streamActiveJobs, type ActivityServices } from './activeJobs.js'
+import type { ActiveJobCount, DiscoveryRequest, DiscoveryItem, DiscoveryPage, OutlineRequest, OutlinePage } from './types.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { companionSessionDiscovery: CompanionSessionDiscovery }
@@ -18,11 +19,18 @@ function requireOwner(ctx: Context, signal: AbortSignal) {
   signal.throwIfAborted()
 }
 
-/** Owner-only display search; the Companion provider determines the searchable corpus. */
+/** Owner-only session discovery and sidebar activity. */
 export class CompanionSessionDiscovery extends TypertRemoteService {
-  static inject = ['sessionQuery', 'remoteAccess']
+  static inject = ['sessionQuery', 'remoteAccess', 'agents', 'jobs']
 
   constructor(ctx: Context) { super(ctx, 'companionSessionDiscovery') }
+
+  @Remote({ mode: 'stream' })
+  activeJobs(signal: AbortSignal): AsyncIterable<ActiveJobCount[]> {
+    // Invocation authority is available at dispatch, not at generator iteration.
+    requireOwner(this.ctx, signal)
+    return streamActiveJobs(this.ctx as Context & ActivityServices, signal)
+  }
 
   @Remote('outline')
   async outline(request: OutlineRequest, signal: AbortSignal): Promise<OutlinePage> {

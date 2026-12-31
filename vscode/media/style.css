@@ -1363,17 +1363,125 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 #send:disabled,
 #stop:disabled { cursor: default; opacity: 0.6; }
 
-#status {
+#activity-line,
+#status,
+#background-toggle:not([hidden]),
+.background-state {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+#activity-line {
   min-height: 24px;
-  width: calc(100% - 40px);
   margin: 0 20px;
-  padding: 4px 2px;
+  padding: 2px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.8em;
+}
+
+#status {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#background-toggle,
+.background-follow {
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
   color: var(--vscode-descriptionForeground);
   background: transparent;
-  font-size: 0.8em;
+  cursor: pointer;
+}
+
+#background-toggle:is(:hover, :focus-visible, [aria-expanded='true']),
+.background-follow:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--vscode-foreground);
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+#background-toggle:not([hidden]) {
+  flex: none;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+#background-toggle svg + svg { margin-left: 4px; }
+
+#background-toggle::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin: 3px 2px 0 4px;
+  border: solid currentColor;
+  border-width: 1px 1px 0 0;
+  transform: rotate(-45deg);
+}
+
+#background-toggle[aria-expanded='true']::after {
+  margin-block: 0 3px;
+  transform: rotate(135deg);
+}
+
+#background-toggle svg,
+.background-row svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+}
+
+#background-panel {
+  min-width: 0;
+  max-height: min(32vh, 300px);
+  overflow-y: auto;
+  margin: 0 20px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  font-size: 0.9em;
+}
+
+#queue:has(~ #background-panel:not([hidden])) { max-height: 24vh; }
+
+.background-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 7px 9px;
+  overflow-wrap: anywhere;
+}
+
+.background-row + .background-row { border-top: 1px solid var(--vscode-panel-border); }
+.background-state, .background-detail {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+.background-state { font-variant-numeric: tabular-nums; }
+.background-detail { grid-column: 2; }
+.background-follow { grid-column: 3; justify-self: end; }
+.background-row pre {
+  grid-column: 1 / -1;
+  max-height: 18vh;
+  overflow: auto;
+  margin: 0;
+  padding: 6px;
+  white-space: pre-wrap;
+  font-family: var(--vscode-editor-font-family, monospace);
+  background: var(--vscode-editor-background);
+  user-select: text;
+}
+
+#background-output:empty::before {
+  content: 'Waiting for output…';
+  color: var(--vscode-descriptionForeground);
 }
 
 #fork-draft-banner {
@@ -1385,6 +1493,7 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
   font-size: 0.82em;
 }
 
+.background-state::before,
 #status[data-running='true']::before {
   content: '';
   width: 12px;
@@ -1393,7 +1502,7 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
   border: 2px solid color-mix(in srgb, var(--vscode-descriptionForeground) 28%, transparent);
   border-top-color: var(--vscode-descriptionForeground);
   border-radius: 50%;
-  animation: status-spin 0.75s linear infinite;
+  animation: status-spin 0.75s steps(9, end) infinite;
 }
 
 #queue {
@@ -1472,6 +1581,7 @@ code.approval-field-value { font-family: var(--vscode-editor-font-family); }
 
 @media (prefers-reduced-motion: reduce) {
   .turn-process .chevron { transition: none; }
+  .background-state::before,
   #status[data-running='true']::before,
   .compaction-activity[data-state='running'] .compaction-indicator { animation: none; }
 }

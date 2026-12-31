@@ -61,6 +61,7 @@ const send = document.getElementById('send');
 const sendLabel = document.getElementById('send-label');
 const stop = document.getElementById('stop');
 const status = document.getElementById('status');
+const backgroundActivity = createBackgroundActivity();
 const forkDraftBanner = document.getElementById('fork-draft-banner');
 const restored = vscode.getState() ?? {};
 const restoredSessionId = typeof restored.sessionId === 'string' ? restored.sessionId : undefined;
@@ -155,6 +156,7 @@ let sessionInfoStatusTimer;
 const providerUsageErrors = new Map();
 const providerUsageRefreshing = new Set();
 let clientReady = false;
+let backgroundStatus = '';
 let backendConnection;
 let connectionRecovered = false;
 const unconfirmedSubmissions = new Set();
@@ -739,6 +741,14 @@ function applyHostMessage(message) {
     if (message.trace) reportDiagnosticBatch(message.batchId, processed, false);
     return;
   }
+  if (message.type === 'backgroundActivity') {
+    backgroundActivity.update(message.items);
+    return;
+  }
+  if (message.type === 'backgroundOutput') {
+    backgroundActivity.output(message.id, message.text);
+    return;
+  }
   if (message.type === 'backendConnection') {
     if (Object.keys(message).length !== 3
       || !Object.hasOwn(message, 'phase') || !Object.hasOwn(message, 'ready')
@@ -765,6 +775,7 @@ function applyHostMessage(message) {
   if (message.type === 'forkDraft' && isRecord(message.draft)
     && typeof message.draft.sourceSessionId === 'string'
     && Number.isSafeInteger(message.draft.atSeq)) {
+    backgroundActivity.update([]);
     state.forkDraft = message.draft;
     sharedTranscript.refreshHostCapabilities?.();
     clearMarkdownImageRequests();
@@ -779,7 +790,10 @@ function applyHostMessage(message) {
     return;
   }
   if (message.type === 'session') {
-    if (state.sessionId !== message.sessionId) clearMarkdownImageRequests();
+    if (state.sessionId !== message.sessionId) {
+      backgroundActivity.update([]);
+      clearMarkdownImageRequests();
+    }
     state.sessionId = message.sessionId;
     state.forkDraft = undefined;
     sharedTranscript.refreshHostCapabilities?.();
@@ -856,7 +870,6 @@ function applyHostMessage(message) {
   if (message.type === 'historyState') {
     historyHasMore = message.hasMore === true;
     historyLoading = false;
-    if (!running) status.textContent = 'Connected';
     requestAnimationFrame(() => requestOlderHistory(true));
     return;
   }
@@ -1125,6 +1138,7 @@ function applySharedTranscriptMessage(message) {
   let event;
   switch (message.type) {
     case 'resetTranscript':
+      backgroundActivity.update([]);
       clearFullAccessRequests();
       clearMarkdownImageRequests();
       committedAgentIds.clear();
@@ -2309,16 +2323,200 @@ function updateInputAvailability() {
   renderImageError();
 }
 
+// Activity and output belong to the live host snapshot, never to saved webview state.
+function createBackgroundActivity() {
+  const toggle = document.getElementById('background-toggle');
+  const panel = document.getElementById('background-panel');
+  const rows = new Map();
+  const tail = document.createElement('pre');
+  tail.tabIndex = 0;
+  tail.id = 'background-output';
+  let watching = null;
+  let timer;
+  let revealTimer;
+
+  function icon(agent) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', agent
+      ? 'M8 1v3M3 4h10v9H3zM1 7v3m14-3v3M6 7v1m4-1v1m-4 3h4'
+      : 'M1 2.5h14v11H1zM4 6l2 2-2 2m4 0h4');
+    svg.append(path);
+    return svg;
+  }
+
+  function watch(id) {
+    if (id === watching) return;
+    const previous = rows.get(watching);
+    if (previous) {
+      previous.follow.setAttribute('aria-expanded', 'false');
+      previous.follow.removeAttribute('aria-controls');
+      tail.remove();
+      tail.textContent = '';
+    }
+    watching = id;
+    if (id !== null) {
+      const row = rows.get(id);
+      row.follow.setAttribute('aria-expanded', 'true');
+      row.follow.setAttribute('aria-controls', tail.id);
+      row.root.append(tail);
+    }
+    vscode.postMessage({ type: 'watchBackgroundOutput', id });
+  }
+
+  function createRow(item) {
+    const root = document.createElement('div');
+    root.className = 'background-row';
+    const label = document.createElement('span');
+    const state = document.createElement('span');
+    state.className = 'background-state';
+    const detail = document.createElement('span');
+    detail.className = 'background-detail';
+    const follow = document.createElement('button');
+    follow.type = 'button';
+    follow.className = 'background-follow';
+    follow.textContent = 'Output';
+    follow.setAttribute('aria-expanded', 'false');
+    follow.addEventListener('click', () => {
+      if (!panel.hidden && panel.contains(follow)) {
+        watch(watching === item.id ? null : item.id);
+      }
+    });
+    root.append(icon(item.kind === 'agent'), label, state, detail);
+    panel.append(root);
+    return { root, label, state, detail, follow, item };
+  }
+
+  function refreshElapsed() {
+    const now = Date.now();
+    for (const { state, item } of rows.values()) {
+      let text = item.status === 'running' ? 'Running' : 'Stopping';
+      if (item.startedAt !== undefined) {
+        const seconds = Math.max(0, Math.floor((now - item.startedAt) / 1000));
+        text += ` · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      }
+      if (state.textContent !== text) state.textContent = text;
+    }
+  }
+
+  function expand(open) {
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    clearInterval(timer);
+    if (open) {
+      refreshElapsed();
+      timer = setInterval(refreshElapsed, 1000);
+    } else watch(null);
+  }
+  toggle.addEventListener('click', () => { if (!toggle.hidden) expand(panel.hidden); });
+
+  function update(items) {
+    if (!Array.isArray(items)) return;
+    const next = new Map();
+    for (const item of items) {
+      if (!isRecord(item) || typeof item.id !== 'string' || !item.id || next.has(item.id)
+        || !['agent', 'command', 'job'].includes(item.kind) || typeof item.label !== 'string'
+        || !['running', 'stopping'].includes(item.status)
+        || (item.startedAt !== undefined && (!Number.isSafeInteger(item.startedAt) || item.startedAt < 0))
+        || (item.detail !== undefined && typeof item.detail !== 'string')
+        || (item.canFollow !== undefined && typeof item.canFollow !== 'boolean')) return;
+      next.set(item.id, item);
+    }
+    clearTimeout(revealTimer);
+    // Brief terminal tasks should never flash in the dock. A new snapshot supersedes
+    // this deadline, including when a task finishes before it becomes visible.
+    const now = Date.now();
+    let delay = Infinity;
+    for (const [id, item] of next) {
+      if (item.kind === 'agent' || item.startedAt === undefined) continue;
+      const wait = item.startedAt + 2000 - now;
+      if (wait > 0) {
+        next.delete(id);
+        delay = Math.min(delay, wait);
+      }
+    }
+    if (delay < Infinity) revealTimer = setTimeout(() => update(items), Math.min(delay, 2147483647));
+
+    const focused = document.activeElement === toggle || panel.contains(document.activeElement);
+    for (const [id, row] of rows) {
+      const item = next.get(id);
+      if (watching === id && (!item?.canFollow || item.kind !== row.item.kind)) watch(null);
+      if (item?.kind !== row.item.kind) {
+        row.root.remove();
+        rows.delete(id);
+      }
+    }
+    let agents = 0;
+    for (const item of next.values()) {
+      if (item.kind === 'agent') agents++;
+      const row = rows.get(item.id) ?? createRow(item);
+      rows.set(item.id, row);
+      row.item = item;
+      row.label.textContent = item.label;
+      row.detail.hidden = !item.detail;
+      row.detail.textContent = item.detail ?? '';
+      if (item.kind !== 'agent' && item.canFollow) {
+        row.follow.setAttribute('aria-label', `Output: ${item.label}`);
+        if (!row.follow.parentNode) row.root.append(row.follow);
+      } else row.follow.remove();
+    }
+    if (!panel.hidden) refreshElapsed();
+    const tasks = next.size - agents;
+    backgroundStatus = agents && tasks ? 'Background activity…'
+      : agents ? (agents === 1 ? 'Subagent running…' : 'Subagents running…')
+        : tasks ? (tasks === 1 ? 'Background job running…' : 'Background jobs running…') : '';
+    renderActivityStatus();
+    toggle.hidden = !next.size;
+    if (toggle.hidden) expand(false);
+    const counts = [];
+    if (agents) counts.push(`${agents} subagent${agents === 1 ? '' : 's'}`);
+    if (tasks) counts.push(`${tasks} terminal task${tasks === 1 ? '' : 's'}`);
+    const title = `Background activity: ${counts.join(', ')}`;
+    if (toggle.title !== title) {
+      toggle.title = title;
+      toggle.setAttribute('aria-label', title);
+      toggle.replaceChildren();
+      if (agents) toggle.append(icon(true), String(agents));
+      if (tasks) toggle.append(icon(false), String(tasks));
+    }
+    if (focused && !panel.contains(document.activeElement)) {
+      (toggle.hidden ? prompt : toggle).focus({ preventScroll: true });
+    }
+  }
+
+  function output(id, text) {
+    if (watching === null || id !== watching || typeof text !== 'string' || text === tail.textContent) return;
+    const atEnd = tail.scrollHeight - tail.clientHeight - tail.scrollTop < 8;
+    tail.textContent = text;
+    if (atEnd) tail.scrollTop = tail.scrollHeight;
+  }
+
+  // Keep the transcript's current scroll mode when the in-flow dock changes height.
+  const resize = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => { followOutput(); positionScrollButton(); }) : undefined;
+  resize?.observe(panel);
+  resize?.observe(toggle.parentElement);
+  window.addEventListener('beforeunload', () => {
+    resize?.disconnect();
+    clearTimeout(revealTimer);
+    expand(false);
+  });
+  return { update, output };
+}
+
 function renderActivityStatus() {
-  const active = running || compacting;
-  status.dataset.running = active ? 'true' : 'false';
-  status.textContent = backendConnection !== undefined && !backendReady()
+  const text = backendConnection !== undefined && !backendReady()
     ? 'Reconnecting to DSH…'
     : backendReady() && unconfirmedSubmissions.size > 0
       ? connectionRecovered
         ? 'Connection restored; last message was not confirmed. Review history before sending again.'
         : 'Last message was not confirmed. Review history before sending again.'
       : activityStatusText({ running, compacting, hostStatus });
+  const showBackground = text === 'Connected' && backgroundStatus !== '';
+  status.dataset.running = running || compacting || showBackground ? 'true' : 'false';
+  status.textContent = showBackground ? backgroundStatus : text;
 }
 
 function saveState() {

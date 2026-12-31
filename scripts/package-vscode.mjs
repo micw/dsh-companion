@@ -104,6 +104,7 @@ try {
   for (const [script, options] of [
     ['smoke-image-tools-runtime.mjs', []],
     ['smoke-fork-inbox-isolation.mjs', []],
+    ['smoke-background-activity.mjs', ['--subagent']],
     ['smoke-runtime-restart.mjs', []],
     ['smoke-remote-runtime.mjs', ['--managed-remote']],
   ]) {

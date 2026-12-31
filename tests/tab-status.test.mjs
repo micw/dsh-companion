@@ -29,6 +29,49 @@ test('failed turns stay red until viewed, and a later run supersedes them', () =
   assert.equal(status.status, 'seen');
 });
 
+test('subtasks keep the working icon and defer acknowledgement until all work finishes', () => {
+  const status = new TabStatusProjection();
+  status.setRunning(true);
+  status.setBackgroundActive(true);
+  status.end(100, 'completed');
+  status.setRunning(false);
+  assert.equal(status.status, 'running');
+  assert.equal(status.acknowledge(), undefined);
+  status.setBackgroundActive(false);
+  assert.equal(status.status, 'finished');
+  assert.equal(status.acknowledge(), 100);
+  status.setBackgroundActive(true);
+  assert.equal(status.status, 'running');
+  status.setBackgroundActive(false);
+  assert.equal(status.status, 'seen');
+});
+
+test('background settlement neither ends a running Turn nor masks a restored failure', () => {
+  const status = new TabStatusProjection(100);
+  status.setBackgroundActive(true);
+  status.end(200, 'error');
+  assert.equal(status.acknowledge(), undefined);
+  status.setRunning(true);
+  status.setBackgroundActive(false);
+  assert.equal(status.status, 'running');
+  status.setRunning(false);
+  assert.equal(status.status, 'error');
+  assert.equal(status.acknowledge(), 200);
+});
+
+test('replayed completion waits for the restored background baseline even when the tab is visible', () => {
+  const status = new TabStatusProjection(50, true);
+  status.end(100, 'completed');
+  assert.equal(status.status, 'seen');
+  assert.equal(status.acknowledge(), undefined);
+  status.setBackgroundActive(true);
+  assert.equal(status.status, 'running');
+  assert.equal(status.acknowledge(), undefined);
+  status.setBackgroundActive(false);
+  assert.equal(status.status, 'finished');
+  assert.equal(status.acknowledge(), 100);
+});
+
 test('restore reconstructs the last unseen result without rewinding on older history', () => {
   const status = new TabStatusProjection(100);
   status.end(200, 'error');

@@ -1,3 +1,5 @@
+export interface ActiveJobCount { sessionId: string; count: number }
+
 export type OutlineEntry =
   | { kind: 'heading'; seq: number; ordinal: number; depth: number; text: string }
   | { kind: 'fork'; seq: number }

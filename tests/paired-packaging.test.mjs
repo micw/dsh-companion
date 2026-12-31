@@ -147,7 +147,7 @@ test('packaging performs source identity checks before isolated paired qualifica
   const managedSmoke = script.indexOf("'smoke-managed-runtime.mjs'");
   const publication = script.indexOf('await createVsix(');
   assert.ok(managedSmoke >= 0 && publication > managedSmoke);
-  for (const name of ['smoke-image-tools-runtime.mjs', 'smoke-fork-inbox-isolation.mjs', 'smoke-runtime-restart.mjs', 'smoke-remote-runtime.mjs']) {
+  for (const name of ['smoke-image-tools-runtime.mjs', 'smoke-fork-inbox-isolation.mjs', 'smoke-background-activity.mjs', 'smoke-runtime-restart.mjs', 'smoke-remote-runtime.mjs']) {
     const position = script.indexOf(`'${name}'`);
     assert.ok(position > managedSmoke && position < publication, `${name} must qualify the owned isolated fixtures before VSIX publication`);
   }

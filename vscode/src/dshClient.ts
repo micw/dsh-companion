@@ -1,4 +1,6 @@
 import { readIndexedSessionOutline, type SessionOutlineResult } from './sessionOutline';
+import { BackgroundActivity, backgroundRoots, watchJobOwners, type DshBackgroundItem, type StreamFactory } from './backgroundActivity';
+export type { DshBackgroundItem } from './backgroundActivity';
 import { compatibleProtocolSchema, modelOverridesSchema, type CompatibleProtocol, type CompatibleModelOverride } from './settingsProtocol';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -303,6 +305,7 @@ export interface DshSessionListEntry {
   readonly title: string;
   readonly cwd?: string;
   readonly running: boolean;
+  readonly backgroundRunning?: boolean;
   readonly completed: boolean;
   readonly blank: boolean;
   readonly updatedAt: number;
@@ -355,6 +358,7 @@ export class DshPromptSubmissionError extends Error {
 }
 
 export interface DshOutputSink {
+  backgroundActivity?(items: readonly DshBackgroundItem[]): void;
   backendConnection?(snapshot: BackendConnectionSnapshot): void;
   sessionCreated(sessionId: string): void;
   sessionSummary(summary: DshSessionListEntry | undefined): void;
@@ -455,6 +459,7 @@ export interface CanonicalClientGraph {
     scopeOf(context: unknown): string | undefined;
   };
   readonly remote: Record<string, unknown> & {
+    readonly $stream?: StreamFactory;
     $on(event: 'approval/request', listener: (this: unknown, request: unknown, next: () => Promise<ApprovalOutcome>) => Promise<ApprovalOutcome>): () => void;
   };
   readonly connection: { readonly state: ObservableValue };
@@ -1036,12 +1041,22 @@ export class TurnStats {
 /** Maintains the canonical live DSH Session list without opening a chat stream. */
 export class DshSessionBrowser {
   private disposed = false;
+  private owners: ReadonlySet<string> = new Set();
+  private readonly unsubscribe: () => void;
 
   private constructor(
     private readonly graph: CanonicalClientGraph,
-    private readonly unsubscribe: () => void,
+    onDidChange: () => void,
     private readonly disposeRemotes: () => Promise<void>,
-  ) {}
+  ) {
+    const stopList = graph.sessions.list.subscribe(onDidChange);
+    const stopJobs = watchJobOwners(graph, owners => {
+      if (owners.size === this.owners.size && [...owners].every(id => this.owners.has(id))) return;
+      this.owners = owners;
+      onDidChange();
+    });
+    this.unsubscribe = () => { stopList(); stopJobs?.(); };
+  }
 
   /** Connects one list-only canonical Client graph and reports every list change. */
   static async connect(
@@ -1070,12 +1085,12 @@ export class DshSessionBrowser {
       );
     }
     catch (error) { await graph.dispose(); throw error; }
-    return new DshSessionBrowser(graph, graph.sessions.list.subscribe(onDidChange), disposeRemotes);
+    return new DshSessionBrowser(graph, onDidChange, disposeRemotes);
   }
 
   /** Returns a detached, validated root-Session list in canonical DSH order. */
   snapshot(): DshSessionListSnapshot {
-    return parseSessionListSnapshot(this.graph.sessions.list.getSnapshot());
+    return parseSessionListSnapshot(this.graph.sessions.list.getSnapshot(), this.owners);
   }
 
   /** Refreshes the Host-authoritative Session list. */
@@ -1158,6 +1173,7 @@ export class DshClient {
   private connectionPhase: BackendConnectionSnapshot['phase'] | undefined;
   private connectionInterruption = 0;
   private sessionRunning = false;
+  private background?: BackgroundActivity;
   private sessionCreation: Promise<void> | undefined;
   private pendingModelSelection: DshModelSelection | undefined;
   private pendingPermissionPreset: string | undefined;
@@ -1231,6 +1247,11 @@ export class DshClient {
   /** DSH identity after the first prompt creates this tab's Session. */
   get sessionId(): string | undefined {
     return this.sessionIdValue;
+  }
+
+  /** Observe the bounded text tail of a live, owned job without advancing the model's cursor. */
+  watchJobOutput(id: string, onOutput: (text: string) => void): () => void {
+    return this.background?.watchOutput(id, onOutput) ?? (() => {});
   }
 
   /** Prepares a lazy chat with its catalog, or opens restored history while model discovery continues separately. */
@@ -1351,7 +1372,10 @@ export class DshClient {
       sink.status(client.modelCatalogFailed ? 'Model catalog unavailable; refresh models to retry.' : 'Connected');
       return client;
     } catch (error) {
-      if (connectingClient !== undefined) connectingClient.canonical = undefined;
+      if (connectingClient !== undefined) {
+        connectingClient.background?.dispose();
+        connectingClient.canonical = undefined;
+      }
       try {
         await disposeProviderRemotes?.();
       } finally {
@@ -2091,6 +2115,8 @@ export class DshClient {
   dispose(): void {
     const canonical = this.canonical;
     if (canonical === undefined) return;
+    this.background?.dispose();
+    this.background = undefined;
     this.approvalLifetime.abort();
     this.unconfirmedAliases.clear();
     canonical.requestAliases.clear();
@@ -2287,6 +2313,14 @@ export class DshClient {
     const binding = this.requireBinding();
     const session = binding.session;
     restoreTrace(this.sessionIdValue, 'open', {});
+    if (this.previewAtSeq === undefined && this.sink.backgroundActivity) {
+      const background = new BackgroundActivity(canonical.graph, session.sessionId, items => this.sink.backgroundActivity?.(items));
+      this.background = background;
+      canonical.disposers.push(
+        canonical.graph.sessions.list.subscribe(() => background.refresh()),
+        canonical.graph.connection.state.subscribe(() => background.refresh()),
+      );
+    }
     const inboxProjection = session.projections.faceOf('inbox');
     const projectInbox = (): void => {
       if (this.previewAtSeq !== undefined) {
@@ -2404,6 +2438,7 @@ export class DshClient {
     }
     if (change.kind === 'append' && Array.isArray(change.entries)) {
       for (const entry of change.entries) this.receiveCanonicalEntry(entry, false);
+      this.background?.flushCalls();
       return;
     }
     if (change.kind === 'prepend' && Array.isArray(change.entries)) {
@@ -2443,6 +2478,7 @@ export class DshClient {
   private replaceCanonicalWindow(entries: readonly unknown[], hasMore: boolean): void {
     this.retireCanonicalSubmissions(entries);
     this.resetParser();
+    this.background?.reset();
     this.sink.reset();
     const hints = historyTurnHints(entries);
     for (const [index, entry] of entries.entries()) {
@@ -2454,6 +2490,7 @@ export class DshClient {
     }
     this.sink.compacting(this.compactionActive());
     this.sink.historyState(hasMore);
+    this.background?.refresh();
   }
 
   private receiveCanonicalEntry(
@@ -2636,6 +2673,7 @@ export class DshClient {
     if (!isRecord(record) || record.type !== 'event' || !isRecord(record.event)) return;
     const event = record.event;
     if (!isRecord(event.data)) return;
+    if (!older) this.background?.event(event.type, event.data);
     if (event.type !== 'tool/result') {
       if (typeof event.data.turn === 'number') this.currentTurn = event.data.turn;
       else if (this.currentTurn === 0 && turnHint !== undefined) this.currentTurn = turnHint;
@@ -3116,12 +3154,13 @@ function canonicalSessionIds(value: unknown): ReadonlySet<string> {
 }
 
 /** Validates and detaches the canonical Client Session-list projection. */
-export function parseSessionListSnapshot(value: unknown): DshSessionListSnapshot {
+export function parseSessionListSnapshot(value: unknown, jobOwners?: ReadonlySet<string>): DshSessionListSnapshot {
   if (!isRecord(value) || (value.phase !== 'pending' && value.phase !== 'ready')
     || !Array.isArray(value.ids) || !isRecord(value.byId)) {
     throw new Error('DSH Client returned an invalid Session list');
   }
   const seen = new Set<string>();
+  const background = backgroundRoots(value.byId, jobOwners);
   const sessions: DshSessionListEntry[] = [];
   for (const id of value.ids) {
     const row = typeof id === 'string' ? value.byId[id] : undefined;
@@ -3140,6 +3179,7 @@ export function parseSessionListSnapshot(value: unknown): DshSessionListSnapshot
       sessionId: id,
       title: row.displayTitle,
       running: row.running,
+      ...(background.has(id) ? { backgroundRunning: true } : {}),
       completed: row.completed === true,
       blank: row.blank,
       updatedAt: row.updatedAt,

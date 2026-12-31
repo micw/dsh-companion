@@ -24,6 +24,8 @@ import { publishSessionHandoff, receiveSessionHandoffs } from './sessionHandoff'
 import { companionLifecycleRoot } from './runtimeInstaller';
 import { installRestoreTraceSink, isDiagnosticBatchMessage, isDiagnosticScrollMessage, restoreTrace } from './restoreDiagnostics';
 import { TabStatusProjection } from './tabStatus';
+import { BackgroundOutput } from './backgroundOutput';
+import type { DshBackgroundItem } from './dshClient';
 import { WebviewMessenger } from './webviewMessenger';
 import { SettingsEditor } from './settingsEditor';
 
@@ -359,7 +361,7 @@ function configureChatEditor(
   });
   const seenKey = (sessionId: string) => `sessionSeenThrough:${sessionId}`;
   const seenThrough = restoredSessionId === undefined ? 0 : context.globalState.get<number>(seenKey(restoredSessionId), 0);
-  const tabStatus = new TabStatusProjection(seenThrough);
+  const tabStatus = new TabStatusProjection(seenThrough, restoredSessionId !== undefined && initialForkDraft === undefined);
   const mediaRoot = vscode.Uri.joinPath(context.extensionUri, 'media');
   let disposed = false;
   let sessionCwd: string | undefined;
@@ -409,6 +411,9 @@ function configureChatEditor(
   panelMessengers.set(panel, messenger);
   if (initialForkDraft !== undefined) post(panel, { type: 'forkDraft', draft: initialForkDraft });
   let client: DshClient | undefined;
+  const backgroundOutput = new BackgroundOutput((id, text) => {
+    if (!disposed) post(panel, { type: 'backgroundOutput', id, text });
+  });
   let cancelCurrentRender = () => {};
   let runtimePending = true;
   const unsubscribeProgress = runtimeProgress.subscribe(phase => {
@@ -472,6 +477,14 @@ function configureChatEditor(
       }
     },
     initialForkDraft?.atSeq,
+    items => {
+      if (initialForkDraft !== undefined || disposed) return;
+      backgroundOutput.update(items);
+      tabStatus.setBackgroundActive(items.length > 0);
+      renderTab();
+      if (items.length === 0) acknowledge();
+      post(panel, { type: 'backgroundActivity', items });
+    },
   ).then((connected) => {
     // A closed panel must release a late graph without publishing readiness or sending its draft.
     if (disposed) {
@@ -561,6 +574,7 @@ function configureChatEditor(
     } finally { markdownImageRequests.delete(message.requestId); }
   };
   const receive = panel.webview.onDidReceiveMessage((message: unknown) => {
+    if (backgroundOutput.receive(message, client)) return;
     if (isLoadMarkdownImageMessage(message)) { void loadMarkdownImage(message); return; }
     if (typeof message === 'object' && message !== null && !Array.isArray(message)
       && Object.keys(message).length === 2 && Reflect.get(message, 'type') === 'openSessionReference') {
@@ -698,6 +712,7 @@ function configureChatEditor(
     if (disposed) return;
     restoreTrace(traceSessionId, 'panel-dispose', { panelTraceId });
     disposed = true;
+    backgroundOutput.close();
     unsubscribeProgress();
     receive.dispose();
     viewState.dispose();
@@ -731,6 +746,7 @@ async function connect(
   onTurnEnd?: (time: number, reason: string) => void,
   onBranchTitle?: (seq: number, title: string) => void,
   previewAtSeq?: number,
+  onBackgroundActivity?: (items: readonly DshBackgroundItem[]) => void,
 ): Promise<ConnectedChat> {
   let cookie = await context.secrets.get(COOKIE_SECRET_KEY);
   let runtime = await runtimeControlPromise;
@@ -827,6 +843,7 @@ async function connect(
       if (event.type === 'turn-end') onTurnEnd?.(event.time, event.reason);
       post(panel, { type: 'process', event });
     },
+    backgroundActivity: (items: readonly DshBackgroundItem[]) => onBackgroundActivity?.(items),
     queue: (items: readonly import('./dshClient').DshQueuedPrompt[]) => post(panel, { type: 'queue', items }),
     running: (value: boolean) => {
       if (!value) flushRender();
@@ -1253,7 +1270,11 @@ function editorHtml(
   </button>
   <section id="queue" aria-label="Pending messages" hidden></section>
   <div id="fork-draft-banner" hidden>Fork draft · Source history ends at the selected turn. Your first message creates a new Session.</div>
-  <div id="status" role="status">Connecting…</div>
+  <section id="background-panel" aria-label="Background activity" hidden></section>
+  <div id="activity-line">
+    <div id="status" role="status">Connecting…</div>
+    <button id="background-toggle" type="button" aria-controls="background-panel" aria-expanded="false" hidden></button>
+  </div>
   <form id="composer">
     <div id="image-tray" aria-label="Attached images" hidden></div>
     <div id="image-error" role="alert" hidden></div>

@@ -140,6 +140,21 @@ function uiHarness() {
   };
 }
 
+test('sidebar retains the existing Running indicator while only owned background work remains', () => {
+  const ui = uiHarness();
+  const show = (running, backgroundRunning) => ui.receive({ type: 'sessions', phase: 'ready', sessions: [
+    { ...session('root'), workspaceKind: 'local', running, backgroundRunning },
+  ] });
+  show(true, false);
+  assert.match(ui.text(), /Running/);
+  show(false, true);
+  assert.match(ui.text(), /Running/);
+  show(false, 'invalid');
+  assert.match(ui.text(), /Running/);
+  show(false, false);
+  assert.doesNotMatch(ui.text(), /Running/);
+});
+
 const emptyText = 'No matching titles, questions, or answers.';
 for (const phase of ['debouncing', 'backend pending']) {
   test(`UI list updates and workspace toggle do not show empty results while ${phase}`, () => {

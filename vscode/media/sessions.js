@@ -276,7 +276,7 @@ function renderRows(items, searching) {
     title.textContent = item.title;
     const meta = document.createElement('span');
     meta.className = 'session-meta';
-    meta.textContent = item.running ? 'Running' : formatTime(item.updatedAt);
+    meta.textContent = item.running || item.backgroundRunning ? 'Running' : formatTime(item.updatedAt);
     meta.title = new Date(item.updatedAt).toLocaleString();
     head.append(title, meta);
     row.append(head);
@@ -369,6 +369,7 @@ function isSearchResultsMessage(value) {
 function isSession(value) {
   return isRecord(value) && typeof value.sessionId === 'string' && typeof value.title === 'string'
     && typeof value.running === 'boolean' && typeof value.completed === 'boolean'
+    && (value.backgroundRunning === undefined || typeof value.backgroundRunning === 'boolean')
     && typeof value.blank === 'boolean' && Number.isSafeInteger(value.updatedAt)
     && (value.cwd === undefined || typeof value.cwd === 'string')
     && ['local', 'foreign', 'unknown'].includes(value.workspaceKind)
