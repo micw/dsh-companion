@@ -133,7 +133,21 @@ test('preserves assistant blocks embedded in synthetic user input as inert text'
   }])
 })
 
-test('rejects unsupported controls and unverified mid-history system changes', async () => {
+test('projects system updates from a switched conversation into Codex instructions', async () => {
+  const system = text => message('system', [{ type: 'text', text }], { kind: 'system-prompt', sections: [] })
+  const user = text => message('user', [{ type: 'text', text }], { kind: 'user' })
+  const messages = [system('Initial instructions'), user('Previous task'), system(''),
+    system('The following replaces the earlier working context.'), user('Continue on Codex')]
+  const before = structuredClone(messages)
+  const request = await serializeCodexWireRequest({ ...base, messages }, { wireModel: 'gpt-6.3-astra', imageUrl })
+  assert.equal(request.instructions, 'Initial instructions\n\nThe following replaces the earlier working context.')
+  assert.deepEqual(request.input.map(item => [item.role, item.content[0].text]), [
+    ['user', 'Previous task'], ['user', 'Continue on Codex'],
+  ])
+  assert.deepEqual(messages, before)
+})
+
+test('rejects unsupported controls and content', async () => {
   await assert.rejects(
     serializeCodexWireRequest({ ...base, temperature: 0, messages: [] }, { wireModel: 'model', imageUrl }),
     error => error.code === 'UNSUPPORTED_OPTION' && /temperature/u.test(error.message),
@@ -141,16 +155,6 @@ test('rejects unsupported controls and unverified mid-history system changes', a
   await assert.rejects(
     serializeCodexWireRequest({ ...base, maxTokens: 8192, messages: [] }, { wireModel: 'model', imageUrl }),
     error => error.code === 'UNSUPPORTED_OPTION' && /maxTokens/u.test(error.message),
-  )
-  await assert.rejects(
-    serializeCodexWireRequest({
-      ...base,
-      messages: [
-        message('user', [{ type: 'text', text: 'before' }], { kind: 'user' }),
-        message('system', [{ type: 'text', text: 'changed' }], { kind: 'plugin', plugin: 'system' }),
-      ],
-    }, { wireModel: 'model', imageUrl }),
-    error => error.code === 'UNSUPPORTED_CONTENT' && /mid-history/u.test(error.message),
   )
   await assert.rejects(
     serializeCodexWireRequest({

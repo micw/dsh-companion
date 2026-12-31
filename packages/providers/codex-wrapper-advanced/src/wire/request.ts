@@ -94,23 +94,12 @@ function systemInstructions(request: GenerateOptions): { instructions?: string; 
       'INVALID_REQUEST',
     )
   }
-  if (systemMessages.some(message => request.messages.indexOf(message) !== 0)) {
-    throw new LlmError(
-      'Codex Wrapper Advanced adapter has not verified mid-history system prompt updates',
-      'UNSUPPORTED_CONTENT',
-    )
-  }
-  if (systemMessages.length > 1) {
-    throw new LlmError(
-      'Codex Wrapper Advanced request contains more than one system message',
-      'INVALID_REQUEST',
-    )
-  }
-  const fromHistory = systemMessages[0] === undefined ? undefined : systemText(systemMessages[0])
-  const instructions = request.system ?? fromHistory
+  // Responses has a single instructions field. DSH system updates may contain
+  // only changed sections and their supersession notices, not a full prompt.
+  const instructions = request.system ?? systemMessages.map(systemText).filter(Boolean).join('\n\n')
   return {
-    ...instructions === undefined || instructions.length === 0 ? {} : { instructions },
-    messages: systemMessages.length === 0 ? request.messages : request.messages.slice(1),
+    ...instructions.length === 0 ? {} : { instructions },
+    messages: systemMessages.length === 0 ? request.messages : request.messages.filter(message => message.role !== 'system'),
   }
 }
 
