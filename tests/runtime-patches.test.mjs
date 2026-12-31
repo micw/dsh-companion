@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { statSync } from 'node:fs';
-import { cp, link, mkdir, mkdtempDisposable, readFile, writeFile } from 'node:fs/promises';
+import { lstatSync, statSync } from 'node:fs';
+import { chmod, cp, link, mkdir, mkdtempDisposable, readFile, symlink, writeFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
@@ -45,6 +46,7 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
     'planned-recovery-candidate',
     'startup-recovery-fence',
     'skip-identical-node-pty-prebuild-files',
+    'resolve-physical-sea-landlock-launcher',
   ]);
   assert.ok(manifest.patches.filter((patch) => ['planned-handover-admission', 'planned-recovery-candidate', 'startup-recovery-fence'].includes(patch.id)).every((patch) => patch.upstreamDiscussion === null));
 });
@@ -70,6 +72,36 @@ test('staging the native PTY skips only files already installed as the same hard
   assert.equal(statSync(join(to, 'pty.node')).ino, statSync(join(from, 'pty.node')).ino);
   assert.equal(await readFile(join(to, 'helper'), 'utf8'), 'new helper');
   assert.equal(await readFile(join(to, 'missing'), 'utf8'), 'new file');
+});
+
+test('only Linux SEA uses the executable-relative physical Landlock sidecar', async () => {
+  const { text } = await patchText(await loadUpstreamManifest(), 'resolve-physical-sea-landlock-launcher');
+  const postimage = text.split('\n').filter(line => /^[+ ]/u.test(line) && !line.startsWith('+++')).map(line => line.slice(1)).join('\n');
+  const method = postimage.match(/  private resolveLandlockLauncher\(\): string \{[\s\S]*?\n  \}/u)?.[0];
+  assert.ok(method);
+  await using root = await mkdtempDisposable(join(tmpdir(), 'dsh-landlock-sidecar-'));
+  const sidecar = join(root.path, 'dsh-landlock-run');
+  const native = join(root.path, 'native', 'bin', 'landlock-run');
+  const process = { platform: 'linux', execPath: join(root.path, 'dsh'), getBuiltinModule: () => ({ isSea: () => true }) };
+  const source = stripTypeScriptTypes(`(new class { ${method} }).resolveLandlockLauncher()`);
+  const resolve = () => runInNewContext(source, { process, lstatSync, dirname, join, LAUNCHER_BIN: 'landlock-run', landlockLauncherPath: () => native });
+  assert.equal(resolve(), native, 'absent sidecar');
+  await symlink('/bin/true', sidecar);
+  assert.equal(resolve(), native, 'symlink is not a packaged artifact');
+  await using valid = await mkdtempDisposable(join(root.path, 'physical-'));
+  process.execPath = join(valid.path, 'renamed-dsh');
+  const physical = join(valid.path, 'dsh-landlock-run');
+  await writeFile(physical, '', { mode: 0o600 });
+  assert.equal(resolve(), native, 'not executable');
+  await chmod(physical, 0o755);
+  assert.equal(resolve(), physical);
+  process.platform = 'darwin';
+  assert.equal(resolve(), native);
+  process.platform = 'linux';
+  process.getBuiltinModule = () => ({ isSea: () => false });
+  assert.equal(resolve(), native, 'plain Node ignores an adjacent executable');
+  process.getBuiltinModule = () => undefined;
+  assert.equal(resolve(), native, 'worker shim has no SEA module');
 });
 
 test('the model option patch stays in catalog and LLM metadata owners', async () => {

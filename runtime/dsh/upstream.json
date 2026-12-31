@@ -163,6 +163,16 @@
       "affectedModules": [
         "scripts/build-exe-for-python-sdk.ts"
       ]
+    },
+    {
+      "id": "resolve-physical-sea-landlock-launcher",
+      "file": "patches/0019-resolve-physical-sea-landlock-launcher.patch",
+      "sha256": "e828bda55ef075438c28f2186faa9c93549599976c63aa5631d545b02ba47bfb",
+      "assessment": "patches/physical-sea-landlock-launcher.md",
+      "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/pull/10727",
+      "affectedModules": [
+        "@deepseek-ai/dsh-sandbox-local"
+      ]
     }
   ]
 }

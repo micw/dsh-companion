@@ -53,6 +53,13 @@ try {
     '--source', source,
     '--output', prepared,
   ]);
+  // Match the pinned DSH native builder's static-musl launcher build. Keep the
+  // executable outside the SEA: the kernel cannot exec a virtual asset.
+  const sourceLandlock = join(buildRoot, 'landlock-run');
+  await run('musl-gcc', [
+    '-std=c11', '-Os', '-Wall', '-Wextra', '-Werror', '-static', '-s',
+    '-o', sourceLandlock, 'native/system/packages/entry/src/main.c',
+  ], { cwd: prepared, env: buildEnvironment });
   // RC4 accepts a major-only CLI target; the upstream lock selects the exact binary.
   const primaryLock = JSON.parse(await readFile(join(prepared, 'scripts/primary-runtime/lock.json'), 'utf8'));
   if (primaryLock.nodeVersion !== '24.22.3') throw new Error('Unreviewed DSH primary Node version');
@@ -81,6 +88,7 @@ try {
   const artifacts = [
     await copyArtifact(sourceExecutable, join(output, executableName), true),
     await copyArtifact(sourceRipgrep, join(output, 'dsh-rg'), true),
+    await copyArtifact(sourceLandlock, join(output, 'dsh-landlock-run'), true),
     ...await copyArtifactTree(sourceResources, join(output, 'linux-x64'), output),
     await copyArtifact(clientBundle, join(output, 'client-runtime.js'), false),
     await copyArtifact(

@@ -33,7 +33,7 @@ const HANDOVER_PROFILE_BUNDLES = [...PRODUCT_PROFILE_BUNDLES, HANDOVER_BUNDLE] a
 
 // The production profile loads the bridge through the Companion bundle.
 // Require the exact reviewed DSH patch series, not just the presence of a bundle name.
-const HANDOVER_PATCH_SET = '082bbd862462fdc9e6b2ce9683e7aaba4c69522904e8e05ab272a1f92722faaf';
+const HANDOVER_PATCH_SET = 'a055a4cc502d8e6661479466753004de37a334104c3e3b7f0eef47da7382c4f3';
 const HANDOVER_UPSTREAM = '22a53e17f6b4c38096bfa655da76c46f2f9887b3';
 
 function qualifiesPlannedHandover(manifest: RuntimeManifest): boolean {

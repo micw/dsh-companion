@@ -11,3 +11,4 @@
 0016-planned-recovery-candidate.patch
 0017-startup-recovery-fence.patch
 0018-skip-identical-node-pty-prebuild-files.patch
+0019-resolve-physical-sea-landlock-launcher.patch

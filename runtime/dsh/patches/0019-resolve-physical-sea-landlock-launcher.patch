@@ -1,0 +1,45 @@
+diff --git a/packages/sandbox/sandbox-local/src/index.ts b/packages/sandbox/sandbox-local/src/index.ts
+index 440f98342f..5101e43a76 100644
+--- a/packages/sandbox/sandbox-local/src/index.ts
++++ b/packages/sandbox/sandbox-local/src/index.ts
+@@ -22,9 +22,9 @@
+  */
+ 
+ import { spawnSync } from 'node:child_process'
+-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
++import { existsSync, lstatSync, mkdtempSync, rmSync } from 'node:fs'
+ import { tmpdir } from 'node:os'
+-import { join } from 'node:path'
++import { dirname, join } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+ import {
+   LAUNCHER_BIN,
+@@ -284,6 +284,7 @@ export class LocalSandboxProvider extends SandboxProvider {
+   private readonly probeTimeoutMs: number
+   /** Cached chain verdict; undefined until the first confined wrap needs it. */
+   private selectedRunner: SelectedRunner | 'unavailable' | undefined
++  private resolvedLandlockLauncher: string | undefined
+   /**
+    * Server-lifetime write grants (windows-acl rung): the STANDING
+    * workspace-root grant per workspace (its ACE is the cross-session reuse
+@@ -619,7 +620,19 @@ export class LocalSandboxProvider extends SandboxProvider {
+ 
+   /** The Landlock launcher to probe and exec (test hook over the resolved one). */
+   private landlockLauncher(): string {
+-    return this.internals.landlockLauncher ?? landlockLauncherPath()
++    return this.internals.landlockLauncher ?? (this.resolvedLandlockLauncher ??= this.resolveLandlockLauncher())
++  }
++
++  /** A Companion SEA can exec only a physical launcher, not one inside its virtual filesystem. */
++  private resolveLandlockLauncher(): string {
++    // The browser worker process shim has no SEA module.
++    const sea = process.getBuiltinModule('node:sea') as typeof import('node:sea') | undefined
++    if (process.platform === 'linux' && sea?.isSea()) {
++      const sidecar = join(dirname(process.execPath), `dsh-${LAUNCHER_BIN}`)
++      const info = lstatSync(sidecar, { throwIfNoEntry: false })
++      if (info?.isFile() && (info.mode & 0o111) !== 0) return sidecar
++    }
++    return landlockLauncherPath()
+   }
+ 
+   /** The `sandbox-exec` executable to probe and exec (test hook over the system one). */
