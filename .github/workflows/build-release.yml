@@ -105,6 +105,11 @@ jobs:
             export DSH_COMPANION_RELEASE_TAG="$RELEASE_TAG"
           fi
           echo "version=$(node scripts/version.mjs)" >> "$GITHUB_OUTPUT"
+      - name: Install the Linux sandbox helper toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          command -v musl-gcc
       - name: Compute content-addressed Runtime identity
         id: runtime
         run: node scripts/ci/runtime-cache-key.mjs
@@ -114,11 +119,6 @@ jobs:
         with:
           path: build/runtime-cache/${{ steps.runtime.outputs.runtimeId }}/linux-x64
           key: managed-runtime-${{ runner.os }}-${{ steps.runtime.outputs.runtimeId }}
-      - name: Install and verify Bubblewrap for the sandboxed Bash smoke
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
-          bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- true
       - name: Package VSIX and smoke-test the Managed Runtime
         env:
           DSH_COMPANION_EXPECTED_RUNTIME_ID: ${{ steps.runtime.outputs.runtimeId }}
