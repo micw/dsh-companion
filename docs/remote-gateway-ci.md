@@ -27,9 +27,11 @@ The image name is `ghcr.io/<lowercase-owner>/<lowercase-repository>-gateway`. GH
 
 Version metadata uses the existing product `resolveVersion` implementation, without rewriting manifests. Master builds always use a UTC timestamp version, including tagged master commits. Supported release tags use their exact version. Tags are:
 
-- `build-<UTC timestamp>-<full commit SHA>-<run ID>-<attempt>`: unique immutable build identity; an existing tag is rejected rather than replaced.
+- `build-<UTC timestamp>-<full commit SHA>-<run ID>-<attempt>`: unique immutable build identity. An existing tag is reused only if its image config digest matches the checked image; it is never replaced.
 - `master`: moving development channel, published only when the built SHA still matches live master.
-- `<major>.<minor>.0`: stable release channel; an existing tag is rejected rather than replaced. No ambiguous `latest` tag is published.
+- `<major>.<minor>.0`: stable release channel; an existing tag succeeds only if it already points to the exact immutable manifest and is never replaced. No ambiguous `latest` tag is published.
+
+Channel promotion uses the exact registry manifest digest from the immutable upload, not a second local image push. If publishing fails after that upload, rerun failed jobs while the checked image artifact is still available. The publisher uses the attempt from the successful image job so it can resume without rebuilding or pushing the immutable tag again. Rerunning all jobs builds a new image and uses a new immutable build tag.
 
 Image builds for master are cancellable. Publishing is serialized across channels without cancellation. The live GitHub ref is checked before any publication and again after immutable upload, immediately before channel promotion; obsolete builds cannot knowingly rewind `master`. If master advances during upload, only the immutable image remains. GHCR offers no compare-and-swap tied to a GitHub ref, so a push arriving between the final ref check and registry tag update remains a bounded cross-system race; this is not an atomic deployment mechanism. Consumers that require exact identity should use the immutable tag or image digest. Release refs are checked too, including annotated-tag dereferencing.
 

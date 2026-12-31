@@ -3,9 +3,12 @@ import { pathToFileURL } from 'node:url';
 
 export function publicationAllowed(metadata, env, currentSha) {
   if (!['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)) return false;
+  const artifactAttempt = env.GATEWAY_ARTIFACT_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT;
   if (!metadata.publish || metadata.commit !== env.GITHUB_SHA
     || metadata.image !== `ghcr.io/${env.GITHUB_REPOSITORY.toLowerCase()}-gateway`
-    || metadata.immutableTag !== `build-${metadata.buildId}-${env.GITHUB_SHA}-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`
+    || !/^[1-9]\d*$/.test(artifactAttempt) || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT)
+    || BigInt(artifactAttempt) > BigInt(env.GITHUB_RUN_ATTEMPT)
+    || metadata.immutableTag !== `build-${metadata.buildId}-${env.GITHUB_SHA}-${env.GITHUB_RUN_ID}-${artifactAttempt}`
     || !/^\d{14}$/.test(metadata.buildId)
     || (metadata.channel === 'master' && (metadata.stableTag !== 'master'
       || !new RegExp(`^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.${metadata.buildId}$`).test(metadata.version)))
@@ -30,38 +33,70 @@ export async function currentRefSha(env) {
   return object.sha;
 }
 
+const sha256 = /^sha256:[a-f0-9]{64}$/;
+const runDocker = (args, options) => execFileSync('docker', args, options);
+
+function inspectManifest(docker, reference) {
+  let output;
+  try {
+    output = docker(['manifest', 'inspect', '--verbose', reference], { encoding: 'utf8' });
+  } catch (error) {
+    if (/^(manifest unknown|no such manifest(?:: [^\r\n]+)?)$/i.test(String(error.stderr).trim())) return null;
+    throw error;
+  }
+  const manifest = JSON.parse(output);
+  const digest = manifest.Descriptor?.digest;
+  const configDigest = (manifest.SchemaV2Manifest ?? manifest.OCIManifest)?.config?.digest;
+  if (!sha256.test(digest) || !sha256.test(configDigest)) {
+    throw new Error(`Expected a single image manifest for ${reference}`);
+  }
+  return { digest, configDigest };
+}
+
+export async function publishGatewayImage(metadata, env, { docker = runDocker, readRef = currentRefSha } = {}) {
+  const image = JSON.parse(docker(['image', 'inspect', 'gateway:checked'], { encoding: 'utf8' }))[0];
+  const labels = image.Config?.Labels ?? {};
+  if (!sha256.test(image.Id) || labels['org.opencontainers.image.revision'] !== metadata.commit
+    || labels['org.opencontainers.image.version'] !== metadata.version
+    || labels['org.opencontainers.image.source'] !== `https://github.com/${env.GITHUB_REPOSITORY}`) {
+    throw new Error('Checked image ID or labels do not match publication metadata');
+  }
+  if (!publicationAllowed(metadata, env, await readRef(env))) {
+    console.log('Skipping obsolete or non-publishing gateway build');
+    return;
+  }
+
+  const immutable = `${metadata.image}:${metadata.immutableTag}`;
+  const stable = `${metadata.image}:${metadata.stableTag}`;
+  const inspect = reference => inspectManifest(docker, reference);
+  const mutate = (...args) => docker(args, { stdio: 'inherit' });
+  let manifest = inspect(immutable);
+  if (!manifest) {
+    if (metadata.channel === 'release' && inspect(stable)) throw new Error('Stable release tag already exists');
+    mutate('tag', 'gateway:checked', immutable);
+    mutate('push', immutable);
+    manifest = inspect(immutable);
+  }
+  // The config digest is the loaded image ID: it covers config, labels and layer diff IDs.
+  // Reuse a matching partial upload, but never overwrite an existing immutable build tag.
+  if (manifest?.configDigest !== image.Id) throw new Error('Immutable build tag does not match the checked image');
+
+  const stableManifest = inspect(stable);
+  if (stableManifest?.digest === manifest.digest) return;
+  if (metadata.channel === 'release' && stableManifest) throw new Error('Stable release tag already exists');
+
+  // Publisher jobs are serialized. Recheck the live ref immediately before the registry write.
+  if (!publicationAllowed(metadata, env, await readRef(env))) {
+    console.log('Ref advanced during upload; immutable image retained, moving tag skipped');
+    return;
+  }
+  // Copy the exact remote manifest rather than pushing the local image's layers a second time.
+  mutate('buildx', 'imagetools', 'create', '--prefer-index=false', '--tag', stable, `${metadata.image}@${manifest.digest}`);
+  if (inspect(stable)?.digest !== manifest.digest) throw new Error('Channel tag does not match the immutable manifest');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { readFile } = await import('node:fs/promises');
   const metadata = JSON.parse(await readFile(process.argv[2], 'utf8'));
-  const env = process.env;
-  const image = JSON.parse(execFileSync('docker', ['image', 'inspect', 'gateway:checked'], { encoding: 'utf8' }))[0];
-  const labels = image.Config?.Labels ?? {};
-  if (labels['org.opencontainers.image.revision'] !== metadata.commit
-    || labels['org.opencontainers.image.version'] !== metadata.version
-    || labels['org.opencontainers.image.source'] !== `https://github.com/${env.GITHUB_REPOSITORY}`) {
-    throw new Error('Checked image labels do not match publication metadata');
-  }
-  if (!publicationAllowed(metadata, env, await currentRefSha(env))) {
-    console.log('Skipping obsolete or non-publishing gateway build');
-  } else {
-    const docker = (...args) => execFileSync('docker', args, { stdio: 'inherit' });
-    const exists = tag => {
-      try { execFileSync('docker', ['manifest', 'inspect', tag], { stdio: 'pipe' }); return true; }
-      catch (error) {
-        if (!/manifest unknown|no such manifest|not found/i.test(String(error.stderr))) throw error;
-        return false;
-      }
-    };
-    const immutable = `${metadata.image}:${metadata.immutableTag}`;
-    const stable = `${metadata.image}:${metadata.stableTag}`;
-    if (exists(immutable)) throw new Error('Immutable build tag already exists');
-    if (metadata.channel === 'release' && exists(stable)) throw new Error('Stable release tag already exists');
-    docker('tag', 'gateway:checked', immutable);
-    docker('push', immutable);
-    // Recheck after upload, immediately before moving the channel. Publisher jobs are serialized.
-    if (publicationAllowed(metadata, env, await currentRefSha(env))) {
-      docker('tag', 'gateway:checked', stable);
-      docker('push', stable);
-    } else console.log('Ref advanced during upload; immutable image retained, moving tag skipped');
-  }
+  await publishGatewayImage(metadata, process.env);
 }

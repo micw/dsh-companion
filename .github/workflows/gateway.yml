@@ -40,6 +40,7 @@ jobs:
       cancel-in-progress: ${{ github.ref == 'refs/heads/master' }}
     outputs:
       publish: ${{ steps.meta.outputs.publish }}
+      artifact_attempt: ${{ steps.meta.outputs.artifact_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,6 +58,7 @@ jobs:
         id: meta
         run: |
           node scripts/ci/gateway-metadata.mjs
+          echo "artifact_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:remote
       - name: Build exact image without credentials
@@ -108,7 +110,7 @@ jobs:
           node-version: 24.22.3
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: gateway-${{ github.run_id }}-${{ github.run_attempt }}
+          name: gateway-${{ github.run_id }}-${{ needs.image.outputs.artifact_attempt }}
           path: gateway-artifact
       - run: docker load -i gateway-artifact/gateway-image.tar
       - name: Authenticate publishing job only
@@ -118,6 +120,7 @@ jobs:
       - name: Validate live ref and publish immutable and channel tags
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GATEWAY_ARTIFACT_ATTEMPT: ${{ needs.image.outputs.artifact_attempt }}
         run: node scripts/ci/gateway-publish.mjs gateway-artifact/gateway-metadata.json
       - name: Remove registry credentials
         if: always()
