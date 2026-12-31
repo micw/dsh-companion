@@ -23,6 +23,7 @@ interface Chat {
 }
 interface Browser {
   snapshot(): unknown;
+  search?(query: string, workspace: undefined, signal: AbortSignal): Promise<unknown>;
   refresh(): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -76,10 +77,28 @@ function safeQueueItem(item: DshQueuedPrompt) {
   };
 }
 
+/** Browser hits include full session metadata; only forward the fields needed to render matches. */
+function searchResult(value: unknown) {
+  const { items, hasMore, indexing } = record(value);
+  if (!Array.isArray(items) || items.length > 40 || typeof hasMore !== 'boolean' || typeof indexing !== 'boolean') {
+    throw new Error('Invalid session search result');
+  }
+  const hits = items.map(item => {
+    const { sessionId, snippet, titleMatch } = record(item);
+    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(sessionId)
+      || typeof snippet !== 'string' || snippet.length > 480 || typeof titleMatch !== 'boolean') {
+      throw new Error('Invalid session search hit');
+    }
+    return { sessionId, snippet, titleMatch };
+  });
+  return { items: hits, hasMore, indexing };
+}
+
 /** Creates a lazy adapter. Construction alone never connects to DSH. */
 export function createAdapter(options: AdapterOptions, constructors: AdapterClients = clients) {
   const channels = new Map<string, Map<string, { active: boolean; chat: Promise<Chat>; released: boolean; running: boolean; compacting: boolean; queue: Map<string, boolean> | undefined }>>();
   const closedClients = new Set<string>();
+  const searches = new Map<string, AbortController>();
   function release(entry: { chat: Promise<Chat>; released: boolean }): void {
     if (entry.released) return;
     entry.released = true;
@@ -115,6 +134,8 @@ export function createAdapter(options: AdapterOptions, constructors: AdapterClie
   }
   function closeClient(clientId: string): void {
     closedClients.add(clientId);
+    searches.get(clientId)?.abort();
+    searches.delete(clientId);
     const owned = channels.get(clientId);
     channels.delete(clientId);
     for (const entry of owned?.values() ?? []) {
@@ -134,7 +155,26 @@ export function createAdapter(options: AdapterOptions, constructors: AdapterClie
         requireActive(clientId);
         await current.refresh();
         requireActive(clientId);
-        return current.snapshot();
+        const snapshot = current.snapshot();
+        return typeof current.search === 'function' ? { ...record(snapshot), sessionSearch: true } : snapshot;
+      }
+      if (operation === 'sessions.search') {
+        fields(payload, ['query']);
+        const query = string(payload.query, 'query', 500);
+        if (!query.trim() || query.includes('\0')) throw new Error('Invalid query');
+        searches.get(clientId)?.abort();
+        const controller = new AbortController();
+        searches.set(clientId, controller);
+        try {
+          const current = await list();
+          controller.signal.throwIfAborted();
+          if (typeof current.search !== 'function') throw new Error('Session search is unsupported by this runtime');
+          const result = await current.search(query, undefined, controller.signal);
+          controller.signal.throwIfAborted();
+          return searchResult(result);
+        } finally {
+          if (searches.get(clientId) === controller) searches.delete(clientId);
+        }
       }
       if (operation === 'session.attach') {
         fields(payload, ['sessionId', 'channelId']);
@@ -265,7 +305,7 @@ export function createAdapter(options: AdapterOptions, constructors: AdapterClie
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
-      for (const clientId of [...channels.keys()]) closeClient(clientId);
+      for (const clientId of new Set([...channels.keys(), ...searches.keys()])) closeClient(clientId);
       if (browser !== undefined) void browser.then(current => current.dispose(), () => {}).catch(() => {
         // Disposal must not wait for an unavailable Host or failed construction.
       });

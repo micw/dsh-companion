@@ -1055,6 +1055,7 @@ export class DshSessionBrowser {
     private readonly graph: CanonicalClientGraph,
     onDidChange: () => void,
     private readonly disposeRemotes: () => Promise<void>,
+    private readonly searchHttp?: (request: object, signal: AbortSignal) => Promise<unknown>,
   ) {
     const stopList = graph.sessions.list.subscribe(onDidChange);
     const stopJobs = watchJobOwners(graph, owners => {
@@ -1092,7 +1093,13 @@ export class DshSessionBrowser {
       );
     }
     catch (error) { await graph.dispose(); throw error; }
-    return new DshSessionBrowser(graph, onDidChange, disposeRemotes);
+    // The standalone mobile connector omits the generated provider bundle. Use the same
+    // owner-only discovery endpoint there, never retry a rejected mounted request.
+    const browser = new DshSessionBrowser(graph, onDidChange, disposeRemotes,
+      graph.remote.companionSessionDiscovery === undefined
+        ? (request, signal) => rpc(cookie, 'companionSessionDiscovery/search', { request }, origin, signal)
+        : undefined);
+    return browser;
   }
 
   /** Returns a detached, validated root-Session list in canonical DSH order. */
@@ -1107,10 +1114,10 @@ export class DshSessionBrowser {
 
   /** Searches the Companion corpus without opening matching Sessions. */
   async search(query: string, workspace: string[] | undefined, signal: AbortSignal): Promise<DshSessionSearchResult> {
-    const response = await callCanonicalRemote(this.graph, 'companionSessionDiscovery', 'search',
-      { query, ...(workspace === undefined ? {} : { workspace }) }, signal);
+    const request = { query, ...(workspace === undefined ? {} : { workspace }) };
+    const value = this.searchHttp ? await this.searchHttp(request, signal)
+        : unwrapCanonicalResult(await callCanonicalRemote(this.graph, 'companionSessionDiscovery', 'search', request, signal), 'session discovery');
     signal.throwIfAborted();
-    const value = unwrapCanonicalResult(response, 'session discovery');
     if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > 40
       || typeof value.hasMore !== 'boolean' || typeof value.indexing !== 'boolean') {
       throw new Error('DSH returned invalid session discovery results');
@@ -3106,10 +3113,11 @@ export async function exchangeLaunchUrl(launchUrl: string, origin: string = DSH_
   return cookie;
 }
 
-async function rpc<T = unknown>(cookie: string, endpoint: string, args: object, origin: string): Promise<T> {
+async function rpc<T = unknown>(cookie: string, endpoint: string, args: object, origin: string, signal?: AbortSignal): Promise<T> {
   const rpcId = randomUUID();
   const response = await fetch(new URL(`/api/${endpoint}`, origin), {
     method: 'POST',
+    ...(signal ? { signal, redirect: 'error' as const } : {}),
     headers: {
       'content-type': 'application/json',
       cookie,

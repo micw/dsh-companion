@@ -68,7 +68,9 @@ async function boundedFetch(url: string, init: RequestInit, signal: AbortSignal)
 }
 let pendingApprovals = 0, pendingModelChanges = 0, pendingStops = 0;
 declare const __SHELL_VERSION__: string;
-const syncNavigation = setupSidebar();
+const syncNavigation = setupSidebar(() => {
+  if (connected && selectedRuntime) void refreshSessions();
+});
 const initialSelection = readSelection(window);
 let wantedRuntime = initialSelection.runtime, wantedSession = initialSelection.session;
 const models = new ModelControls(get('model'), get('effort'), get('model-apply'), get('model-status'), async selection => {
@@ -126,24 +128,41 @@ composer.addEventListener('input', updateQueueControls);
 function saveDraft() { if (selectedRuntime && selectedSession) { const key = draftKey(selectedRuntime, selectedSession); memoryDrafts.set(key, composer.value); try { sessionStorage.setItem(key, composer.value); } catch { status('Draft storage unavailable; keep this tab open.'); } } }
 function restoreDraft() { const key = draftKey(selectedRuntime, selectedSession); if (memoryDrafts.has(key)) { composer.value = memoryDrafts.get(key)!; return; } try { composer.value = sessionStorage.getItem(key) ?? ''; } catch { composer.value = ''; } }
 composer.addEventListener('input', saveDraft);
-function controls(value: boolean) { connected = value; if (!value) { activity.reset(); connectionPhase = authRequired ? 'login' : 'reconnecting'; } updateActivity(); queue.connection(value && !!channelId && !recoveringView); if (!value) for (const button of get('chat').querySelectorAll<HTMLButtonElement>('.approval-panel button')) button.disabled = true; historyScroll.connection(value); models.connection(connected, !!channelId); for (const id of ['runtime','session','refresh','send']) get<HTMLButtonElement>(id).disabled = !value; syncNavigation(); updateQueueControls(); }
+function controls(value: boolean) { connected = value; if (!value) { session.replaceChildren(); syncNavigation.setSearch(); activity.reset(); connectionPhase = authRequired ? 'login' : 'reconnecting'; } updateActivity(); queue.connection(value && !!channelId && !recoveringView); if (!value) for (const button of get('chat').querySelectorAll<HTMLButtonElement>('.approval-panel button')) button.disabled = true; historyScroll.connection(value); models.connection(connected, !!channelId); for (const id of ['runtime','session','refresh','send']) get<HTMLButtonElement>(id).disabled = !value; syncNavigation(); updateQueueControls(); }
 async function run(op: string, payload: unknown) { const owner = connectionGeneration; try { if (!transport) throw new Error('Not connected'); return await transport.request(selectedRuntime, op, payload); } catch (e) { if (owner === connectionGeneration) status(e instanceof Error ? e.message : 'Request failed'); throw e; } }
 async function refreshSessions() {
-  const epoch = ++generation; const id = selectedRuntime;
-  try { const list = sessions(await run('sessions.list', {})); if (epoch !== generation || selectedRuntime !== id) return;
+  const socket = transport, id = selectedRuntime;
+  if (!connected || !socket || !id) return;
+  const epoch = ++generation;
+  const current = () => connected && epoch === generation && selectedRuntime === id && socket === transport;
+  syncNavigation.setSearch(undefined, true);
+  try {
+    const result = await socket.request(id, 'sessions.list', {});
+    if (!current()) return;
+    const list = sessions(result);
     session.replaceChildren(new Option('Choose a session', '')); for (const s of list) session.add(new Option(`${s.running ? '● ' : ''}${s.displayTitle || s.sessionId} — ${s.cwd}`, s.sessionId));
     const restore = !channelId && wantedSession && list.some(s => s.sessionId === wantedSession);
     if (restore) selectedSession = wantedSession;
-    session.value = selectedSession; if (!list.some(s => s.sessionId === selectedSession)) { saveDraft(); await detach(); selectedSession = ''; composer.value = ''; resetView(); persistSelection(window, selectedRuntime, ''); }
-    syncNavigation();
+    session.value = selectedSession;
+    if (selectedSession && !list.some(s => s.sessionId === selectedSession)) {
+      saveDraft(); await detach();
+      if (!current()) return;
+      selectedSession = ''; composer.value = ''; resetView(); persistSelection(window, selectedRuntime, '');
+    }
+    syncNavigation.setSearch(record(result) && result.sessionSearch === true
+      ? query => socket.request(id, 'sessions.search', { query }) : undefined);
     if (wantedSession && !restore && !list.some(s => s.sessionId === wantedSession)) { wantedSession = ''; persistSelection(window, selectedRuntime, selectedSession); }
     if (restore) { wantedSession = ''; persistSelection(window, selectedRuntime, selectedSession); await attachSelected(); }
-  } catch { /* run already reports failure */ }
+  } catch (error) {
+    if (!current()) return;
+    syncNavigation.setSearch();
+    status(error instanceof Error ? error.message : 'Session refresh failed');
+  }
 }
 async function detach() { const old = channelId; channelId = ''; activity.reset(); updateActivity(); queue.connection(false); updateQueueControls(); historyScroll.reset(); models.reset(); models.connection(connected, false); if (old && transport) try { await transport.request(selectedRuntime, 'session.detach', { channelId: old }); } catch { /* No retries for detached channels. */ } }
 function runtimeList(value: unknown) {
   const list = runtimes(value); runtime.replaceChildren(new Option('Choose a runtime', '')); for (const r of list) runtime.add(new Option(r.name, r.runtimeId));
-  if (selectedRuntime && !list.some(r => r.runtimeId === selectedRuntime)) { saveDraft(); wantedRuntime = selectedRuntime; wantedSession = selectedSession || wantedSession; selectedRuntime = ''; selectedSession = ''; channelId = ''; generation++; resetView(); session.replaceChildren(); composer.value = ''; status('Selected runtime disconnected.'); }
+  if (selectedRuntime && !list.some(r => r.runtimeId === selectedRuntime)) { saveDraft(); wantedRuntime = selectedRuntime; wantedSession = selectedSession || wantedSession; selectedRuntime = ''; selectedSession = ''; channelId = ''; generation++; resetView(); session.replaceChildren(); syncNavigation.setSearch(); composer.value = ''; status('Selected runtime disconnected.'); }
   if (!selectedRuntime && wantedRuntime && list.some(r => r.runtimeId === wantedRuntime)) { selectedRuntime = wantedRuntime; wantedRuntime = ''; if (!wantedSession) persistSelection(window, selectedRuntime, ''); if (connected) void refreshSessions(); }
   runtime.value = selectedRuntime; syncNavigation();
 }
@@ -196,7 +215,16 @@ get('login').addEventListener('submit', async e => {
   try { const { response } = await boundedFetch('./api/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: value }), cache: 'no-store' }, abort.signal); if (owner !== connectionGeneration) return; if (!response.ok) { authRequired = response.status === 401 || response.status === 403; if (authRequired) connectionStatus('login'); throw new Error('Login failed'); } await connect(); }
   catch (e) { if (owner === connectionGeneration) { connecting = false; status(e instanceof Error ? e.message : 'Login failed'); scheduleRecovery(); } }
 });
-runtime.onchange = async () => { const owner = connectionGeneration, choice = runtime.value; saveDraft(); wantedRuntime = ''; wantedSession = ''; persistSelection(window, choice, ''); await detach(); if (owner !== connectionGeneration) return; selectedRuntime = choice; selectedSession = ''; session.replaceChildren(); composer.value = ''; resetView(); syncNavigation(); if (selectedRuntime) await refreshSessions(); };
+runtime.onchange = async () => {
+  const choice = runtime.value;
+  saveDraft(); wantedRuntime = ''; wantedSession = ''; persistSelection(window, choice, '');
+  const closing = detach();
+  const epoch = ++generation;
+  selectedRuntime = choice; selectedSession = ''; session.replaceChildren(); composer.value = ''; resetView();
+  syncNavigation.setSearch();
+  await closing;
+  if (epoch === generation && selectedRuntime) await refreshSessions();
+};
 async function attachSelected() {
   if (!recoveringView) resetView(); restoreDraft(); if (!selectedSession || !connected) return;
   goalChannel = ''; goalResult();

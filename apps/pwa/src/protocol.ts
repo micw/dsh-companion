@@ -14,6 +14,19 @@ export function sessions(value: unknown): Session[] {
     return { sessionId: v.sessionId, displayTitle: typeof v.displayTitle === 'string' ? v.displayTitle : v.title as string, cwd: typeof v.cwd === 'string' ? v.cwd : 'Unknown directory', running: v.running === true };
   });
 }
+export type SearchHit = { sessionId: string; snippet: string; titleMatch: boolean };
+export function searchResults(value: unknown) {
+  if (!record(value) || !Array.isArray(value.items) || value.items.length > 40
+    || typeof value.hasMore !== 'boolean' || typeof value.indexing !== 'boolean') throw new Error('Invalid search response');
+  const hits = new Map<string, SearchHit>();
+  for (const item of value.items) {
+    if (!record(item) || typeof item.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(item.sessionId)
+      || hits.has(item.sessionId) || typeof item.snippet !== 'string' || item.snippet.length > 480
+      || typeof item.titleMatch !== 'boolean') throw new Error('Invalid search result');
+    hits.set(item.sessionId, { sessionId: item.sessionId, snippet: item.snippet, titleMatch: item.titleMatch });
+  }
+  return { hits, hasMore: value.hasMore, indexing: value.indexing };
+}
 export class IndeterminateError extends Error { constructor() { super('Outcome indeterminate. Check session history before retrying; nothing was replayed.'); } }
 export class Transport {
   private closed = false;

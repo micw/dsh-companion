@@ -78,6 +78,83 @@ test('construction is lazy; list and attached sessions use DSH facade and replay
   assert.equal(f.disposed(), 2);
 });
 
+function searchFixture(search: NonNullable<Awaited<ReturnType<AdapterClients['browser']>>['search']>) {
+  const snapshot = Object.freeze({ phase: 'ready', sessions: [{ sessionId: 's1' }] });
+  let refreshes = 0;
+  const adapter = createAdapter({ origin: 'unused', cookie: 'unused', clientModule: 'unused',
+    emit: () => assert.fail('Search must not emit events') }, {
+    browser: async () => ({ snapshot: () => snapshot, search, refresh: async () => { refreshes++; }, dispose: async () => {} }),
+    chat: async () => assert.fail('Search must not attach a session'),
+  });
+  return { adapter, snapshot, refreshes: () => refreshes };
+}
+
+test('session search advertises support without mutating the list and projects only bounded match fields', async () => {
+  const hit = { sessionId: 's1', snippet: 'a'.repeat(480), titleMatch: true };
+  const query = 'q'.repeat(500);
+  const f = searchFixture(async (text, workspace, signal) => {
+    assert.equal(text, query);
+    assert.equal(workspace, undefined);
+    assert.equal(signal.aborted, false);
+    return { items: [{ ...hit, seq: 4, cwd: '/private', title: 'private' }], hasMore: false, indexing: true, extra: 1 };
+  });
+  assert.deepEqual(await f.adapter.execute('a', 'sessions.list', {}), { ...f.snapshot, sessionSearch: true });
+  assert.deepEqual(await f.adapter.execute('a', 'sessions.search', { query }), { items: [hit], hasMore: false, indexing: true });
+  assert.equal(f.refreshes(), 1);
+  await f.adapter.dispose();
+  const legacy = fixture();
+  await assert.rejects(legacy.adapter.execute('a', 'sessions.search', { query }), /unsupported/);
+  assert.deepEqual(legacy.calls, []);
+  await legacy.adapter.dispose();
+});
+
+test('session search rejects malformed requests before invoking DSH and fails closed on invalid hits', async () => {
+  let calls = 0;
+  let result: unknown;
+  const f = searchFixture(async () => { calls++; return result; });
+  const search = (value: unknown) => f.adapter.execute('a', 'sessions.search', value);
+  for (const payload of [null, [], {}, { query: 1 }, { query: '' }, { query: '  ' }, { query: 'x\0' },
+    { query: 'x'.repeat(501) }, { query: 'x', workspace: [] }, { query: 'x', channelId: 'c' }]) {
+    await assert.rejects(search(payload), /Invalid|Unexpected/);
+  }
+  assert.equal(calls, 0);
+  const hit = { sessionId: 's1', snippet: '', titleMatch: false };
+  const page = { items: [hit], hasMore: true, indexing: false };
+  for (result of [null, { ...page, hasMore: 1 }, { ...page, indexing: null }, { ...page, items: {} },
+    { ...page, items: Array(41).fill(hit) }, { ...page, items: [{ ...hit, snippet: 'x'.repeat(481) }] },
+    { ...page, items: [{ ...hit, titleMatch: 'false' }] }, { ...page, items: [{ ...hit, sessionId: '' }] }]) {
+    await assert.rejects(search({ query: 'x' }), /Invalid/);
+  }
+  await f.adapter.dispose();
+});
+
+test('session search cancels only obsolete client work and suppresses late replies after teardown', async () => {
+  const pending = new Map<string, { signal: AbortSignal; finish: () => void }>();
+  const f = searchFixture(async (query, _, signal) => {
+    await new Promise<void>(finish => pending.set(query, { signal, finish }));
+    return { items: [], hasMore: false, indexing: false };
+  });
+  const search = (id: string, query: string) => f.adapter.execute(id, 'sessions.search', { query });
+  const skipped = assert.rejects(search('a', 'skipped'), { name: 'AbortError' });
+  const first = search('a', 'first');
+  const other = search('b', 'other');
+  await skipped;
+  assert.equal(pending.has('skipped'), false);
+  const next = search('a', 'next');
+  assert.equal(pending.get('first')!.signal.aborted, true);
+  pending.get('first')!.finish();
+  await assert.rejects(first, { name: 'AbortError' });
+  f.adapter.closeClient('a');
+  assert.equal(pending.get('next')!.signal.aborted, true);
+  assert.equal(pending.get('other')!.signal.aborted, false);
+  pending.get('next')!.finish();
+  await assert.rejects(next, { name: 'AbortError' });
+  await f.adapter.dispose();
+  assert.equal(pending.get('other')!.signal.aborted, true);
+  pending.get('other')!.finish();
+  await assert.rejects(other, { name: 'AbortError' });
+});
+
 test('channels are client-scoped and unsupported methods or malformed payloads fail closed', async () => {
   const f = fixture();
   await f.adapter.execute('a', 'session.attach', { sessionId: 's1', channelId: 'c' });

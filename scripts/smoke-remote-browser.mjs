@@ -20,7 +20,11 @@ const gateway = createGateway({ token, publicUrl: url, port, host: '127.0.0.1', 
 await gateway.listen();
 let promptCount = 0, stopCount = 0, approvalCount = 0, historyCount = 0;
 const connector = startConnector(connectorConfig({ gatewayUrl: url, token, runtimeId: 'fixture', name: 'Isolated Runtime' }), async emit => createAdapter({ origin: 'http://127.0.0.1:1', cookie: 'fixture', clientModule: '/fixture', emit }, {
-  browser: async () => ({ snapshot: () => ({ sessions: [{ sessionId: 'session-fixture', title: 'Existing session', running: false }] }), refresh: async () => {}, dispose: async () => {} }),
+  browser: async () => ({
+    snapshot: () => ({ sessions: [{ sessionId: 'session-fixture', title: 'Existing session', running: false }] }),
+    search: async query => ({ items: query === 'kulki' ? [{ sessionId: 'session-fixture', snippet: 'Kulki in history', titleMatch: false }] : [], hasMore: false, indexing: false }),
+    refresh: async () => {}, dispose: async () => {},
+  }),
   chat: async (_options, sessionId, sink) => {
     sink.sessionCreated(sessionId); sink.reset(); sink.history('user', 'Existing question'); sink.history('assistant', 'Existing **answer**');
     sink.history('assistant', '```mermaid\ngraph TD\nA-->B\n```', 3, 1, 1);
@@ -70,7 +74,9 @@ try {
   await page.locator('#session-list button[data-session-id="session-fixture"]').waitFor();
   await page.locator('#session-filter').fill('no-match');
   assert.equal(await page.locator('#session-list button[data-session-id]').count(), 0);
-  await page.locator('#session-filter').fill('existing');
+  await page.locator('#session-filter').fill('kulki');
+  await page.getByText('Message: Kulki in history', { exact: true }).waitFor({ timeout: 5000 });
+  await page.locator('#session-filter').fill('XIST');
   await page.locator('#session-list button[data-session-id="session-fixture"]').click();
   assert.equal(await page.locator('#menu-toggle').getAttribute('aria-expanded'), 'false');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

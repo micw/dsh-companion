@@ -23,6 +23,7 @@ h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color:
 nav { display: flex; flex-direction: column; min-height: 0; }
 nav label { font-size: .75rem; margin: 8px 0 4px; }
 #session-filter { width: 100%; min-width: 0; }
+#session-list small { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; font-weight: normal; }
 .session-heading { margin-top: 12px; }
 .session-heading h3 { margin: 0; }
 .session-heading button { font-size: .75rem; padding: 3px 7px; }

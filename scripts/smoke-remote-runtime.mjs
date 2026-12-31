@@ -86,6 +86,12 @@ try {
     emit: (clientId, channelId, event) => events.push({ clientId, channelId, event }) });
   const listed = await bounded(adapter.execute('smoke', 'sessions.list', {}));
   assert.ok(listed.sessions.some(session => session.sessionId === sessionId));
+  assert.equal(listed.sessionSearch, true);
+  // Exercise the standalone connector's real owner-scoped discovery route without attaching a chat.
+  const page = await bounded(adapter.execute('smoke', 'sessions.search', { query: 'kulki' }));
+  assert.deepEqual(page.items, []);
+  assert.equal(page.hasMore, false);
+  assert.equal(typeof page.indexing, 'boolean');
   await bounded(adapter.execute('smoke', 'session.attach', { sessionId, channelId: 'chat' }));
   assert.ok(events.some(frame => frame.event.type === 'reset'));
   assert.ok(events.some(frame => frame.event.type === 'historyState'));

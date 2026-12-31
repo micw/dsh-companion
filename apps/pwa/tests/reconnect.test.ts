@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 const flush = async () => { for (let i=0;i<12;i++) await new Promise<void>(r=>setImmediate(r)); };
-async function shell() {
+async function shell(snapshot: Record<string, unknown> = { sessions: [{ sessionId: 's', title: 'Session' }] }) {
   const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
   const built=await build({entryPoints:[new URL('../src/main.ts',import.meta.url).pathname],bundle:true,write:false,format:'iife',loader:{'.css':'empty'}});
   const dom=new JSDOM(html,{url:'https://gateway.example/dsh/?runtime=r&session=s',runScripts:'outside-only'}),w=dom.window;
@@ -19,9 +19,9 @@ async function shell() {
   class Socket extends w.EventTarget {
     static OPEN=1; readyState=0;
     constructor(){super();sockets.push(this);queueMicrotask(()=>{this.readyState=1;this.dispatchEvent(new w.Event('open'));});}
-    send(raw:string){const f=JSON.parse(raw);requests.push(f);if(f.operation==='session.send')return;
+    send(raw:string){const f=JSON.parse(raw);requests.push(f);if(f.operation==='session.send'||f.operation==='sessions.search')return;
       if(f.operation==='session.attach'){this.emit({type:'event',runtimeId:'r',channelId:f.payload.channelId,event:{type:'reset',args:[]}});this.emit({type:'event',runtimeId:'r',channelId:f.payload.channelId,event:{type:'history',args:['assistant','canonical transcript']}});}
-      this.emit({type:'response',id:f.id,ok:true,result:f.operation==='sessions.list'?{sessions:[{sessionId:'s',title:'Session'}]}:{}});
+      this.emit({type:'response',id:f.id,ok:true,result:f.operation==='sessions.list'?snapshot:{}});
     }
     emit(f:any){this.dispatchEvent(new w.MessageEvent('message',{data:JSON.stringify(f)}));}
     close(){this.readyState=3;this.dispatchEvent(new w.Event('close'));}
@@ -31,6 +31,62 @@ async function shell() {
   return {dom,w,requests,sockets,timers,setOnline:(v:boolean)=>online=v,setVisible:(v:boolean)=>visible=v,setStatus:(v:number)=>httpStatus=v,meCalls:()=>meCalls,
     tick:async()=>{const entry=[...timers].find(([,v])=>v.ms>=800&&v.ms<=30000);assert.ok(entry,'bounded retry exists');timers.delete(entry[0]);entry[1].fn();await flush();}};
 }
+test('mobile search merges local substrings with current indexed matches and refreshes on open and standby', async t => {
+  const snapshot = { sessionSearch: true, sessions: [
+    { sessionId: 's', title: 'Seglerhafen', cwd: '/git/Freifunk' },
+    { sessionId: 'history', title: 'Other project', cwd: '/git/Other' },
+  ] };
+  const s = await shell(snapshot), d = s.w.document;
+  t.after(() => s.w.close());
+  Object.defineProperty(s.w, 'innerWidth', { value: 390 });
+  const filter = d.getElementById('session-filter') as HTMLInputElement;
+  const ids = () => [...d.querySelectorAll<HTMLElement>('#session-list button')].map(b => b.dataset.sessionId);
+  const input = (value: string) => { filter.value = value; filter.dispatchEvent(new s.w.Event('input')); };
+  const issue = () => {
+    const timers = [...s.timers].filter(([, timer]) => timer.ms === 250);
+    assert.equal(timers.length, 1);
+    const [key, timer] = timers[0]!;
+    s.timers.delete(key); timer.fn();
+    const req = s.requests.at(-1);
+    assert.equal(req.operation, 'sessions.search');
+    return req.id;
+  };
+  const reply = async (id: string, items: unknown[], socket = s.sockets.at(-1)) => {
+    socket.emit({ type: 'response', id, ok: true, result: { items, indexing: true, hasMore: true } }); await flush();
+  };
+  const hit = { sessionId: 'history', snippet: 'Kulki <img src=x>', titleMatch: false };
+  snapshot.sessions.push({ sessionId: 'later', title: 'New chat', cwd: '/git/Latest' });
+  d.getElementById('menu-toggle')!.click(); await flush();
+  assert.deepEqual(ids(), ['s', 'history', 'later']);
+  input(' GLERH '); assert.deepEqual(ids(), ['s']);
+  input('REIFUN'); assert.deepEqual(ids(), ['s']);
+  const stale = issue();
+  input('kulki'); const first = issue();
+  assert.equal(s.requests.at(-1).payload.query, 'kulki');
+  assert.doesNotMatch(d.getElementById('session-list')!.textContent!, /No matching/);
+  await reply(first, [hit, { ...hit, sessionId: 'absent' }]);
+  await reply(stale, []);
+  assert.deepEqual(ids(), ['history']);
+  assert.equal(d.querySelector('#session-list small')?.textContent, 'Message: Kulki <img src=x>');
+  assert.equal(d.querySelector('#session-list img'), null);
+  assert.match(d.getElementById('session-count')!.textContent!, /Index updating.*More matches/);
+  input('Freifunk'); await reply(issue(), [hit, { ...hit, sessionId: 's' }]);
+  assert.deepEqual(ids(), ['s', 'history']);
+  input('kulki'); const old = issue();
+  assert.equal(s.requests.filter(r => r.operation === 'session.attach').length, 1);
+  s.setVisible(false); d.dispatchEvent(new s.w.Event('visibilitychange'));
+  s.setVisible(true); d.dispatchEvent(new s.w.Event('visibilitychange')); await flush();
+  await reply(issue(), [{ ...hit, sessionId: 'later', titleMatch: true }]);
+  await reply(old, [hit], s.sockets[0]);
+  assert.deepEqual(ids(), ['later']);
+  assert.match(d.querySelector('#session-list small')!.textContent!, /^Title:/);
+  assert.equal((d.getElementById('session') as HTMLSelectElement).value, 's');
+  input('segler'); await reply(issue(), [{ ...hit, snippet: 7 }]);
+  assert.deepEqual(ids(), ['s']);
+  assert.match(d.getElementById('session-count')!.textContent!, /unavailable/);
+  input(''); assert.deepEqual(ids(), ['s', 'history', 'later']);
+});
+
 test('/goal is capability gated, never queued or replayed, and acknowledges only validated success', async () => {
   const s = await shell(), d = s.w.document, socket = s.sockets[0];
   const composer = d.getElementById('composer') as HTMLTextAreaElement;

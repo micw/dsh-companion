@@ -1,5 +1,7 @@
+import { searchResults, type SearchHit } from './protocol';
+
 // Navigation mirrors the authoritative selectors; filtering never changes selection.
-export function setupSidebar() {
+export function setupSidebar(onOpen?: () => void) {
   const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const sidebar = get('sidebar'), toggle = get<HTMLButtonElement>('menu-toggle');
   const backdrop = get<HTMLButtonElement>('sidebar-backdrop'), close = get<HTMLButtonElement>('sidebar-close');
@@ -22,6 +24,7 @@ export function setupSidebar() {
       sidebar.setAttribute('role', 'dialog');
       sidebar.setAttribute('aria-modal', 'true');
       close.focus();
+      onOpen?.();
     } else {
       sidebar.removeAttribute('role');
       sidebar.removeAttribute('aria-modal');
@@ -41,12 +44,53 @@ export function setupSidebar() {
       else if (!event.shiftKey && (document.activeElement === last || !sidebar.contains(document.activeElement))) { event.preventDefault(); first?.focus(); }
     }
   });
+  type Search = (query: string) => Promise<unknown>;
+  let search: Search | undefined;
+  let revision = 0, note = '', loading = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let hits = new Map<string, SearchHit>();
+  const fold = (text: string) => text.normalize('NFC').toLowerCase();
+  function updateSearch() {
+    const owner = ++revision, query = filter.value.trim(), request = search;
+    clearTimeout(timer);
+    hits.clear();
+    note = '';
+    if (query && request && query.length <= 500) {
+      note = 'Searching messages and titles…';
+      timer = setTimeout(async () => {
+        try {
+          const result = searchResults(await request(query));
+          if (owner !== revision) return;
+          hits = result.hits;
+          note = [result.indexing ? 'Index updating; results may be incomplete.' : '',
+            result.hasMore ? 'More matches available. Refine your search.' : ''].filter(Boolean).join(' ');
+        } catch {
+          if (owner !== revision) return;
+          note = 'History search unavailable. Showing titles and paths only.';
+        }
+        sync();
+      }, 250);
+    } else if (query && !loading && session.options.length) note = 'Searching titles and paths only.';
+    sync();
+  }
+  function setSearch(request?: Search, refreshing = false) {
+    search = request;
+    loading = refreshing;
+    updateSearch();
+  }
   function list(select: HTMLSelectElement, target: HTMLElement, kind: 'runtime' | 'session', query = '') {
     target.replaceChildren();
-    const options = [...select.options].filter(option => option.value && option.text.toLocaleLowerCase().includes(query));
+    const options = [...select.options].filter(option => option.value && (fold(option.text).includes(query)
+      || (kind === 'session' && hits.has(option.value))));
     for (const option of options) {
       const button = document.createElement('button');
       button.type = 'button'; button.textContent = option.text;
+      const hit = kind === 'session' && hits.get(option.value);
+      if (hit && hit.snippet && !fold(option.text).includes(query)) {
+        const snippet = document.createElement('small');
+        snippet.textContent = `${hit.titleMatch ? 'Title' : 'Message'}: ${hit.snippet}`;
+        button.append(snippet);
+      }
       button.dataset[kind + 'Id'] = option.value;
       button.setAttribute('aria-pressed', String(option.value === select.value));
       button.disabled = select.disabled;
@@ -56,25 +100,26 @@ export function setupSidebar() {
       };
       target.append(button);
     }
-    if (!options.length) {
+    const hint = kind === 'session' ? (loading ? 'Refreshing sessions…' : note) : '';
+    if (!options.length && (!hint || (!loading && !search))) {
       const empty = document.createElement('p'); empty.className = 'empty-list';
       empty.textContent = kind === 'runtime' ? 'No runtimes available.' : query ? 'No matching sessions.' : 'Select a runtime to see its sessions.';
       target.append(empty);
     }
-    if (kind === 'session') get('session-count').textContent = `${options.length} session${options.length === 1 ? '' : 's'}`;
+    if (kind === 'session') get('session-count').textContent = `${options.length} session${options.length === 1 ? '' : 's'}${hint ? ` · ${hint}` : ''}`;
   }
   function sync() {
     const active = document.activeElement as HTMLElement | null;
     const runtimeId = active?.dataset.runtimeId, sessionId = active?.dataset.sessionId;
     list(runtime, get('runtime-list'), 'runtime');
-    list(session, get('session-list'), 'session', filter.value.trim().toLocaleLowerCase());
+    list(session, get('session-list'), 'session', fold(filter.value.trim()));
     get('selection-title').textContent = session.selectedOptions[0]?.value ? session.selectedOptions[0].text : 'Choose a session';
     if (runtimeId || sessionId) {
       const replacement = [...sidebar.querySelectorAll<HTMLButtonElement>('button')].find(button => runtimeId ? button.dataset.runtimeId === runtimeId : button.dataset.sessionId === sessionId);
       if (replacement && !replacement.disabled) replacement.focus();
     }
   }
-  filter.addEventListener('input', sync);
+  filter.addEventListener('input', updateSearch);
   setOpen(false); sync();
-  return sync;
+  return Object.assign(sync, { setSearch });
 }
