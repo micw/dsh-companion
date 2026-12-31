@@ -51,3 +51,24 @@ test('provider settings use canonical families only and saving a wrapper instanc
   await assert.rejects(client.updateProviderSettings({ provider: 'unconfigured-wrapper', enabled: true, revision: 3 }), /not available|unavailable|instance/i);
   assert.equal(calls.length, 1);
 });
+
+test('provider write is acknowledged separately from a failed settings reload', async () => {
+  let writes = 0, reads = 0;
+  const client = Object.create(DshClient.prototype);
+  client.requireCanonical = () => ({ graph: { remote: { llm: {
+    saveProviderInstance: async () => { writes++; return { ok: true, value: fixture().instances[0] }; },
+  } } } });
+  client.providerSettings = async () => {
+    if (++reads > 1) throw Error('private upstream details');
+    return { families: [{ id: 'openrouter', maxInstances: null }] };
+  };
+  client.refreshModelCatalog = client.publishProviderAccounts = async () => {};
+  const { settingsFailureText } = await import('../vscode/out/providerFailure.js');
+  await assert.rejects(client.createProviderInstance('openrouter', { displayName: 'Work', enabled: true }), error => {
+    const text = settingsFailureText('createProvider', error);
+    assert.match(text, /Provider saved, but the refresh failed/);
+    assert.doesNotMatch(text, /private upstream details/);
+    return true;
+  });
+  assert.equal(writes, 1);
+});

@@ -3,6 +3,7 @@ import { BackgroundActivity, backgroundRoots, watchJobOwners, type DshBackground
 export type { DshBackgroundItem } from './backgroundActivity';
 import { goalUpdateArgs, validateGoalUpdate, watchGoalActivity, type DshGoalActivity, type DshGoalUpdateRequest } from './goalActivity';
 export type { DshGoalActivity, DshGoalUpdateRequest } from './goalActivity';
+import { ProviderFollowUpError } from './providerFailure';
 import { compatibleProtocolSchema, modelOverridesSchema, type CompatibleProtocol, type CompatibleModelOverride } from './settingsProtocol';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -1803,9 +1804,7 @@ export class DshClient {
             : { credential: { kind: 'replace', value: apiKey } }),
         },
       ), 'llm.saveProviderInstance');
-      await this.refreshModelCatalog();
-      await this.publishProviderAccounts();
-      return this.providerSettings();
+      return this.refreshAfterProviderWrite();
     }
     throw new Error('The requested provider instance is unavailable');
   }
@@ -1817,8 +1816,9 @@ export class DshClient {
   ): Promise<DshProviderSettingsSnapshot> {
     const before = await this.providerSettings();
     const family = before.families.find(candidate => candidate.id === familyId);
-    if (family === undefined || (family.maxInstances !== null && family.instanceCount >= family.maxInstances)) {
-      throw new Error('The requested provider family cannot create another instance');
+    if (family === undefined) throw new Error('The requested provider family is unavailable');
+    if (family.maxInstances !== null && family.instanceCount >= family.maxInstances) {
+      throw new Error('The requested provider family reached its instance limit');
     }
     const displayName = draft.displayName.trim();
     const apiKey = draft.apiKey?.trim();
@@ -1837,9 +1837,7 @@ export class DshClient {
           : { credential: { kind: 'replace', value: apiKey } }),
       },
     ), 'llm.saveProviderInstance');
-    await this.refreshModelCatalog();
-    await this.publishProviderAccounts();
-    return this.providerSettings();
+    return this.refreshAfterProviderWrite();
   }
 
   /** Deletes one existing instance through its DSH-owned family controller. */
@@ -1856,9 +1854,7 @@ export class DshClient {
     unwrapCanonicalResult(await callCanonicalRemote(
       this.requireCanonical().graph, 'llm', 'deleteProviderInstance', familyId, instanceId,
     ), 'llm.deleteProviderInstance');
-    await this.refreshModelCatalog();
-    await this.publishProviderAccounts();
-    return this.providerSettings();
+    return this.refreshAfterProviderWrite();
   }
 
   /** Verifies one saved dynamic endpoint and credential through its catalog and account operations. */
@@ -1918,8 +1914,17 @@ export class DshClient {
       })),
       expectedRevision,
     ), 'settings.mutate');
-    await this.refreshModelCatalog();
-    return this.providerSettings();
+    return this.refreshAfterProviderWrite(false);
+  }
+
+  private async refreshAfterProviderWrite(accounts = true): Promise<DshProviderSettingsSnapshot> {
+    try {
+      await this.refreshModelCatalog();
+      if (accounts) await this.publishProviderAccounts();
+      return await this.providerSettings();
+    } catch (error) {
+      throw new ProviderFollowUpError('refresh', error);
+    }
   }
 
   /** Checks the current DSH-owned permission catalog without exposing its records. */

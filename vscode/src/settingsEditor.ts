@@ -9,6 +9,7 @@ import { connectRuntime } from './runtimeInstaller';
 import { parseSettingsRequest } from './settingsProtocol';
 import { parseRemoteSettingsRequest } from './remoteSettingsProtocol';
 import { executeSettingsOperation } from './settingsOperations';
+import { ProviderFollowUpError, settingsFailureText } from './providerFailure';
 import { parseVersionRequest } from './versionProtocol';
 import { createVersionController } from './versionHost';
 
@@ -170,10 +171,12 @@ export class SettingsEditor implements vscode.CustomEditorProvider<SettingsDocum
         if (currentGeneration !== generation || phase !== 'connected') throw new Error('Connection changed');
         if ('models' in result && request.operation.kind !== 'load') this.onProvidersChanged();
         post({ type: 'settingsResult', requestId: request.requestId, generation, ...result });
-      } catch {
-        post({ type: 'settingsFailed', requestId: request.requestId, generation,
-          text: 'The operation failed. Refresh and retry; the configuration may have changed in another window.' });
-        savePending?.reject(new Error('Settings could not be saved')); savePending = undefined;
+      } catch (error) {
+        const text = settingsFailureText(request.operation.kind, error);
+        post({ type: 'settingsFailed', requestId: request.requestId, generation, text });
+        if (error instanceof ProviderFollowUpError) this.onProvidersChanged();
+        savePending?.reject(new Error(error instanceof ProviderFollowUpError ? text : `Settings could not be saved. ${text}`));
+        savePending = undefined;
       }
     }, undefined, this.context.subscriptions);
     panel.onDidDispose(() => {

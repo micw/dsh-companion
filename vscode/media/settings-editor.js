@@ -520,7 +520,12 @@
     clearTimeout(pending.timer); requests.delete(message.requestId);
     if (message.type === 'settingsFailed' || (pending.kind === 'load' && (!modelsValid(message.models) || !searchValid(message.search)))
       || (message.models !== undefined && !modelsValid(message.models)) || (message.search !== undefined && !searchValid(message.search))) {
-      if (!pending.background) showError('The operation failed. Close and reopen settings, then retry; another window may have changed these settings.'); pending.failure?.(); return;
+      if (!pending.background) {
+        const detail = message.type === 'settingsFailed' && typeof message.text === 'string'
+          && message.text.length > 0 && message.text.length <= 512 ? message.text : undefined;
+        showError(detail ?? 'Could not confirm the settings response. Reopen Settings to check the current state.');
+      }
+      pending.failure?.(); return;
     }
     if (message.models) models = message.models; if (message.search) search = message.search;
     patch(); pending.success?.(message);

@@ -1,6 +1,7 @@
 /** Settings operations use existing canonical DSH methods, never Session submission. */
 import type { DshClient } from './dshClient';
 import type { SettingsRequest } from './settingsProtocol';
+import { ProviderFollowUpError } from './providerFailure';
 export type SettingsClient = Pick<DshClient, 'providerSettings' | 'searchSettings' | 'updateProviderSettings'
   | 'listImageProviders' | 'configureImageProviders' | 'testProviderConnection' | 'createProviderInstance' | 'deleteProviderInstance' | 'setProviderModelsEnabled'>;
 export async function executeSettingsOperation(
@@ -20,7 +21,10 @@ export async function executeSettingsOperation(
     }
     case 'saveProvider': {
       let models = await client.updateProviderSettings(operation);
-      if (operation.test) models = (await client.testProviderConnection(operation.provider)).snapshot;
+      if (operation.test) {
+        try { models = (await client.testProviderConnection(operation.provider)).snapshot; }
+        catch (error) { throw new ProviderFollowUpError('test', error); }
+      }
       return { models };
     }
     case 'createProvider': return { models: await client.createProviderInstance(operation.family, operation) };

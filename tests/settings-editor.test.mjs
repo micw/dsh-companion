@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import test from 'node:test';
-import { sampleModels, sampleSearch } from './settings-fixture.mjs';
+import { fixture as webview, sampleModels, sampleSearch } from './settings-fixture.mjs';
+import { settingsFailureText } from '../vscode/out/providerFailure.js';
 const source = await readFile(new URL('../vscode/out/settingsEditor.js', import.meta.url), 'utf8');
 const require = createRequire(new URL('../vscode/out/settingsEditor.js', import.meta.url));
 
@@ -90,6 +91,54 @@ test('RPC failures contain neither credentials nor provider bodies and preserve 
   await saving;
   assert.equal(f.posts.at(-1).type, 'settingsFailed'); assert.doesNotMatch(JSON.stringify(f.posts), /API_KEY|search-query|attachment|test-key/u);
   assert.equal(f.doc().dirty, true); f.dispose();
+});
+
+test('provider failures show safe reasons through host and editor, never raw DSH text or keys', async () => {
+  const f = fixture(); await f.ready();
+  const ui = webview(); ui.ready(); ui.button('Add provider').click();
+  const key = ui.content.querySelector('input[type="password"]');
+  key.input('fixture-secret'); ui.button('Save').click();
+  const req = ui.posts.filter(p => p.type === 'settingsRequest').at(-1);
+  assert.equal(req.operation.kind, 'createProvider');
+  assert.equal(key.value, '');
+  f.client.createProviderInstance = async () => { throw Error('gateway/internal: OpenRouter /key failed with HTTP 401: fixture-secret'); };
+  await f.receive(req); const failure = f.posts.at(-1);
+  assert.equal(failure.type, 'settingsFailed');
+  assert.doesNotMatch(JSON.stringify(failure), /fixture-secret/);
+  ui.send(failure);
+  assert.match(ui.content.textContent, /Key check returned HTTP 401/);
+  assert.doesNotMatch(ui.content.textContent, /fixture-secret|another window/);
+  f.dispose();
+});
+
+test('provider failure labels cover multiple families, limits, conflicts and unknown errors', () => {
+  for (const [message, expected] of [
+    ['gateway/internal: Endpoint model discovery failed (HTTP 403)', /Model discovery returned HTTP 403/],
+    ['gateway/internal: TensorX model discovery failed (HTTP 429)', /rate limits/],
+    ['gateway/internal: Claude Wrapper Advanced answered HTTP 502', /HTTP 502/],
+    ['gateway/internal: Codex Wrapper Advanced answered HTTP 401', /Check the API key/],
+    ['PROVIDER_INSTANCE_LIMIT: rejected', /instance limit/],
+    ['gateway/internal: A new OpenRouter instance requires a credential', /API key/],
+    ['gateway/internal: settings namespace "test" changed since it was read', /Reload Settings/],
+    ['gateway/internal: EACCES', /write permissions/],
+    ['gateway/internal: dsh: warning: 2 entries did not activate\nprivate-plugin', /plugin failed to activate/],
+    ['unknown failure', /recognized reason/],
+  ]) {
+    const text = settingsFailureText('createProvider', Error(`${message} private-key https://private.example`));
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /private|https:/);
+  }
+});
+
+test('failed connection test after a successful write reports the saved state without repeating the write', async () => {
+  const f = fixture(); await f.ready(); let writes = 0;
+  f.client.updateProviderSettings = async () => { writes++; return sampleModels; };
+  f.client.testProviderConnection = async () => { throw Error('gateway/internal: OpenRouter /models failed with HTTP 429'); };
+  await f.receive({ type: 'settingsRequest', requestId: 4, operation: { kind: 'saveProvider', provider: 'route', revision: 0, enabled: true, test: true } });
+  assert.equal(writes, 1);
+  assert.equal(f.stats().viewsChanged, 1);
+  assert.match(f.posts.at(-1).text, /Provider saved, but the connection test failed.*429/);
+  f.dispose();
 });
 
 test('a settings editor closed during connection disposes the late Client and emits no late ready state', async () => {
