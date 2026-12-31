@@ -1238,6 +1238,28 @@ test('the VS Code shell initializes and drives the actual common presenter exact
     assert.equal(output.querySelector('.message.user .body').textContent, '<b>literal</b>');
     assert.equal(output.querySelectorAll('script').length, 0);
     assert.equal(output.querySelector('.message.assistant .body strong').textContent, 'Safe');
+
+    const selection = dom.window.getSelection();
+    const answer = output.querySelector('.message.assistant .body strong').firstChild;
+    const select = (start, end) => selection.setBaseAndExtent(answer, start, answer, end);
+    const copies = () => posted.filter(message => message.type === 'copyText');
+    const copy = () => new dom.window.Event('copy', { bubbles: true, cancelable: true });
+    const shortcut = options => new dom.window.KeyboardEvent('keydown', {
+      key: 'c', ctrlKey: true, bubbles: true, cancelable: true, ...options,
+    });
+    select(3, 1);
+    assert.equal(output.dispatchEvent(shortcut({})), false);
+    assert.equal(output.dispatchEvent(copy()), false);
+    assert.deepEqual(copies().map(({ format, text }) => [format, text]), [['plain', 'af'], ['plain', 'af']]);
+    assert.equal(output.dispatchEvent(shortcut({ shiftKey: true })), true);
+    const prompt = dom.window.document.getElementById('prompt');
+    prompt.value = 'draft';
+    prompt.select();
+    assert.equal(prompt.dispatchEvent(shortcut({})), true);
+    assert.equal(prompt.dispatchEvent(copy()), true);
+    selection.removeAllRanges();
+    assert.equal(output.dispatchEvent(copy()), true);
+    assert.equal(copies().length, 2);
     assert.equal(posted.filter(message => message.type === 'diagnosticBatch').length, 1);
     dom.window.dispatchEvent(new dom.window.Event('beforeunload'));
   } finally { fixture.close(); }

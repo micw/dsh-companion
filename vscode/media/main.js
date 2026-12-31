@@ -659,6 +659,26 @@ window.addEventListener('resize', () => {
   positionScrollButton();
 });
 
+// Route selected transcript text through the same VS Code clipboard bridge as Copy Markdown.
+// A webview copy command can target the document rather than the selected element.
+function copyTranscriptSelection(event) {
+  if (event.defaultPrevented || event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !output.contains(selection.anchorNode)
+    || !output.contains(selection.focusNode)) return;
+  const text = selection.toString();
+  if (!text || new Blob([text]).size > 4 * 1024 * 1024) return;
+  vscode.postMessage({ type: 'copyText', format: 'plain', text });
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+document.addEventListener('copy', copyTranscriptSelection);
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !event.isComposing
+    && event.key.toLowerCase() === 'c') copyTranscriptSelection(event);
+});
+
 // Transcript links and copy controls are handled once by the common presenter.
 
 document.addEventListener('pointerdown', (event) => {
