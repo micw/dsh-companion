@@ -25,6 +25,13 @@ export function reconcileTranscriptNodes(parent: Node, incoming: Node): void {
         current = following;
         continue;
       }
+      // Appending prose must not reset consent or load the same remote image again.
+      if (old.hasAttribute('data-external-image') || fresh.hasAttribute('data-external-image')) {
+        if (old.getAttribute('data-external-image') !== fresh.getAttribute('data-external-image') ||
+            old.getAttribute('data-image-alt') !== fresh.getAttribute('data-image-alt')) parent.replaceChild(next, current);
+        current = following;
+        continue;
+      }
       const preserveImage = old.tagName === 'IMG' && old.getAttribute('src')?.startsWith('blob:') && old.parentElement?.matches('.markdown-image[data-image-path]') && old.getAttribute('data-local-image-path') !== null && old.getAttribute('data-local-image-path') === fresh.getAttribute('data-local-image-path');
       for (const name of old.getAttributeNames()) if (!fresh.hasAttribute(name) && !(name === 'src' && preserveImage)) old.removeAttribute(name);
       for (const name of fresh.getAttributeNames()) if (old.getAttribute(name) !== fresh.getAttribute(name)) old.setAttribute(name, fresh.getAttribute(name)!);

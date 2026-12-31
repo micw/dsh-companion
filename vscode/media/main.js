@@ -194,6 +194,7 @@ const chatUi = globalThis.dshCompanionChatUi;
 const sharedTranscript = new chatUi.TranscriptPresenter(output, {
   markdown: chatUi.createMarkdownRenderer({
     allowLocalImages: true,
+    allowExternalImageActions: true,
     decorateLink(token, target) {
       if (target.kind === 'external') {
         token.attrSet('href', '#');

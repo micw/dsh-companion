@@ -136,6 +136,37 @@ try{
     assert.ok(backtrack<=2, `${language} stream scrolled backwards by ${backtrack}px`);
   }
   assert.equal(mermaidFetches,1);
+  let imageRequests = 0;
+  await page.route('https://images.example.test/**', async route => {
+    imageRequests++;
+    assert.equal(route.request().headers().referer, undefined);
+    if (route.request().url().endsWith('/missing.png')) return route.fulfill({status:404});
+    return route.fulfill({contentType:'image/png', body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64')});
+  });
+  const remoteImage = '![Heating diagram](https://images.example.test/diagram.png)';
+  await send({type:'assistantRender',text:remoteImage});
+  const loadImage = page.getByRole('button',{name:'Load external image from images.example.test: Heating diagram'});
+  await loadImage.waitFor();
+  const preview = page.locator('.external-image-preview');
+  assert.equal(await preview.count(),0);
+  assert.equal(imageRequests,0);
+  await loadImage.press('Enter');
+  await preview.waitFor();
+  const loadedImage = await preview.elementHandle();
+  await send({type:'assistantRender',text:remoteImage+'\n\nMore about heating.'});
+  await page.getByText('More about heating.',{exact:true}).waitFor();
+  assert.ok(await loadedImage.evaluate(node=>node === document.querySelector('.external-image-preview')));
+  assert.equal(imageRequests,1);
+  await send({type:'assistantRender',text:remoteImage.replace('diagram.png','missing.png')});
+  await loadImage.waitFor();
+  assert.equal(await preview.count(),0);
+  assert.equal(imageRequests,1);
+  await loadImage.click();
+  await page.getByText('Image could not be loaded.',{exact:true}).waitFor();
+  assert.ok(await loadImage.isEnabled());
+  await send({type:'message',role:'assistant',turn:1,step:1,time:3,text:remoteImage.replace('Heating diagram','Restored diagram')});
+  await page.getByRole('button',{name:'Load external image from images.example.test: Restored diagram'}).waitFor();
+  assert.equal(imageRequests,2,'restored Markdown must not load a remote image');
   await send({type:'process',event:{type:'tool-call',turn:1,callId:'call',name:'write',summary:'Write fixture',detail:JSON.stringify({file_path:'src/a.ts',content:'hidden body'})}});
  await send({type:'process',event:{type:'approval-asked',turn:1,id:'durable',callId:'call',toolName:'write'}});
  await send({type:'process',event:{type:'approval-pending',turn:1,token:'00000000-0000-4000-8000-000000000001',callId:'call',toolName:'write',state:'answerable'}});

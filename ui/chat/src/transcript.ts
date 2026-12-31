@@ -138,6 +138,38 @@ export class TranscriptPresenter {
             this.choices.set(root, !root.open);
             this.options.onViewState?.(this.viewingState);
         }
+        const imageButton = (event.target as Element).closest<HTMLButtonElement>('.external-image-load');
+        if (imageButton && this.container.contains(imageButton)) {
+            event.preventDefault();
+            const placeholder = imageButton.closest<HTMLElement>('[data-external-image]');
+            const status = placeholder?.querySelector('.external-image-status');
+            if (!placeholder || !status || imageButton.disabled || imageButton.hidden) return;
+            let url: URL;
+            try { url = new URL(placeholder.dataset.externalImage ?? ''); } catch { return; }
+            if (url.protocol !== 'https:' || url.username || url.password) return;
+            const image = placeholder.ownerDocument.createElement('img');
+            image.className = 'external-image-preview';
+            image.alt = placeholder.dataset.imageAlt ?? '';
+            image.referrerPolicy = 'no-referrer';
+            image.hidden = true;
+            imageButton.disabled = true;
+            status.textContent = ' Loading…';
+            image.addEventListener('load', () => {
+                image.hidden = false;
+                status.textContent = '';
+                imageButton.hidden = true;
+                this.layout();
+            }, { once: true });
+            image.addEventListener('error', () => {
+                image.remove();
+                imageButton.disabled = false;
+                status.textContent = ' Image could not be loaded.';
+                this.layout();
+            }, { once: true });
+            placeholder.append(image);
+            image.src = url.href;
+            return;
+        }
         const codeButton = (event.target as Element).closest('.copy-code');
         if (codeButton && this.container.contains(codeButton)) {
             event.preventDefault();

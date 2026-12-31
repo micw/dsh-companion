@@ -48,6 +48,20 @@ test('images are escaped alt text only in live and portable output', () => {
   }
 });
 
+test('VS Code remote image placeholders are inert and do not change local image loading', () => {
+  const renderer = createMarkdownRenderer({ allowExternalImageActions: true, allowLocalImages: true });
+  const source = '![Remote](https://example.com/a.png) ![Local](./chart.png)';
+  const html = renderer.render(source);
+  assert.match(html, /data-external-image="https:\/\/example\.com\/a\.png"/u);
+  assert.match(html, /Load external image from example\.com: Remote/u);
+  assert.match(html, /<img data-local-image-path="\.\/chart\.png"/u);
+  assert.doesNotMatch(html, /\ssrc\s*=/u);
+  assert.doesNotMatch(renderer.portable(source), /<img|<button|example\.com/u);
+  for (const url of ['http://example.com/a.png', 'https://user@example.com/a.png', '//example.com/a.png', 'data:image/png;base64,abc']) {
+    assert.doesNotMatch(renderer.render(`![Alt](${url})`), /data-external-image|<img/u, url);
+  }
+});
+
 test('portable HTML preserves explicit relative references but rejects executable schemes', () => {
   const html = renderPortableMarkdown('[file](src/app.ts:2)\n\n```ts\nconst n = 1;\n```');
   assert.match(html, /href="src\/app.ts:2"/u);

@@ -45,6 +45,8 @@ export type MarkdownLinkTarget = ({ readonly kind: 'file' } & FileLinkTarget)
 export interface MarkdownPolicy {
   /** Explicit trusted-host opt-in; emits inert local raster placeholders only. */
   readonly allowLocalImages?: boolean;
+  /** Emit inert HTTPS image placeholders with an explicit load action. */
+  readonly allowExternalImageActions?: boolean;
   /** Trusted host decoration, applied only to validated links. */
   readonly decorateLink?: (token: Token, target: MarkdownLinkTarget) => void;
 }
@@ -84,10 +86,18 @@ export function createMarkdownRenderer(policy: 'browser' | MarkdownPolicy = 'bro
     engine.renderer.rules.image = (tokens, index, options, _environment, renderer) =>
       engine.utils.escapeHtml(renderer.renderInlineAsText(tokens[index].children ?? [], options, _environment));
   }
-  if (policy !== 'browser' && policy.allowLocalImages) {
+  if (policy !== 'browser' && (policy.allowLocalImages || policy.allowExternalImageActions)) {
     markdown.renderer.rules.image = (tokens, index, options, environment, renderer) => {
       const token = tokens[index], href = token.attrGet('src') ?? '';
       const alt = markdown.utils.escapeHtml(renderer.renderInlineAsText(token.children ?? [], options, environment));
+      if (policy.allowExternalImageActions && /^https:\/\//iu.test(href)) {
+        try {
+          const url = new URL(href);
+          if (url.username || url.password) return alt;
+          return `<span class="external-image" data-external-image="${markdown.utils.escapeHtml(url.href)}" data-image-alt="${alt}"><button type="button" class="external-image-load">Load external image from ${markdown.utils.escapeHtml(url.host)}${alt ? `: ${alt}` : ''}</button><span class="external-image-status" role="status"></span></span>`;
+        } catch { return alt; }
+      }
+      if (!policy.allowLocalImages) return alt;
       const target = parseFileLinkTarget(href);
       if (/^(?:[a-z][a-z\d+.-]*:|[\\/]{2})/iu.test(href) && !/^[a-z]:[\\/]/iu.test(href)) return alt;
       if (!target || target.line !== undefined || !/\.(?:png|jpe?g|webp|gif)$/iu.test(target.path)) return alt;
