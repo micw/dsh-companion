@@ -1,3 +1,5 @@
+// Run only with the predecessor's V3 writer. The rc4 persistence plugin writes V4;
+// validate-v4-migration.ts exercises that reader against the unchanged V3 bytes.
 import { cp, mkdir, readdir, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'

@@ -14,7 +14,7 @@ Only canonical HTTPS gateway URLs or local HTTP URLs are accepted, without user 
 
 Service: `companionRemoteAccess`; method: `manage`, exported through `@dsh-companion/remote-access/remote`.
 
-Commands are strictly decoded:
+Management requires an owner invocation, including for reads. Commands are strictly decoded:
 
 - `{ kind: 'load' }`
 - `{ kind: 'save', revision, enabled, gatewayUrl, displayName, token? }`
@@ -24,7 +24,7 @@ Snapshots contain only `revision`, `enabled`, `gatewayUrl`, `displayName`, `runt
 
 ## Runtime lifecycle
 
-The supervisor supplies the nonsecret `DSH_COMPANION_CLIENT_MODULE` absolute canonical session-client module and `DSH_COMPANION_RUNTIME_ORIGIN` loopback HTTP origin (`127.0.0.1`). The plugin obtains a local authenticated launch URL through `ctx.connection.authenticatedUrl`, exchanges it for local bootstrap authentication, and constructs the lazy in-process adapter from `@dsh-companion/runtime-connector/library`.
+The supervisor supplies the nonsecret `DSH_COMPANION_CLIENT_MODULE` absolute canonical session-client module and `DSH_COMPANION_RUNTIME_ORIGIN` loopback HTTP origin (`127.0.0.1`). The plugin verifies the supervisor origin against the bound DSH WebServer and collects `webserver/entry-url` contributions scoped to that server. It accepts only one unambiguous root launch URL with a single nonempty `token` parameter for that exact origin. The local cookie exchange and the lazy in-process adapter use `@dsh-companion/runtime-connector/library`. Neither the launch URL nor the cookie is sent to the gateway.
 
 Startup does not wait for a connection. Missing supervisor metadata produces `waiting-runtime`; unavailable bootstrap retries with a 10-second attempt timeout and exponentially backed-off delays capped at 30 seconds. Generation checks and cancellation prevent obsolete attempts from installing a transport. Configuration and matching credential-reference updates replace only the gateway connection, never the DSH Runtime. Plugin disposal cancels bootstrap and stops transport. `connected` is reported after gateway registration acknowledgement, not merely socket opening.
 

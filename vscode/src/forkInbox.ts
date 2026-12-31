@@ -46,7 +46,7 @@ export function forkInboxIds(state: unknown, window: unknown, inbox: unknown, at
 export function assertForkChild(list: unknown, sourceId: string, childId: string,
   sourceWindow: unknown, childWindow: unknown, atSeq: number): void {
   if (sourceId === childId || !record(list) || !record(list.byId) || !record(list.byId[sourceId])
-    || !record(list.byId[childId]) || list.byId[childId].origin === 'subagent'
+    || !record(list.byId[childId]) || list.byId[childId].origin !== undefined
     || (list.byId[childId].parentId !== undefined && list.byId[childId].parentId !== sourceId)) {
     throw new Error('Fork child does not belong to the source Session');
   }

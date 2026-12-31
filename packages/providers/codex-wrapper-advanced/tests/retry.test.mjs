@@ -3,12 +3,14 @@ import test from 'node:test'
 import { zstdDecompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage, expandAssistantStream, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import * as retry from '@deepseek-ai/dsh-llm-retry'
@@ -58,10 +60,10 @@ async function harness(t, script, { maxRetries = 3, delayMs = 1 } = {}) {
   })
   const ctx = new Context()
   t.after(async () => { await ctx.fiber.dispose() })
-  for (const plugin of [LlmRuntime, SessionStore, SessionProjectionRegistry, SystemPrompt, ToolRuntime, NativeToolExecutor, AgentRegistry, retry]) {
+  for (const plugin of [LlmRuntime, SessionStore, PersistedSessionDataService, SessionProjectionRegistry, SystemPrompt, ToolRuntime, NativeToolRegistry, AgentRegistry, retry]) {
     await ctx.plugin(plugin)
   }
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   ctx.llm.registerAdapter([CODEX_WRAPPER_ADVANCED_PROVIDER], adapter)
   const agent = await ctx.agentLoop.create(SessionId(t.name), {
     provider: CODEX_WRAPPER_ADVANCED_PROVIDER, model: 'model',

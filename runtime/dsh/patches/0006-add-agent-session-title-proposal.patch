@@ -1,7 +1,23 @@
+diff --git a/packages/session/session-title/README.i18n.yaml b/packages/session/session-title/README.i18n.yaml
+index 47426546c6..65200e2374 100644
+--- a/packages/session/session-title/README.i18n.yaml
++++ b/packages/session/session-title/README.i18n.yaml
+@@ -18,8 +18,8 @@
+   en: ea340b8dc55a6792
+   zh: 8db3a4e92a46e8fd
+ /deepseek-ai-dsh-session-title/use-this-package/choosing-a-title-source:
+-  en: ce4d31ea1dad6afc
+-  zh: baf718edb594bfe2
++  en: cdec619d74c055b7
++  zh: 450427ef7aa00df9
+ /deepseek-ai-dsh-session-title/use-this-package/minimal-configuration:
+   en: f72239b38a91783b
+   zh: 07e22375c09906a6
 diff --git a/packages/session/session-title/README.md b/packages/session/session-title/README.md
+index 539b333c75..f8cc044283 100644
 --- a/packages/session/session-title/README.md
 +++ b/packages/session/session-title/README.md
-@@ -29,7 +29,7 @@
+@@ -29,7 +29,7 @@ Mount the service to give sessions titles that clients can display and that neve
  
  ### Choosing a title source
  
@@ -11,9 +27,10 @@ diff --git a/packages/session/session-title/README.md b/packages/session/session
  ### Minimal configuration
  
 diff --git a/packages/session/session-title/README.zh.md b/packages/session/session-title/README.zh.md
+index 6e55478a46..39fde3fa86 100644
 --- a/packages/session/session-title/README.zh.md
 +++ b/packages/session/session-title/README.zh.md
-@@ -29,7 +29,7 @@
+@@ -29,7 +29,7 @@ kind: "package-reference"
  
  ### 选择标题来源
  
@@ -23,14 +40,13 @@ diff --git a/packages/session/session-title/README.zh.md b/packages/session/sess
  ### 最小配置
  
 diff --git a/packages/session/session-title/src/index.ts b/packages/session/session-title/src/index.ts
+index dda0aa082b..ee8911cf3d 100644
 --- a/packages/session/session-title/src/index.ts
 +++ b/packages/session/session-title/src/index.ts
-@@ -428,6 +428,54 @@
-     /* v8 ignore next -- unreachable: the append above just committed a session/title event. */
-     if (snapshot === undefined) throw new Error('renamed title failed to fold')
+@@ -476,6 +476,54 @@ export class SessionTitleService extends Service {
      return snapshot
-+  }
-+
+   }
+ 
 +  /**
 +   * Accept a title proposed by the session's main model agent without another model call.
 +   * Only committed human text messages are cited; a manual user title remains pinned.
@@ -77,13 +93,16 @@ diff --git a/packages/session/session-title/src/index.ts b/packages/session/sess
 +      },
 +    })
 +    return this.get(session)
-   }
- 
++  }
++
    /**
+    * Explicitly retry the registered provider, or materialize the built-in
+    * fallback when no provider is registered.
 diff --git a/packages/session/session-title/src/types.ts b/packages/session/session-title/src/types.ts
+index be3c4aa7db..27bd84cac6 100644
 --- a/packages/session/session-title/src/types.ts
 +++ b/packages/session/session-title/src/types.ts
-@@ -16,7 +16,7 @@
+@@ -16,7 +16,7 @@ import type { OptionalSessionSeq, SessionSeq } from '@deepseek-ai/dsh-session/ty
  /** Identifies one session-title provider registration. */
  export type SessionTitleProviderId = Branded<'SessionTitleProviderId'>
  
@@ -92,76 +111,21 @@ diff --git a/packages/session/session-title/src/types.ts b/packages/session/sess
  export interface SessionTitleModelIdentity {
    /** Registered LLM provider route. */
    readonly provider: string
-diff --git a/packages/session/session-title/tests/persistence.spec.ts b/packages/session/session-title/tests/persistence.spec.ts
---- a/packages/session/session-title/tests/persistence.spec.ts
-+++ b/packages/session/session-title/tests/persistence.spec.ts
-@@ -8,7 +8,7 @@
- import AgentRegistry from '@deepseek-ai/dsh-agent'
- import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
- import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
--import SessionTitleService, { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
-+import SessionTitleService, { foldSessionTitle, SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
- 
- const CONFIG = {
-   fallbackMaxWords: 5,
-@@ -62,6 +62,47 @@
- }
- 
- describe('session title persistence round trips', () => {
-+  it('reopens an agent-proposed title with its human citations and main model route', async () => {
-+    const root = await mkdtemp(join(tmpdir(), 'dsh-agent-title-jsonl-'))
-+    roots.push(root)
-+    const id = SessionId('agent-title-jsonl')
-+    const writer = new Context()
-+    await writer.plugin(SessionStore)
-+    await writer.plugin(SessionProjectionRegistry)
-+    await writer.plugin(JsonlSessionPersistence, { root, compression: 'none' })
-+    await writer.plugin(AgentRegistry)
-+    await writer.plugin(SessionTitleService, CONFIG)
-+    const session = writer.sessions.create(id)
-+    const handle = await writer.sessionPersistence.create(session.header)
-+    session.append('turn/start', { turn: 1 })
-+    const message = session.append('user/message', createUserMessage({
-+      content: [{ type: 'text', text: 'A human request' }], source: { kind: 'user' },
-+    }), { surfaceOp: 'append' })
-+    session.append('request/header', {
-+      header: { config: { provider: 'main', model: 'chat' } }, reason: 'change',
-+    })
-+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-+    writer.sessionTitle.proposeFromAgent(session, '  Agent title  ', SessionTitleProviderId('dsh-companion/agent-title-tool'))
-+    await handle.close()
-+    await writer.fiber.dispose()
-+
-+    const reader = new Context()
-+    await reader.plugin(SessionStore)
-+    await reader.plugin(SessionProjectionRegistry)
-+    await reader.plugin(JsonlSessionPersistence, { root, compression: 'none' })
-+    const restored = await reader.sessionPersistence.open(id, 'read')
-+    try {
-+      const { events } = await restored.read()
-+      expect(foldSessionTitle(events)).toMatchObject({
-+        title: 'Agent title', messageSeqs: [message.seq],
-+        source: { kind: 'provider', provider: 'dsh-companion/agent-title-tool', model: { provider: 'main', model: 'chat' } },
-+      })
-+    } finally {
-+      await restored.close()
-+      await reader.fiber.dispose()
-+    }
-+  })
-+
-   it('round-trips through a remounted JSONL backend', async () => {
-     const root = await mkdtemp(join(tmpdir(), 'dsh-title-jsonl-'))
-     roots.push(root)
 diff --git a/packages/session/session-title/tests/agent-proposal.spec.ts b/packages/session/session-title/tests/agent-proposal.spec.ts
 new file mode 100644
+index 0000000000..b3834ecda8
 --- /dev/null
 +++ b/packages/session/session-title/tests/agent-proposal.spec.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,94 @@
 +import AgentRegistry from '@deepseek-ai/dsh-agent'
 +import { Context } from '@deepseek-ai/cordis'
-+import { describe, expect, it, vi } from 'vitest'
++import { describe, expect, it, onTestFinished, vi } from 'vitest'
 +import { createUserMessage } from '@deepseek-ai/dsh-llm'
-+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
++import type { Session, SessionId } from '@deepseek-ai/dsh-session'
++import { brandString } from '@deepseek-ai/dsh-brand'
++import SessionStore from '@deepseek-ai/dsh-session-store'
++import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
++import { createLiveSession, createDetachedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 +import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 +import SessionTitleService, { SessionTitleInvalidError, SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
 +import type { SessionTitleProviderRequest } from '@deepseek-ai/dsh-session-title'
@@ -171,11 +135,13 @@ new file mode 100644
 +
 +async function setup(id: string) {
 +  const ctx = new Context()
++  onTestFinished(() => ctx.fiber.dispose())
 +  await ctx.plugin(SessionStore)
++  await ctx.plugin(PersistedSessionDataService)
 +  await ctx.plugin(SessionProjectionRegistry)
 +  await ctx.plugin(AgentRegistry)
 +  await ctx.plugin(SessionTitleService, CONFIG)
-+  const session = ctx.sessions.create(SessionId(id))
++  const session = await createLiveSession(ctx, { id: brandString<SessionId>(id) })
 +  return { ctx, session }
 +}
 +
@@ -216,16 +182,18 @@ new file mode 100644
 +    ctx.sessionTitle.rename(session, 'Manual title')
 +    expect(ctx.sessionTitle.proposeFromAgent(session, 'Agent must not replace', TOOL_ID)).toBeUndefined()
 +    expect(ctx.sessionTitle.get(session)?.title).toBe('Manual title')
-+    expect(() => ctx.sessionTitle.proposeFromAgent(Session.create(SessionId('detached-agent')), 'No', TOOL_ID))
++    const detached = await createDetachedSession(ctx, { id: brandString<SessionId>('detached-agent') })
++    expect(() => ctx.sessionTitle.proposeFromAgent(detached, 'No', TOOL_ID))
 +      .toThrow(/not live/)
 +  })
 +
 +  it('supersedes pending provider completion so a late result cannot overwrite the agent title', async () => {
 +    const { ctx, session } = await setup('agent-proposal-stale')
-+    let release: (() => void) | undefined
-+    const gate = new Promise<void>((resolve) => { release = resolve })
++    const started = Promise.withResolvers<undefined>()
++    const gate = Promise.withResolvers<undefined>()
 +    const generate = vi.fn(async (request: SessionTitleProviderRequest) => {
-+      await gate
++      started.resolve(undefined)
++      await gate.promise
 +      return { title: 'Late provider', messageSeqs: request.messages.map(message => message.seq) }
 +    })
 +    ctx.sessionTitle.register({ id: SessionTitleProviderId('slow'), automatic: 'all-prompts', generate })
@@ -235,12 +203,72 @@ new file mode 100644
 +      header: { config: { provider: 'main', model: 'model' } }, reason: 'change',
 +    })
 +    const refresh = ctx.sessionTitle.refresh(session).catch(error => error)
-+    await new Promise(resolve => setTimeout(resolve, 0))
++    await started.promise
 +    expect(generate).toHaveBeenCalledOnce()
 +    ctx.sessionTitle.proposeFromAgent(session, 'Agent wins', TOOL_ID)
-+    release?.()
++    gate.resolve(undefined)
 +    await refresh
-+    await new Promise(resolve => setTimeout(resolve, 0))
 +    expect(ctx.sessionTitle.get(session)?.title).toBe('Agent wins')
 +  })
 +})
+diff --git a/packages/session/session-title/tests/persistence.spec.ts b/packages/session/session-title/tests/persistence.spec.ts
+index 8e83ae4839..e874e64a29 100644
+--- a/packages/session/session-title/tests/persistence.spec.ts
++++ b/packages/session/session-title/tests/persistence.spec.ts
+@@ -10,7 +10,7 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
+ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+-import SessionTitleService, { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
++import SessionTitleService, { foldSessionTitle, SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
+ import { brandString } from '@deepseek-ai/dsh-brand'
+ import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+ 
+@@ -61,6 +61,47 @@ async function expectPersistedTitle(ctx: Context, id: SessionId): Promise<void>
+ }
+ 
+ describe('session title persistence round trips', () => {
++  it('reopens an agent-proposed title with its human citations and main model route', async () => {
++    const root = await mkdtemp(join(tmpdir(), 'dsh-agent-title-jsonl-'))
++    roots.push(root)
++    const id = brandString<SessionId>('agent-title-jsonl')
++    const writer = new Context()
++    await writer.plugin(SessionStore)
++    await writer.plugin(PersistedSessionDataService)
++    await writer.plugin(SessionProjectionRegistry)
++    await writer.plugin(JsonlSessionPersistence, { root, compression: 'none' })
++    await writer.plugin(AgentRegistry)
++    await writer.plugin(SessionTitleService, CONFIG)
++    const session = await createLiveSession(writer, { id })
++    session.append('turn/start', { turn: 1 })
++    const message = session.append('user/message', createUserMessage({
++      content: [{ type: 'text', text: 'A human request' }], source: { kind: 'user' },
++    }), { surfaceOp: 'append' })
++    session.append('request/header', {
++      header: { config: { provider: 'main', model: 'chat' } }, reason: 'change',
++    })
++    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
++    writer.sessionTitle.proposeFromAgent(session, '  Agent title  ', SessionTitleProviderId('dsh-companion/agent-title-tool'))
++    await writer.fiber.dispose()
++
++    const reader = new Context()
++    await reader.plugin(SessionStore)
++    await reader.plugin(PersistedSessionDataService)
++    await reader.plugin(SessionProjectionRegistry)
++    await reader.plugin(JsonlSessionPersistence, { root, compression: 'none' })
++    const restored = await reader.sessionPersistence.open(id, 'read')
++    try {
++      const { events } = await restored.read()
++      expect(foldSessionTitle(events)).toMatchObject({
++        title: 'Agent title', messageSeqs: [message.seq],
++        source: { kind: 'provider', provider: 'dsh-companion/agent-title-tool', model: { provider: 'main', model: 'chat' } },
++      })
++    } finally {
++      await restored.close()
++      await reader.fiber.dispose()
++    }
++  })
++
+   it('round-trips through a remounted JSONL backend', async () => {
+     const root = await mkdtemp(join(tmpdir(), 'dsh-title-jsonl-'))
+     roots.push(root)

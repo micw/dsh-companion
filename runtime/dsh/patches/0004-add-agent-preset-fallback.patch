@@ -1,52 +1,70 @@
+diff --git a/packages/preset/agent-preset-registry/README.i18n.yaml b/packages/preset/agent-preset-registry/README.i18n.yaml
+index 1ec32d49bf..87db667b7b 100644
+--- a/packages/preset/agent-preset-registry/README.i18n.yaml
++++ b/packages/preset/agent-preset-registry/README.i18n.yaml
+@@ -18,8 +18,8 @@
+   en: bbff250eba0f1b89
+   zh: b20a47f82d8ab6e0
+ /deepseek-ai-dsh-agent-preset-registry/use-this-package/minimal-configuration:
+-  en: f66339fb00c753f9
+-  zh: f160444bf5c18c61
++  en: eda7b1dc7ee5472d
++  zh: ff2ba19f8fa3bc5c
+ /deepseek-ai-dsh-agent-preset-registry/understand-the-implementation:
+   en: 53ab206ee6566235
+   zh: ac9b87793e133c61
 diff --git a/packages/preset/agent-preset-registry/README.md b/packages/preset/agent-preset-registry/README.md
+index a15674f23e..5d0bd66ac7 100644
 --- a/packages/preset/agent-preset-registry/README.md
 +++ b/packages/preset/agent-preset-registry/README.md
-@@ -42,8 +42,9 @@
+@@ -42,8 +42,9 @@ Choose an Agent’s tools, prompt sections and skills through declarative preset
  | Field | Default | Meaning |
  |---|---|---|
- | `default` | required | Preset ID used when none is requested |
+ | `default` | none | Preset ID used when none is requested. The registry can serve recorded selections without a default. Omitting the preset then returns `agent-preset/no-default` with the available IDs |
 +| `fallbacks` | `{}` | Missing durable preset IDs mapped to current declarations without adding aliases to the roster |
  
--The Web definitions come from the `dsh-web-app` bundle. Definitions are ordinary plugin rows; the registry neither scans directories nor accepts preset paths. The `selectedDefault` volatile field of the `agent-preset-registry` entry retains the user default, which new sessions resolve over the deployment `default`. A profile patch may still carry the retired `modeSelectionEnabled` field; the registry declares no such field and neither reads nor rewrites it.
-+The Web definitions come from the `dsh-web-app` bundle. Definitions are ordinary plugin rows; the registry neither scans directories nor accepts preset paths. The `selectedDefault` volatile field of the `agent-preset-registry` entry retains the user default, which new sessions resolve over the deployment `default`. A fallback preserves the requested durable ID while mounting the target declaration; a direct declaration always takes precedence. A profile patch may still carry the retired `modeSelectionEnabled` field; the registry declares no such field and neither reads nor rewrites it.
+-The Web definitions come from the `dsh-web-app` bundle, and the [`sdk-preset` profile](../../bundle/sdk-preset/README.md) mounts generated copies of them. Definitions are ordinary plugin rows; the registry neither scans directories nor accepts preset paths. The `selectedDefault` volatile field of the `agent-preset-registry` entry retains the user default, which new sessions resolve over the deployment `default`. A profile patch may still carry the retired `modeSelectionEnabled` field; the registry declares no such field and neither reads nor rewrites it.
++The Web definitions come from the `dsh-web-app` bundle, and the [`sdk-preset` profile](../../bundle/sdk-preset/README.md) mounts generated copies of them. Definitions are ordinary plugin rows; the registry neither scans directories nor accepts preset paths. The `selectedDefault` volatile field of the `agent-preset-registry` entry retains the user default, which new sessions resolve over the deployment `default`. A fallback preserves the requested durable ID while mounting the target declaration; a direct declaration always takes precedence. A profile patch may still carry the retired `modeSelectionEnabled` field; the registry declares no such field and neither reads nor rewrites it.
  
  The registry writes no declarations. The `read` Remote renders one declaration’s child list back as entry-list YAML (`!!js` conditions included) so a client can show what a preset composes; nothing accepts YAML back. A new preset or an override of a shipped one is a bundle patch: an `insert` of a `@deepseek-ai/dsh-agent-preset` row, or a patch keyed by that row’s id, installed into the profile with `plugin_manager`; Creator mode authors such bundles in conversation.
  
 diff --git a/packages/preset/agent-preset-registry/README.zh.md b/packages/preset/agent-preset-registry/README.zh.md
+index d7ba3cba9b..f8799b909f 100644
 --- a/packages/preset/agent-preset-registry/README.zh.md
 +++ b/packages/preset/agent-preset-registry/README.zh.md
-@@ -42,8 +42,9 @@
+@@ -42,8 +42,9 @@ kind: "package-reference"
  | 字段 | 默认值 | 含义 |
  |---|---|---|
- | `default` | 必填 | 未显式指定时使用的 preset ID |
+ | `default` | 无 | 未显式指定时使用的 preset ID。未配置默认值时仍可读取已记录的选择。此时省略 preset 会返回 `agent-preset/no-default` 及可用的 ID |
 +| `fallbacks` | `{}` | 将缺失的持久化 preset ID 映射到当前声明，但不向清单添加别名 |
  
--Web 内置定义来自 `dsh-web-app` bundle。定义使用普通插件行；注册表不扫描目录，也不接受 preset 路径。`agent-preset-registry` 条目的 volatile 字段 `selectedDefault` 保留用户默认值，新会话优先使用它而不是部署 `default`。profile patch 仍可能带有已废弃的 `modeSelectionEnabled` 字段；注册表未声明该字段，既不读取也不重写它。
-+Web 内置定义来自 `dsh-web-app` bundle。定义使用普通插件行；注册表不扫描目录，也不接受 preset 路径。`agent-preset-registry` 条目的 volatile 字段 `selectedDefault` 保留用户默认值，新会话优先使用它而不是部署 `default`。fallback 在挂载目标声明时保留请求的持久化 ID；直接声明始终优先。profile patch 仍可能带有已废弃的 `modeSelectionEnabled` 字段；注册表未声明该字段，既不读取也不重写它。
+-Web 内置定义来自 `dsh-web-app` bundle，[`sdk-preset` profile](../../bundle/sdk-preset/README.zh.md) 挂载它们的生成拷贝。定义使用普通插件行；注册表不扫描目录，也不接受 preset 路径。`agent-preset-registry` 条目的 volatile 字段 `selectedDefault` 保留用户默认值，新会话优先使用它而不是部署 `default`。profile patch 仍可能带有已废弃的 `modeSelectionEnabled` 字段；注册表未声明该字段，既不读取也不重写它。
++Web 内置定义来自 `dsh-web-app` bundle，[`sdk-preset` profile](../../bundle/sdk-preset/README.zh.md) 挂载它们的生成拷贝。定义使用普通插件行；注册表不扫描目录，也不接受 preset 路径。`agent-preset-registry` 条目的 volatile 字段 `selectedDefault` 保留用户默认值，新会话优先使用它而不是部署 `default`。fallback 在挂载目标声明时保留请求的持久化 ID；直接声明始终优先。profile patch 仍可能带有已废弃的 `modeSelectionEnabled` 字段；注册表未声明该字段，既不读取也不重写它。
  
  注册表不写入任何声明。`read` Remote 把一条声明的子插件列表按 entry-list YAML 方言（含 `!!js` 条件）渲染回来，供客户端展示 preset 的组成；没有任何接口接受 YAML 写回。新建 preset 或覆盖内置 preset 都是 bundle 补丁：插入一行 `@deepseek-ai/dsh-agent-preset`，或按该行 id 写覆盖补丁，再用 `plugin_manager` 安装到 profile；创造模式在对话中编写这类 bundle。
  
 diff --git a/packages/preset/agent-preset-registry/src/index.ts b/packages/preset/agent-preset-registry/src/index.ts
+index e74ade0afc..24b5915386 100644
 --- a/packages/preset/agent-preset-registry/src/index.ts
 +++ b/packages/preset/agent-preset-registry/src/index.ts
-@@ -56,6 +56,7 @@
+@@ -55,6 +55,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
    static Config = z.object({
-     default: z.string().required(),
+     default: z.string(),
      selectedDefault: z.string().volatile(),
 +    fallbacks: z.dict(z.string()).default({}),
    })
    private agentPresetProjectionHandle!: ProjectionHandle<string | null>
-   private readonly owner: Context
-@@ -219,7 +220,7 @@
+   private selectableProjectionHandle!: ProjectionHandle<'unrecorded' | 'recorded' | 'started'>
+@@ -246,7 +247,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
     */
    async resolve(id?: string): Promise<AgentPreset> {
-     const wanted = id ?? this.defaultId
+     const wanted = this.requested(id)
 -    const record = this.definitions.get(wanted)
 +    const record = this.definitionFor(wanted)
      if (record === undefined) throw new RemoteError('agent-preset/not-found', `Unknown agent preset: ${wanted}`,
        { agentPreset: wanted, available: [...this.definitions.keys()] })
      const broken = await this.diagnostic(record)
-@@ -245,14 +246,19 @@
+@@ -272,14 +273,19 @@ export class AgentPresetRegistry extends TypertRemoteService {
      })
    }
  
@@ -56,7 +74,7 @@ diff --git a/packages/preset/agent-preset-registry/src/index.ts b/packages/prese
 +  }
 +
    private async retain(id?: string): Promise<Generation> {
-     const wanted = id ?? this.defaultId
+     const wanted = this.requested(id)
      while (true) {
 -      const record = this.definitions.get(wanted)
 +      const record = this.definitionFor(wanted)
@@ -68,12 +86,13 @@ diff --git a/packages/preset/agent-preset-registry/src/index.ts b/packages/prese
        const generation = record.generation
        if (broken !== undefined || generation === undefined) {
          const reason = broken as string
-@@ -295,10 +301,11 @@
+@@ -322,10 +328,11 @@ export class AgentPresetRegistry extends TypertRemoteService {
     * @returns Bound preset identity.
     */
    async mount(ctx: Context, id?: string): Promise<AgentPreset> {
-+    const wanted = id ?? this.defaultId
-     const generation = await this.retain(id)
+-    const generation = await this.retain(id)
++    const wanted = this.requested(id)
++    const generation = await this.retain(wanted)
      try {
        await this.bind(ctx, generation)
 -      return { id: generation.mount.presetId }
@@ -81,20 +100,31 @@ diff --git a/packages/preset/agent-preset-registry/src/index.ts b/packages/prese
      } finally {
        generation.users--
        await this.collect(generation)
+@@ -407,7 +414,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
+       if (boundary.openTurnStartSeq !== null || this.selectableProjectionHandle.stateOf(agent.session) === 'started') {
+         throw new RemoteError('agent-preset/locked', 'This session has already started', { sessionId: agent.id, agentPreset })
+       }
+-      const current = this.definitions.get(agentPreset)?.generation
++      const current = this.definitionFor(agentPreset)?.generation
+       if (current !== undefined && this.generationFor(agent.ctx) === current
+         && this.agentPresetProjectionHandle.stateOf(agent.session) === agentPreset) return agentPreset
+       const preset = await this.recompose(agent.ctx, agentPreset)
 diff --git a/packages/preset/agent-preset-registry/src/preset.ts b/packages/preset/agent-preset-registry/src/preset.ts
+index 7cf89b534a..7a6b97d347 100644
 --- a/packages/preset/agent-preset-registry/src/preset.ts
 +++ b/packages/preset/agent-preset-registry/src/preset.ts
-@@ -15,4 +15,6 @@
-   default: string
+@@ -15,4 +15,6 @@ export interface Config {
+   default?: string
    /** User-selected default; edited through Settings. */
    selectedDefault: Volatile<string | undefined>
 +  /** Missing durable identities mapped to current declarations without entering the roster. */
 +  fallbacks: Readonly<Record<string, string>>
  }
 diff --git a/packages/preset/agent-preset-registry/tests/harness.ts b/packages/preset/agent-preset-registry/tests/harness.ts
+index 3de8ccc47e..5ecb895c18 100644
 --- a/packages/preset/agent-preset-registry/tests/harness.ts
 +++ b/packages/preset/agent-preset-registry/tests/harness.ts
-@@ -17,7 +17,7 @@
+@@ -20,7 +20,7 @@ export const liveRegistries = new WeakMap<Context, Awaited<ReturnType<typeof liv
  
  export const plugin = (name: string): string => new URL(`./fixtures/plugins/${name}.js`, import.meta.url).href
  export const contribution = (tool: string): PresetDefinition => ({ id: tool, plugins: [{ name: plugin('contribute'), config: { tool } }] })
@@ -103,26 +133,26 @@ diff --git a/packages/preset/agent-preset-registry/tests/harness.ts b/packages/p
    const ctx = new Context()
    ctx.baseUrl = new URL('./fixtures/', import.meta.url).href
    await ctx.plugin(Loader)
-@@ -30,8 +30,8 @@
-   await ctx.plugin(NativeToolExecutor)
+@@ -34,8 +34,9 @@ export async function harness(options: { live?: boolean } = {}): Promise<Context
+   await ctx.plugin(NativeToolRegistry)
    await ctx.plugin(AgentRegistry)
-   await ctx.plugin(AgentLoop, { agents: [] })
+   await ctx.plugin(AgentLoop, {})
 -  if (options.live) liveRegistries.set(ctx, await liveConfig(ctx, AgentPresets, { default: 'standard' }))
 -  else await ctx.plugin(AgentPresets, { default: 'standard' })
-+  if (options.live) liveRegistries.set(ctx, await liveConfig(ctx, AgentPresets, { default: 'standard', fallbacks: options.fallbacks ?? {} }))
-+  else await ctx.plugin(AgentPresets, { default: 'standard', fallbacks: options.fallbacks ?? {} })
++  const config = { default: 'standard', fallbacks: options.fallbacks ?? {} }
++  if (options.live) liveRegistries.set(ctx, await liveConfig(ctx, AgentPresets, config))
++  else await ctx.plugin(AgentPresets, config)
    return ctx
  }
  export async function declare(ctx: Context, config: PresetDefinition) {
 diff --git a/packages/preset/agent-preset-registry/tests/registry.spec.ts b/packages/preset/agent-preset-registry/tests/registry.spec.ts
+index ea4e296cb6..0486f77a71 100644
 --- a/packages/preset/agent-preset-registry/tests/registry.spec.ts
 +++ b/packages/preset/agent-preset-registry/tests/registry.spec.ts
-@@ -78,6 +78,17 @@
-     expect(await ctx.agentPresets.mount(scope.ctx)).toEqual({ id: 'standard' })
-     const roster = await ctx.agentPresets.remoteExportList()
+@@ -86,6 +86,20 @@ describe('declarative preset revisions', () => {
      expect(roster.presets.find(row => row.id === 'standard')?.isDefault).toBe(true)
-+  })
-+
+   })
+ 
 +  it('resolves a missing durable id through a roster-hidden fallback', async () => {
 +    const ctx = await harness({ fallbacks: { retired: 'replacement' } })
 +    contexts.push(ctx)
@@ -131,7 +161,12 @@ diff --git a/packages/preset/agent-preset-registry/tests/registry.spec.ts b/pack
 +    expect((await ctx.agentPresets.remoteExportList()).presets.some(row => row.id === 'retired')).toBe(false)
 +    const agent = await agentOn(ctx, 'fallback-agent', 'retired')
 +    expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe('replacement')
-+    expect(ctx.tools.schemas(agent).map(row => row.name)).toEqual(['replacement'])
-   })
- 
++    expect(ctx.tools.getAll(agent).map(row => row.name)).toEqual(['replacement'])
++    await declare(ctx, contribution('retired'))
++    const direct = await agentOn(ctx, 'direct-agent', 'retired')
++    expect(ctx.agentPresets.composedPreset(direct.ctx)).toBe('retired')
++  })
++
    it('rejects duplicate IDs without disposing the first definition', async () => {
+     const ctx = await setup()
+     await declare(ctx, contribution('standard'))

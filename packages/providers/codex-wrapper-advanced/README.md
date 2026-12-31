@@ -8,7 +8,7 @@ The wrapper process, wrapper authentication, wrapper deployment, and wrapper upd
 
 ## Development
 
-Requirements: Node.js 24.9.0 or newer and pnpm 11.28.5.
+Requirements: Node.js 24.22.3 (24.x) or 26.13.1+ and pnpm 11.28.5.
 
 Run installation and focused checks from the DSH Companion monorepo root:
 

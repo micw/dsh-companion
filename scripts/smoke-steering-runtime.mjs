@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Explicit keyless regression: real isolated payload, canonical steering, and local gated model. */
+import { awaitSmokeRoute } from './smoke-model-route.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -44,7 +45,7 @@ const model = createServer(async (request, response) => {
     let body = ''; for await (const chunk of request) body += chunk;
     const parsed = JSON.parse(body);
     // Model discovery/title requests are not agent turns and must not consume a gate.
-    const isTurn = Array.isArray(parsed.tools) && parsed.tools.some(item => item.function?.name === 'working_directory')
+    const isTurn = Array.isArray(parsed.tools) && parsed.tools.some(item => item.function?.name === 'glob')
       && parsed.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(FIRST));
     let tool;
     if (isTurn) {
@@ -52,8 +53,8 @@ const model = createServer(async (request, response) => {
       console.log('Agent request structure:', JSON.stringify({ step: requests.length, messages: parsed.messages.map(message => ({ role: message.role, initial: JSON.stringify(message.content).includes(FIRST), steering: JSON.stringify(message.content).includes(STEER), toolCalls: message.tool_calls?.map(call => call.function?.name) })) }));
       assert.ok(requests.length <= 2, 'Only two real agent steps are expected');
       if (requests.length === 1) {
-        tool = parsed.tools?.find(item => item.function?.name === 'working_directory');
-        assert.ok(tool, 'Runtime must advertise the harmless working_directory tool');
+        tool = parsed.tools?.find(item => item.function?.name === 'glob');
+        assert.ok(tool, 'Runtime must advertise the harmless glob tool');
         await bounded(new Promise(done => { releaseFirst = done; }));
       } else {
         assert.ok(JSON.stringify(parsed.messages).includes(STEER), 'Consumed steering must reach the second model step');
@@ -65,7 +66,7 @@ const model = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     const chunk = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({ id: 'steering-smoke', object: 'chat.completion.chunk', created: 1, model: 'steering-smoke', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     if (tool) {
-      chunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'call_steering_noop_0001', type: 'function', function: { name: tool.function.name, arguments: JSON.stringify(tool.function.parameters?.properties?.command ? { command: 'get' } : {}) } }] });
+      chunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'call_steering_noop_0001', type: 'function', function: { name: tool.function.name, arguments: JSON.stringify({ pattern: 'steering-smoke-no-match.txt' }) } }] });
       chunk({}, 'tool_calls');
     } else { chunk({ role: 'assistant', content: 'Deterministic smoke response.' }); chunk({}, 'stop'); }
     response.end('data: [DONE]\n\n');
@@ -121,6 +122,7 @@ try {
     modelOverrides: [{ id: 'steering-smoke', contextWindow: 131072, maxTokens: 4096 }],
   }));
   const provider = settings.providers.find(item => item.name === 'Isolated steering smoke'); assert.ok(provider);
+  await bounded(awaitSmokeRoute(graph, source, { provider: provider.id, model: 'steering-smoke' }));
   await bounded(source.selectModel({ provider: provider.id, model: 'steering-smoke' }));
   await bounded(source.prompt(FIRST, 'initial', 'queue'));
   await until(() => typeof releaseFirst === 'function');

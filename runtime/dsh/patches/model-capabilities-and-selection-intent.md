@@ -1,5 +1,7 @@
 # Model Catalog Capabilities and Selection Intent Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 DSH's canonical `session/modelCatalog` did not project the model capabilities every adapter already validates — the accepted request modalities and the route's context-window capacity — and `session.selectModel` persisted the adapter's currently resolved default reasoning effort, turning an omitted "provider default" selection into a pinned value.

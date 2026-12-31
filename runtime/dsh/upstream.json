@@ -2,16 +2,16 @@
   "formatVersion": 1,
   "upstream": {
     "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
-    "version": "0.2.2-rc.3",
-    "tag": "dsh-v0.2.2-rc.3",
-    "commit": "38a6a5c965aa99ab525161efb7cc5cf1fe62fced",
-    "tree": "77ab54bbce37988207baa603b1d39aa9db9aeaaa"
+    "version": "0.3.0-rc.4",
+    "tag": "dsh-v0.3.0-rc.4",
+    "commit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+    "tree": "c3a6ea175ea2e34870ed22edac4b77df06467397"
   },
   "patches": [
     {
       "id": "node-client-object-runtime",
       "file": "patches/0001-add-node-client-object-runtime.patch",
-      "sha256": "5dbe5707cf71f8d6dfa941dab07a6baa54c7db2dbcab101b858c94b40be6933d",
+      "sha256": "eaa200bcd77586d3f756811fc962282c3ab77a72e0503b55fb8d1a77e2ac29b3",
       "assessment": "patches/node-client-object-runtime.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -22,37 +22,38 @@
     {
       "id": "companion-model-runtime-semantics",
       "file": "patches/0002-add-companion-model-runtime-semantics.patch",
-      "sha256": "bf3ef64ac8c379bf6f0a5f089f6cb005885ccc79df96e0cffc7c7dad4adb286d",
+      "sha256": "2ae07cd86015f1ea4c543cf2e4a17facef0acf42b88823e317cd267fb92dcc85",
       "assessment": "patches/companion-model-runtime-semantics.md",
       "upstreamDiscussion": null,
       "affectedModules": [
         "@deepseek-ai/dsh-agent-loop",
-        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-settings-controller",
+        "@deepseek-ai/dsh-experimental-liveshare",
         "@deepseek-ai/dsh-llm",
         "@deepseek-ai/dsh-llm-pi-ai",
         "@deepseek-ai/dsh-session",
         "@deepseek-ai/dsh-session-format-v3-to-v4",
         "@deepseek-ai/dsh-session-persistence-jsonl",
         "@deepseek-ai/dsh-token-meter",
-        "@deepseek-ai/dsh-experimental-liveshare"
+        "docs/persistence-catalog"
       ]
     },
     {
       "id": "explicit-manual-compaction-route",
       "file": "patches/0003-add-manual-compaction-route.patch",
-      "sha256": "982e1cd2722e47799842a57476329e0e8a4d44114f057d1719bd3706398e6cf9",
+      "sha256": "308850b6a4b3a4435ab2e25ac17b41ebdbfbde48cf90fc35e41caa55cfcd811d",
       "assessment": "patches/explicit-manual-compaction-route.md",
       "upstreamDiscussion": null,
       "affectedModules": [
+        "@deepseek-ai/dsh-command-compact",
         "@deepseek-ai/dsh-compaction",
-        "@deepseek-ai/dsh-compaction-basic",
-        "@deepseek-ai/dsh-command-compact"
+        "@deepseek-ai/dsh-compaction-basic"
       ]
     },
     {
       "id": "agent-preset-fallbacks",
       "file": "patches/0004-add-agent-preset-fallback.patch",
-      "sha256": "7760da5f34a6f29ea2c1238100b3567e02b025ff6ac53d45e8bcd576b887d42b",
+      "sha256": "5db906c5fa9f0013f78f9215d8c037ee4d72ad3958fb827c05de0de1a936b2ea",
       "assessment": "patches/agent-preset-fallbacks.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -62,71 +63,41 @@
     {
       "id": "agent-session-title-proposal",
       "file": "patches/0006-add-agent-session-title-proposal.patch",
-      "sha256": "7ff35d89a07018aa17bdbc285711c36726ffc7aee4718fff51ffd12726a9a665",
+      "sha256": "c09554060180cebcb17296ab439f644bb71d1d13119c429afe996f513b1c6d8d",
       "assessment": "patches/agent-session-title-proposal.md",
       "upstreamDiscussion": null,
       "affectedModules": [
-        "@deepseek-ai/dsh-session-title",
-        "@deepseek-ai/dsh-tool-cordis"
-      ]
-    },
-    {
-      "id": "label-configured-user-global-instructions",
-      "file": "patches/0007-label-configured-user-global-instructions.patch",
-      "sha256": "7d335c1af44fe5321ba3ba1a33f2a5e7773592be0efa4af6f3ae137c0ee20f03",
-      "assessment": "patches/label-configured-user-global-instructions.md",
-      "upstreamDiscussion": null,
-      "affectedModules": [
-        "@deepseek-ai/dsh-agent-instructions"
+        "@deepseek-ai/dsh-session-title"
       ]
     },
     {
       "id": "reproducible-sea-bootstrap",
       "file": "patches/0009-reproducible-sea-bootstrap.patch",
-      "sha256": "8de99d8d34a01cdba0f0e455ecc38168cb588aa5cbd19d0fbf3c667f352857ac",
+      "sha256": "5158e8a1b4e23a1c464eced31f054500d3c8b0618486ab407909322d43630741",
       "assessment": "patches/reproducible-sea-bootstrap.md",
       "upstreamDiscussion": null,
       "affectedModules": [
+        "@deepseek-ai/dsh-experimental-inspector",
+        "packages/client/tsdown.client.ts",
         "patches/@yao-pkg__pkg@6.21.0.patch",
-        "scripts/build-exe-for-python-sdk.ts",
-        "packages/client/tsdown.client.ts"
-      ]
-    },
-    {
-      "id": "reuse-unchanged-live-search-observations",
-      "file": "patches/0010-reuse-unchanged-live-search-observations.patch",
-      "sha256": "bb31a2d55154e742cdbeea792478858999f99c3e82210ef74dd1a636c9dd33f7",
-      "assessment": "patches/reuse-unchanged-live-search-observations.md",
-      "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/9743",
-      "affectedModules": [
-        "@deepseek-ai/dsh-session-query-sqlite"
-      ]
-    },
-    {
-      "id": "search-api-lookahead",
-      "file": "patches/0011-search-api-lookahead.patch",
-      "sha256": "37d92a68ed98e779ecc59ee651ecb66221076fdb9827666e8cf50d3795b9a0af",
-      "assessment": "patches/search-api-lookahead.md",
-      "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/9743",
-      "affectedModules": [
-        "@deepseek-ai/dsh-api-session-controller"
+        "scripts/build-exe-for-python-sdk.ts"
       ]
     },
     {
       "id": "explicit-title-refresh-route",
       "file": "patches/0012-explicit-title-refresh-route.patch",
-      "sha256": "1130fa0433dc828ad5e09629174505b1594589cd642e0dab40326e510761aa82",
+      "sha256": "b03c02b44f392939b294c658480248dda8cc405375155cd06d436ce2ab38edbd",
       "assessment": "patches/explicit-title-refresh-route.md",
       "upstreamDiscussion": null,
       "affectedModules": [
         "@deepseek-ai/dsh-session-title",
-        "@deepseek-ai/dsh-tool-cordis"
+        "@deepseek-ai/dsh-session-title-first-prompt-llm"
       ]
     },
     {
       "id": "bash-sandbox-context",
       "file": "patches/0013-bash-sandbox-context.patch",
-      "sha256": "9c9309005d8a3868b439406675de83488b893c502ccfbdc291f0ceab9af971be",
+      "sha256": "c7cf1574cbc3b62246f6e06a99ec569a2961134e00cb566723651fd08a1e7e54",
       "assessment": "patches/bash-sandbox-context.md",
       "upstreamDiscussion": null,
       "affectedModules": [
@@ -136,12 +107,51 @@
     {
       "id": "model-option-catalog-transport",
       "file": "patches/0014-add-model-option-catalog-transport.patch",
-      "sha256": "2075f50d2e0e8125406fd3ca43eaea09ee2174052aa350215f704e9cb2bd8554",
+      "sha256": "227d075daf62c281c62e4b0eb5d96f7c9960facd393550d7d4491eae434d9b4f",
       "assessment": "patches/model-option-catalog-transport.md",
       "upstreamDiscussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/5663",
       "affectedModules": [
-        "@deepseek-ai/dsh-llm",
-        "@deepseek-ai/dsh-api-session-controller"
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-settings-controller",
+        "@deepseek-ai/dsh-llm"
+      ]
+    },
+    {
+      "id": "planned-handover-admission",
+      "file": "patches/0015-planned-handover-admission.patch",
+      "sha256": "25b2302504aadd4b53659888047a8cca8f335fdcd8b47da3c270e0e44980a076",
+      "assessment": "patches/planned-handover-admission.md",
+      "upstreamDiscussion": null,
+      "affectedModules": [
+        "@deepseek-ai/dsh-agent-loop"
+      ]
+    },
+    {
+      "id": "planned-recovery-candidate",
+      "file": "patches/0016-planned-recovery-candidate.patch",
+      "sha256": "0d891e209596d0ca49b86c66c7e856033d42948053fdc84a3cfd93611d0b8410",
+      "assessment": "patches/planned-recovery-candidate.md",
+      "upstreamDiscussion": null,
+      "affectedModules": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-loop",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-sdk-client",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data",
+        "@deepseek-ai/dsh-session-data-persisted",
+        "docs/persistence-catalog"
+      ]
+    },
+    {
+      "id": "startup-recovery-fence",
+      "file": "patches/0017-startup-recovery-fence.patch",
+      "sha256": "d79e79ac661346ef318da87cace77b8e361a116bc8e71abee822a58be2f31a11",
+      "assessment": "patches/startup-recovery-fence.md",
+      "upstreamDiscussion": null,
+      "affectedModules": [
+        "@deepseek-ai/dsh-agent-loop",
+        "@deepseek-ai/dsh-cordis-host-runner"
       ]
     },
     {

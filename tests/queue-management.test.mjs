@@ -208,7 +208,7 @@ test('Inbox rows preserve subagent provenance and stable message identity for pe
     ['settled-1', 'subagent-settled', 'steering'],
     ['other-1', 'other', 'steering'],
   ]);
-  assert.deepEqual(rows.map(row => row.contextLabel), ['Subagent message', 'Subagent finished', 'Context update']);
+  assert.deepEqual(rows.map(row => row.contextLabel), ['Agent message', 'Subagent finished', 'Context update']);
 });
 
 test('background-job Inbox context keeps its source label without changing user steering', () => {

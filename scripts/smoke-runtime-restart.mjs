@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Keyless real-runtime regression: stable DshClient readiness and explicit retry after restart. */
+import { awaitSmokeRoute } from './smoke-model-route.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -134,6 +135,7 @@ try {
   const sessionId = await bounded(graph.sessions.create({ sessionId: randomUUID(), cwd: temporary }));
   source.dispose();
   source = await bounded(DshClient.connect(cookie, temporary, sink, sessionId, clientModule, origin));
+  await bounded(awaitSmokeRoute(graph, source, { provider: provider.id, model: 'restart-smoke' }));
   await bounded(source.selectModel({ provider: provider.id, model: 'restart-smoke' }));
   reference = graph.sessions.retain(sessionId, { source: 'runtime-restart-smoke' });
   const binding = await bounded(reference.ready);

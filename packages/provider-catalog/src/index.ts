@@ -1,6 +1,8 @@
 /** Generic durable last-known-good catalog lifecycle for external Companion providers. */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
@@ -18,6 +20,14 @@ import type {
 import { CompanionProviderId as providerId } from './types.js'
 
 export { CompanionProviderId } from './types.js'
+
+/** Validate with DSH's credential rules; never echo a credential in an error. */
+export function requireProviderApiKey(raw: string, pkg: string, ref: string): string {
+  const checked = normalizeApiKey(raw)
+  if (checked.ok) return checked.value
+  const reason = checked.reason === 'empty' ? 'is blank' : 'contains characters no HTTP header can carry'
+  throw new LlmError(`${pkg}: the API key resolved from ${ref} ${reason}; set ${ref} to the raw key alone`, 'INVALID_CREDENTIAL')
+}
 export type {
   CompanionProviderCatalogRegistration,
   CompanionProviderCatalogRemoteSnapshot,

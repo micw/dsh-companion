@@ -1,21 +1,23 @@
 # Keyless upgrade data qualification
 
-Run from the Companion root with explicitly selected source trees:
+Compare patched DSH **0.2.2-rc.3** (old) and **0.3.0-rc.4** (target). From the Companion root in the isolated upgrade workspace, after dependencies and native artifacts are available:
 
 ```sh
-env -u NODE_OPTIONS \
-  DSH_COMPAT_OLD_SOURCE=/path/to/old-dsh \
-  DSH_COMPAT_TARGET_SOURCE=/path/to/target-dsh \
-  node --test tests/upgrade-data-compatibility.test.mjs
+isolated=$(mktemp -d) && env -i PATH="$PATH" HOME="$isolated" TMPDIR="$isolated" \
+  DSH_COMPAT_OLD_SOURCE=/absolute/path/to/old-patched-source \
+  DSH_COMPAT_TARGET_SOURCE=/absolute/path/to/new-patched-source \
+  node --test tests/upgrade-data-compatibility.test.mjs tests/credential-conflict-inventory.test.mjs
 ```
 
-Without both source paths, the test explicitly skips. The target's installed tsx dependency supplies esbuild; source aliases resolve through each tree's own TypeScript configuration, not old built libraries. No DSH app, model provider, profile, credential home, or live runtime is opened. Private synthetic evidence is retained under `~/.local/share/dsh-companion/upgrade-data-compatibility-*` (top-level directory 0700; credential/report fixture files 0600; attachment objects retain backend read-only modes).
+The compatibility test skips without both explicit paths; inventory tests need only the target. The target's installed tsx dependency supplies esbuild; source aliases resolve through each tree's own TypeScript configuration. No DSH app, model provider, real profile, credential home, or live runtime is opened. The command keeps only PATH, a disposable HOME and TMPDIR, and the two selectors. Private synthetic evidence remains under `$isolated` (top-level directory 0700; credential fixtures 0600; attachment objects retain backend read-only modes).
 
 ## Evidence and limits
 
-On old source d83f4ee587d48f9709ff8514c25ce91647aa5126 and the isolated 0.2.2-rc.3 source, ten compatibility checks passed: the outer qualification plus nine subtests. The two separate inventory tests also passed under Node 24.21.0. The actual credential providers select environment before stored on old, stored before environment on target; old rejects environment-shadowed writes while target permits them. Old rejects a foreign top-level YAML field while target accepts and preserves it through a synthetic edit.
+Both local credential providers prefer the stored value over a conflicting process value. Starting from a synthetic version-1 YAML file, old writes a credential, target resolves and replaces it, and old reopens it and unsets it to expose the environment fallback. An unrelated top-level field survives all three edits. The separate inventory tests cover conflict reporting; these checks do not imply a precedence change between these versions.
 
-The actual old V4 codec writes a baseline turn event that the target reader restores. The actual target Session.append and V4 codec emit job registration, job settlement, team mode and working-directory change envelopes. Each artifact restores with the target reader and is refused by the actual old V4 restoration function using the old generated event vocabulary. Bytes remain unchanged. Explicitly ignorable control envelopes restore on old. A single-event artifact uses a dense sequence coordinate to isolate each refusal.
+The old V4 codec writes a baseline turn that the target reader restores. For the later rc.3 patch series, target must also restore a synthetic interrupted turn, `agent/handover-checkpoint` and `agent/handover-admitted` receipt. The earlier series has neither event in its generated vocabulary, so those two events instead join the downgrade-refusal checks below. Both variants are detected from the old source, not a version string.
+
+The target's in-memory Session and V4 codec emit `action-cards/decision` and `workspace-root/change`. These are required, not ignorable. The generated vocabulary difference is checked so new types cannot go unnoticed. Each isolated dense artifact restores with the target reader and is refused by the actual old V4 restoration function. Bytes remain unchanged. Explicitly ignorable control envelopes restore on old.
 
 The actual old JSONL provider writes a disposable artifact; a recursive copy receives a torn tail. Target read serves only committed events without mutation, target write repairs and appends, and the old provider reopens the repaired artifact. The original remains byte-identical. Each required-event case additionally writes through the actual target JSONL provider, copies its artifact, then attempts old provider read and write/append: both refuse without changing bytes or inode.
 
@@ -25,7 +27,7 @@ This does not boot the producer plugins, exercise all recovery/compression paths
 
 ## Read-only credential conflict inventory
 
-`scripts/credential-conflict-inventory.mjs --config /absolute/private/config.json` is an explicit offline operator action, not an installer hook. Use Node 24.21.0 with `NODE_OPTIONS` unset. It has not been run against live credentials. Config, environment-definition JSON, credential YAML, and any named dotenv files must be regular, owner-owned files with no group/other permissions; symlinks are rejected. Input paths must be absolute. Capture stdout only into a private report.
+`scripts/credential-conflict-inventory.mjs --config /absolute/private/config.json` is an explicit offline operator action, not an installer hook. Use Node 24.22.3 with `NODE_OPTIONS` unset. It has not been run against live credentials. Config, environment-definition JSON, credential YAML, and any named dotenv files must be regular, owner-owned files with no group/other permissions; symlinks are rejected. Input paths must be absolute. Capture stdout only into a private report.
 
 Example config (all paths are operator-supplied, with no automatic home/profile discovery):
 
@@ -57,7 +59,7 @@ Synthetic CLI tests exercise source ordering, empty-project masking, explicit de
 ## Rollout conflict policy
 
 1. Keep all writers stopped and snapshot the complete authoritative home before candidate activation. A prior executable alone is not rollback. Once any target-required event exists, restore the matching complete snapshot before using old code; never strip events or label required events ignorable.
-2. Before rollout, separately approve a private, local conflict inventory. Enumerate reference names and source-presence flags only, across inherited process environment, configured launch/user environment layers, and managed stored refs. Do not print values, masked previews, hashes, lengths, or full credential documents. The opt-in inventory CLI below implements this without inspecting real credentials during qualification.
+2. Before rollout, separately approve a private, local conflict inventory. Enumerate reference names and source-presence flags only, across inherited process environment, configured launch/user environment layers, and managed stored refs. Do not print values, masked previews, hashes, lengths, or full credential documents. The opt-in inventory CLI above implements this without inspecting real credentials during qualification.
 3. A reference present in both environment and store is a semantic conflict even if values might match. Block unattended activation until each conflict has an explicit owner decision: prefer the stored credential, or deliberately remove/replace the stale stored entry using an approved credential-owner operation so environment fallback remains effective. Do not silently rewrite credentials during installation.
 4. Record names, decisions and completion state only in a private rollout report. Recheck presence after quiescence and before activation. Coordinate desktop, remote extension hosts, source/F5, connector/PWA and import tools so an old writer cannot reopen upgraded data.
-5. Foreign top-level fields accepted by target may make the credential document unreadable to old. Preserve the pre-upgrade complete snapshot; do not assume a version-1 credential document is downgrade-compatible. Any credential migration is separately authorized and must never be inferred from these synthetic fixtures.
+5. Both versions preserve the tested foreign field, but that is not a guarantee for every document. Preserve the pre-upgrade complete snapshot; do not assume a version-1 credential document is downgrade-compatible. Any credential migration is separately authorized and must never be inferred from these synthetic fixtures.

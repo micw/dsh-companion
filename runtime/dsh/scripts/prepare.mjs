@@ -85,7 +85,11 @@ async function capture(command, args) {
   const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'inherit'] });
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => { output += chunk; });
-  const code = await exitCode(child);
+  // The child may exit before its last stdout chunk reaches the pipe consumer.
+  const code = await new Promise((resolveClose, reject) => {
+    child.once('error', reject);
+    child.once('close', resolveClose);
+  });
   if (code !== 0) throw new Error(`${command} exited with status ${String(code)}`);
   return output.trim();
 }

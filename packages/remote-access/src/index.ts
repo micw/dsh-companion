@@ -5,7 +5,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-config-editor'
 import type {} from '@deepseek-ai/dsh-settings'
-import type {} from '@deepseek-ai/dsh-client-connection'
+import type { WebEntryUrl } from '@deepseek-ai/dsh-host-webserver'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
@@ -21,7 +21,7 @@ const schema = z.object({ gatewayUrl: z.string().default('').volatile(), display
 declare module '@deepseek-ai/cordis' { interface Context { companionRemoteAccess: CompanionRemoteAccess } }
 
 export class CompanionRemoteAccess extends TypertRemoteService {
-  static inject = ['credentials', 'configEditor', 'connection']
+  static inject = ['credentials', 'configEditor', 'webServer']
   static Config = schema
   declare readonly ctx: Context
   private manager!: AccessManager
@@ -61,6 +61,7 @@ export class CompanionRemoteAccess extends TypertRemoteService {
   }
   @Remote('manage')
   async manage(input: RemoteCommand, signal: AbortSignal): Promise<RemoteSnapshot> {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Remote access requires an owner')
     try { return await this.manager.manage(input, signal) }
     catch (error) {
       if (error instanceof CredentialRestoreFailure) throw new CredentialRestoreFailure()
@@ -79,6 +80,18 @@ export class CompanionRemoteAccess extends TypertRemoteService {
       const controller = new AbortController(); this.cancellation = controller
       void this.connect(generation, controller.signal).catch(() => { if (generation === this.generation && !this.disposed) this.manager.state = 'error' })
     }).catch(() => { this.manager.state = 'error' })
+  }
+  private launchUrl(origin: URL): string {
+    const server = this.ctx.webServer
+    if (server.getOrigin() !== origin.origin) throw new Error('Local runtime origin mismatch')
+    const entries: WebEntryUrl[] = []
+    this.ctx.emit(server, 'webserver/entry-url', origin.href, entries)
+    const candidates = entries.map(entry => URL.parse(entry.url)).filter(url =>
+      url?.origin === origin.origin && url.pathname === '/' && !url.username && !url.password && !url.hash
+      && url.searchParams.size === 1 && url.searchParams.get('token')?.trim())
+    const [launch] = candidates
+    if (!launch || candidates.length !== 1) throw new Error('Local bootstrap unavailable')
+    return launch.href
   }
   private async bootstrap(launchUrl: string, origin: string, signal: AbortSignal): Promise<string> {
     return new Promise<string>((resolve, reject) => {
@@ -105,7 +118,8 @@ export class CompanionRemoteAccess extends TypertRemoteService {
       try {
         const token = (await this.ctx.credentials.resolve(credentialRef(TOKEN_REFERENCE)))?.value
         if (!token) { this.manager.state = 'error'; return }
-        const launchUrl = this.ctx.connection.authenticatedUrl(origin.origin)
+        if (signal.aborted || generation !== this.generation) return
+        const launchUrl = this.launchUrl(origin)
         const cookie = await this.bootstrap(launchUrl, origin.origin, signal)
         if (signal.aborted || generation !== this.generation) return
         this.connector = startConnector(connectorConfig({ ...config, token, name: config.displayName || hostname().slice(0, 120) }),

@@ -6,7 +6,7 @@ The project is an early proof of concept. It provides a restorable native chat e
 
 ## Development
 
-Requirements: Node.js 24.9 or newer, pnpm 11.28.5, and the pinned DSH development checkout at `../deepseek-harness`. This monorepo contains the extension, shared Companion plugins, and optional OpenRouter, Claude Wrapper Advanced, and Codex Wrapper Advanced provider packages under `packages/providers/`. DSH and the independently operated wrapper services remain external.
+Requirements: Node.js 24.22.3 (24.x) or 26.13.1+, pnpm 11.28.5, and the [pinned, patched DSH development checkout](runtime/dsh/BUILD.md) at `../deepseek-harness`. This monorepo contains the extension, shared Companion plugins, and optional OpenRouter, Claude Wrapper Advanced, and Codex Wrapper Advanced provider packages under `packages/providers/`. DSH and the independently operated wrapper services remain external.
 
 ```bash
 pnpm install

@@ -41,7 +41,11 @@ test('source and unknown targets and nonaccepted removals are rejected', () => {
   assert.throws(() => assertForkChild(list, 'source', 'source', source, child, 1));
   assert.throws(() => assertForkChild(list, 'source', 'unknown', source, child, 1));
   assert.throws(() => assertForkChild(list, 'other', 'child', source, child, 1));
-  assert.throws(() => assertForkChild({ byId: { source: {}, child: { origin: 'subagent' } } }, 'source', 'child', source, child, 1));
+  for (const origin of ['subagent', 'side', 'rewind', 'future']) {
+    assert.throws(() => assertForkChild({ byId: { source: {}, child: { origin, parentId: 'source' } } },
+      'source', 'child', source, child, 1), /does not belong/);
+  }
+  assertForkChild({ byId: { source: { origin: 'rewind' }, child: {} } }, 'source', 'child', source, child, 1);
   assert.throws(() => assertForkChild({ byId: { source: {}, child: { parentId: 'foreign' } } }, 'source', 'child', source, child, 1));
   assert.throws(() => assertForkChild(list, 'source', 'child', source, { entries: [event(0, 'user/message', { text: 'foreign' }), ...child.entries.slice(1)] }, 1), /does not match/);
   assert.throws(() => assertForkChild(list, 'source', 'child', { entries: source.entries.slice(1) }, child, 1), /incomplete/);

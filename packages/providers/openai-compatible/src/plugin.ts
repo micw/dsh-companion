@@ -10,7 +10,6 @@ import type {} from '@deepseek-ai/dsh-config-editor'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import {
-  assertUsableApiKey,
   LlmError,
   LlmProviderFamilyId,
   LlmProviderInstanceId,
@@ -31,7 +30,7 @@ import type {
   CompanionProviderCatalogSource,
   CompanionProviderId as CompanionProviderRouteId,
 } from '@dsh-companion/provider-catalog'
-import { CompanionProviderId } from '@dsh-companion/provider-catalog'
+import { CompanionProviderId, requireProviderApiKey } from '@dsh-companion/provider-catalog'
 import { OpenAICompatibleAdapter } from './adapter.js'
 import {
   OPENAI_COMPATIBLE_PROVIDER,
@@ -76,9 +75,13 @@ export interface OpenAICompatibleInstanceConfig {
   imageOffloadCountQuantum?: number
   /** Aggregate base64 image payload bound passed to PiAiAdapter. */
   maxRequestImageBytes?: number
+  /** Fixed divisor used to share the aggregate base64 budget. */
+  requestImageBudgetCount?: number
+  /** Optional per-image width and height ceiling. */
+  requestImageMaxDimension?: number
   /** Per-image pixel budget passed to PiAiAdapter. */
   requestImagePixelBudget?: number
-  /** Per-image encoded-byte target passed to PiAiAdapter. */
+  /** Per-image encoded-byte cap passed to PiAiAdapter. */
   requestImageMaxBytes?: number
 }
 
@@ -105,6 +108,8 @@ function instanceConfig(allowModelOverrides: boolean): z<OpenAICompatibleInstanc
   maxRequestImages: z.number().step(1).min(1).default(50),
   imageOffloadCountQuantum: z.number().step(1).min(1),
   maxRequestImageBytes: z.number().step(1).min(1).default(20 * 1024 * 1024),
+  requestImageBudgetCount: z.number().step(1).min(1).default(20),
+  requestImageMaxDimension: z.number().step(1).min(1),
   requestImagePixelBudget: z.number().step(1).min(1).default(2048 * 2048),
   requestImageMaxBytes: z.number().step(1).min(1).default(1024 * 1024),
   })
@@ -137,6 +142,8 @@ interface ResolvedInstanceConfig {
   readonly maxRequestImages: number
   readonly imageOffloadCountQuantum: number
   readonly maxRequestImageBytes: number
+  readonly requestImageBudgetCount: number
+  readonly requestImageMaxDimension?: number
   readonly requestImagePixelBudget: number
   readonly requestImageMaxBytes: number
 }
@@ -316,7 +323,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
         throw new LlmError(`OpenAICompatible has no credential for ${this.config.apiKeyEnv}`, 'MISSING_CREDENTIAL')
       }
       if (profile.credentialRequired && credential === undefined) throw new LlmError('API key is required', 'MISSING_CREDENTIAL')
-      const apiKey = credential === undefined ? '' : assertUsableApiKey(credential.value, 'provider-openai-compatible', this.config.apiKeyEnv!)
+      const apiKey = credential === undefined ? '' : requireProviderApiKey(credential.value, 'provider-openai-compatible', this.config.apiKeyEnv!)
       return {
         apiKey,
         client: createClient({ baseURL: this.config.baseURL, apiKey, models: this.config.models }),
@@ -396,7 +403,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
     let stagedRef: CredentialRef | undefined
     let apiKey = ''
     if (save.draft.credential?.kind === 'replace') {
-      apiKey = assertUsableApiKey(save.draft.credential.value, 'provider-openai-compatible', 'submitted credential')
+      apiKey = requireProviderApiKey(save.draft.credential.value, 'provider-openai-compatible', 'submitted credential')
       const generation = randomUUID().replaceAll('-', '_')
       stagedRef = credentialRef(`${credentialPrefix}${id.replace(/[^A-Za-z0-9]/gu, '_')}_${generation}`)
       nextRef = stagedRef
@@ -405,7 +412,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
       if (nextRef !== undefined) {
         const resolved = await ctx.credentials.resolve(nextRef)
         if (resolved === undefined) throw new LlmError('Credential is not configured', 'MISSING_CREDENTIAL')
-        apiKey = assertUsableApiKey(resolved.value, 'provider-openai-compatible', nextRef)
+        apiKey = requireProviderApiKey(resolved.value, 'provider-openai-compatible', nextRef)
       }
     }
     if (profile.credentialRequired && apiKey === '') throw new LlmError('API key is required', 'MISSING_CREDENTIAL')
@@ -474,7 +481,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
   function decodeDraft(value: Readonly<Record<string, unknown>>): OpenAICompatibleInstanceConfig {
     const allowed = new Set([
       'baseURL', 'protocol', ...(allowModelOverrides ? ['models'] : []), 'retryPolicy', 'streamIdleTimeoutMs', 'maxRequestImages', 'imageOffloadCountQuantum', 'maxRequestImageBytes',
-      'requestImagePixelBudget', 'requestImageMaxBytes', 'catalogTtlMs',
+      'requestImageBudgetCount', 'requestImageMaxDimension', 'requestImagePixelBudget', 'requestImageMaxBytes', 'catalogTtlMs',
     ])
     for (const key of Object.keys(value)) {
       if (!allowed.has(key)) throw new LlmError(`OpenAI-compatible config field "${key}" is not editable`, 'INVALID_CONFIG')
@@ -515,6 +522,8 @@ export function createProfilePlugin(profile: ProfileSpec) {
       maxRequestImages: config.maxRequestImages,
       imageOffloadCountQuantum: config.imageOffloadCountQuantum,
       maxRequestImageBytes: config.maxRequestImageBytes,
+      requestImageBudgetCount: config.requestImageBudgetCount,
+      ...config.requestImageMaxDimension === undefined ? {} : { requestImageMaxDimension: config.requestImageMaxDimension },
       requestImagePixelBudget: config.requestImagePixelBudget,
       requestImageMaxBytes: config.requestImageMaxBytes,
     }
@@ -577,7 +586,7 @@ export function createProfilePlugin(profile: ProfileSpec) {
   }
 
   function resolveInstance(id: string, config: VolatileSnapshot<OpenAICompatibleInstanceConfig>): ResolvedInstanceConfig {
-    const allowed = new Set(['displayName','enabled','provider','baseURL','apiKeyEnv','protocol','models','retryPolicy','catalogTtlMs','streamIdleTimeoutMs','maxRequestImages', 'imageOffloadCountQuantum', 'maxRequestImages','imageOffloadCountQuantum','maxRequestImageBytes','requestImagePixelBudget','requestImageMaxBytes'])
+    const allowed = new Set(['displayName','enabled','provider','baseURL','apiKeyEnv','protocol','models','retryPolicy','catalogTtlMs','streamIdleTimeoutMs','maxRequestImages','imageOffloadCountQuantum','maxRequestImageBytes','requestImageBudgetCount','requestImageMaxDimension','requestImagePixelBudget','requestImageMaxBytes'])
     if (Object.keys(config).some(key => !allowed.has(key))) throw new LlmError('Unknown endpoint instance field', 'INVALID_CONFIG')
     if (config.provider !== undefined && typeof config.provider !== 'string') throw new LlmError('Invalid route identity', 'INVALID_CONFIG')
     if (id.length === 0) throw new LlmError('OpenAI-compatible instance id must be non-empty', 'INVALID_CONFIG')
@@ -601,6 +610,11 @@ export function createProfilePlugin(profile: ProfileSpec) {
     const maxRequestImages = positive(config.maxRequestImages, 50, 'maxRequestImages')
     const imageOffloadCountQuantum = positive(config.imageOffloadCountQuantum, Math.min(10, maxRequestImages), 'imageOffloadCountQuantum')
     if (imageOffloadCountQuantum > maxRequestImages) throw new LlmError('imageOffloadCountQuantum must not exceed maxRequestImages', 'INVALID_CONFIG')
+    const maxRequestImageBytes = positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes')
+    const requestImageBudgetCount = positive(config.requestImageBudgetCount, 20, 'requestImageBudgetCount')
+    if (requestImageBudgetCount > Math.floor(maxRequestImageBytes / 4)) {
+      throw new LlmError('maxRequestImageBytes must allow four base64 bytes per requestImageBudgetCount', 'INVALID_CONFIG')
+    }
     return {
       displayName,
       enabled: config.enabled ?? false,
@@ -614,7 +628,11 @@ export function createProfilePlugin(profile: ProfileSpec) {
       streamIdleTimeoutMs: positive(config.streamIdleTimeoutMs, 300_000, 'streamIdleTimeoutMs'),
       maxRequestImages,
       imageOffloadCountQuantum,
-      maxRequestImageBytes: positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes'),
+      maxRequestImageBytes,
+      requestImageBudgetCount,
+      ...config.requestImageMaxDimension === undefined ? {} : {
+        requestImageMaxDimension: positive(config.requestImageMaxDimension, 1, 'requestImageMaxDimension'),
+      },
       requestImagePixelBudget: positive(config.requestImagePixelBudget, 2048 * 2048, 'requestImagePixelBudget'),
       requestImageMaxBytes: positive(config.requestImageMaxBytes, 1024 * 1024, 'requestImageMaxBytes'),
     }

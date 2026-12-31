@@ -20,7 +20,7 @@ vm.runInNewContext(ts.transpileModule(source.slice(source.indexOf('function edit
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText, sandbox);
 const vscodeHtml = sandbox.render({ cspSource: "'self'", asWebviewUri: uri => ({ toString: () => `/vscode/${uri}` }) },
-  'transcript-state.js', 'scroll-diagnostics.js', 'performance-diagnostics.js', 'mermaid-bundle.js', 'main.js', 'style.css', 'chat-ui.js', 'chat-ui.css');
+  'transcript-state.js', 'scroll-diagnostics.js', 'mermaid-bundle.js', 'main.js', 'style.css', 'chat-ui.js', 'chat-ui.css');
 // Bundle the real private ChatView entry in memory; no production exports or public artifacts.
 const fixture = await esbuild.build({ stdin: { contents: `
   import { ChatView } from './apps/pwa/src/view.ts';
@@ -32,7 +32,7 @@ const fixture = await esbuild.build({ stdin: { contents: `
     getViewState: () => view.viewingState, setViewState: value => { view.viewingState = value; } };
 `, resolveDir: process.cwd(), sourcefile: 'process-disclosure-fixture.ts', loader: 'ts' },
   bundle: true, platform: 'browser', format: 'iife', write: false, logLevel: 'silent' });
-const allowed = new Set(['main.js', 'style.css', 'transcript-state.js', 'scroll-diagnostics.js', 'performance-diagnostics.js', 'mermaid-bundle.js', 'chat-ui.js', 'chat-ui.css']);
+const allowed = new Set(['main.js', 'style.css', 'transcript-state.js', 'scroll-diagnostics.js', 'mermaid-bundle.js', 'chat-ui.js', 'chat-ui.css']);
 const serverErrors = [];
 const server = createServer((req, res) => { void (async () => {
   const path = new URL(req.url, 'http://localhost').pathname;

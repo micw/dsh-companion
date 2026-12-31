@@ -64,7 +64,7 @@ test('workflow preserves read-only checks, exact action pins and separate gated 
 test('container copies only built gateway/PWA and has pinned unprivileged runtime', async () => {
   const dockerfile = await readFile(new URL('../../apps/gateway/Dockerfile', import.meta.url), 'utf8');
   const ignore = await readFile(new URL('../../apps/gateway/Dockerfile.dockerignore', import.meta.url), 'utf8');
-  assert.match(dockerfile, /FROM node:24\.21\.0-bookworm-slim@sha256:[a-f0-9]{64}/);
+  assert.match(dockerfile, /FROM node:24\.22\.3-bookworm-slim@sha256:[a-f0-9]{64}/);
   assert.match(dockerfile, /USER node/);
   assert.equal((dockerfile.match(/^COPY /gm) ?? []).length, 2);
   assert.match(dockerfile, /CMD \["node", "\/app\/server\.mjs"\]/);

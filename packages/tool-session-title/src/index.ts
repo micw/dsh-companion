@@ -36,7 +36,7 @@ export function apply(ctx: Context): void {
     text: ({ agent }) => {
       if (agent === undefined || ctx.agents.get(agent.id) !== agent || agent.session.header.origin === 'subagent') return ''
       const title = ctx.sessionTitle.get(agent.session)
-      const fork = agent.session.header.isSeeded && agent.session.header.origin !== 'subagent'
+      const fork = agent.session.header.isSeeded && agent.session.header.origin === undefined
       const childTitle = title?.source.kind === 'user' && agent.session.isOwnSeq(title.eventSeq)
         || title?.source.kind === 'provider' && title.source.provider === TITLE_PROVIDER_ID
           && title.messageSeqs.some(seq => agent.session.isOwnSeq(seq))

@@ -1,5 +1,7 @@
 # Turn Cost Snapshots and Model Status Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 Some providers expose one cumulative cost only after several model calls in the same logical Turn. DSH also had no provider-neutral way to retain transient reasoning-token progress without inserting provider text into model-visible history. Call-only accounting would misattribute deferred tool-loop costs, while persisting an unknown raw stream chunk would make predecessor assembly fail.

@@ -4,7 +4,41 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boot } from '@deepseek-ai/dsh-app-boot'
+import CompanionRemoteAccess from '../lib/index.js'
 const signal = () => new AbortController().signal
+
+test('management rejects missing and non-owner invocations before touching credentials', async () => {
+  for (const invocation of [undefined, { peer: { principal: { kind: 'guest' } } }]) {
+    const service = { ctx: { invocation }, manager: { manage: () => assert.fail('manager reached') } }
+    await assert.rejects(CompanionRemoteAccess.prototype.manage.call(service, { kind: 'load' }, signal()), /requires an owner/)
+  }
+})
+
+test('launch URL is scoped to the bound server and one unambiguous local Token entry', () => {
+  const origin = new URL('http://127.0.0.1:3080/')
+  const webServer = { getOrigin: () => origin.origin }
+  const select = (...urls) => CompanionRemoteAccess.prototype.launchUrl.call({ ctx: {
+    webServer,
+    emit(subject, event, base, entries) {
+      assert.equal(subject, webServer)
+      assert.equal(event, 'webserver/entry-url')
+      assert.equal(base, origin.href)
+      entries.push(...urls.map(url => ({ label: 'dsh web', open: true, url })))
+    },
+  } }, origin)
+  const valid = `${origin}?token=fixture`
+  const invalid = [
+    'not a URL', 'https://other.invalid/?token=test', 'http://127.0.0.1:3081/?token=test',
+    'http://user@127.0.0.1:3080/?token=test', `${origin}connect?token=test`, `${valid}#fragment`,
+    `${origin}?login=qr`, `${origin}?token=`, `${origin}?token=%20`, `${valid}&token=second`, `${valid}&extra=1`,
+  ]
+  assert.equal(select(...invalid, valid), valid)
+  assert.throws(() => select(), /bootstrap unavailable/)
+  assert.throws(() => select(...invalid), /bootstrap unavailable/)
+  assert.throws(() => select(valid, `${origin}?token=second`), /bootstrap unavailable/)
+  webServer.getOrigin = () => 'http://127.0.0.1:3081'
+  assert.throws(() => select(valid), /origin mismatch/)
+})
 
 test('Loader uses its own volatile config fiber and preserves secrets across failed writes', async t => {
  const dir = await mkdtemp(join(tmpdir(), 'companion-remote-'))
@@ -19,7 +53,8 @@ test('Loader uses its own volatile config fiber and preserves secrets across fai
    set:async(ref,value)=>{keys.set(ref,value);ctx.emit('credentials/reference-updated',ref)},
    unset:async ref=>{keys.delete(ref);ctx.emit('credentials/reference-updated',ref)},
   })
-  ctx.provide('connection',{authenticatedUrl:()=>{authCalls++;throw Error('No live connection permitted')}})
+  ctx.provide('invocation',{peer:{principal:{kind:'owner'}}})
+  ctx.provide('webServer',{getOrigin:()=>{authCalls++;throw Error('No live connection permitted')}})
   ctx.provide('configEditor',{edit:async(entry,change)=>{
    const next=change(structuredClone(entry.options.config??{}),{})
    if(rejectWrite)throw Error('Private disk failure')

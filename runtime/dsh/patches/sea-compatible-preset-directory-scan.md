@@ -1,5 +1,7 @@
 # SEA-Compatible Preset Directory Scan Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 The pinned DSH Linux single executable boots after its dependency closure is complete, but creating a Session fails while discovering packaged presets. The SEA virtual filesystem returns directory entries without callable `Dirent` methods, so `child.isDirectory()` throws before DSH can compose an Agent preset.

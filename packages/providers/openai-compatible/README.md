@@ -43,7 +43,7 @@ Credential replacement writes a new staged reference only after a successful tes
 
 Catalog refresh uses Companion's shared catalog owner and last-known-good policy. Source identities hash endpoint and credential; changing settings or credentials advances the runtime epoch, withdraws old sources, and refuses stale generations. A prepared call pins its model, endpoint, protocol, key, and request bounds. Routes remain stable through renames; deleted instance identities are retired. Model policy is checked using route, model, and `openai-compatible` family before provider I/O.
 
-Optional request bounds match the public DSH adapter: `streamIdleTimeoutMs` (300000), `maxRequestImageBytes` (20971520), `requestImagePixelBudget` (4194304), and `requestImageMaxBytes` (1048576), all positive safe integers. `retryPolicy` uses DSH's canonical retry policy and validates the original mode before detaching volatile state.
+Optional request bounds match the public DSH adapter: `streamIdleTimeoutMs` (300000), `maxRequestImages` (50), `imageOffloadCountQuantum` (10 or the image count limit, whichever is lower), `maxRequestImageBytes` (20971520), `requestImageBudgetCount` (20), `requestImagePixelBudget` (4194304), `requestImageMaxDimension` (model default), and `requestImageMaxBytes` (1048576), all positive safe integers. DSH caps each image at the smaller of `requestImageMaxBytes` and its share of the aggregate base64 budget, which must allow at least four bytes per budget slot. `retryPolicy` uses DSH's canonical retry policy and validates the original mode before detaching volatile state.
 
 ## Usage and limitations
 

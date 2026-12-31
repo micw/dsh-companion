@@ -547,6 +547,16 @@ test('authenticated identical runtime in another store adopts local active and r
   assert.ok(await stat(f.running));
 });
 
+test('cross-store attachment to a verified ready owner preserves active and rollback records during pending handover', async t => {
+  const f = await adoptionFixture(t);
+  await mkdir(join(f.owner, 'handover', '2ad38eed-6ee7-4924-82c8-d133abbfd71f'), { recursive: true, mode: 0o700 });
+  const control = await f.activate();
+  assert.ok(control instanceof RuntimeControl);
+  control.dispose();
+  assert.equal(f.stops(), 0);
+  assert.deepEqual(await Promise.all([f.activeFile, f.rollbackFile].map(path => readFile(path, 'utf8'))), f.before);
+});
+
 for (const failure of ['artifact collision', 'header collision', 'missing manifest', 'invalid manifest', 'missing client']) {
   test(`cross-store adoption fails closed for ${failure}`, async t => {
     const f = await adoptionFixture(t, { missingClient: failure === 'missing client' });

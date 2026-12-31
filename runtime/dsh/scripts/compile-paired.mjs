@@ -44,6 +44,13 @@ export async function preparePairedCompanion(prepared, companionRoot, environmen
       fixture.compilerOptions.paths = { ...vscode.compilerOptions?.paths };
       for (const [name, [path, manifest]] of targets) {
         if (typeof manifest.types === 'string') fixture.compilerOptions.paths[name] = [resolve(path, '..', manifest.types)];
+        // Generated Remote declarations can reference typed public subpaths of
+        // sibling packages (e.g. dsh-session/types) not installed at the root.
+        for (const [subpath, entry] of Object.entries(manifest.exports ?? {})) {
+          if (subpath.startsWith('./') && !subpath.includes('*') && typeof entry?.types === 'string') {
+            fixture.compilerOptions.paths[`${name}/${subpath.slice(2)}`] = [resolve(path, '..', entry.types)];
+          }
+        }
       }
       fixture.include = fixture.include.filter(path => !path.endsWith('typert-protocol.d.ts'));
       await writeFile(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`);

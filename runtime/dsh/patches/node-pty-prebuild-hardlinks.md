@@ -2,7 +2,7 @@
 
 ## Requirement
 
-The pinned DSH 0.2.2-rc.3 executable build copies the target `node-pty` prebuild into its staged closure. pnpm can install both files as hard links to the same store entry. Node's recursive copy rejects that pair with `ERR_FS_CP_EINVAL`, as observed in the [v1.1.0 release build](https://github.com/micw/dsh-companion/actions/runs/46374642435).
+The pinned DSH 0.3.0-rc.4 executable build still copies the target `node-pty` prebuild into its staged closure. pnpm can install both files as hard links to the same store entry. Node's recursive copy rejects that pair with `ERR_FS_CP_EINVAL`, as originally observed in the [v1.1.0 release build](https://github.com/micw/dsh-companion/actions/runs/46374642435) on DSH 0.2.2-rc.3.
 
 ## Scope
 

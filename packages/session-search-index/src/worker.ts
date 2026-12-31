@@ -12,7 +12,7 @@ let revision = 0;
 db.exec([
   'PRAGMA journal_mode = DELETE;',
   'PRAGMA temp_store = MEMORY;',
-  'CREATE TABLE sessions (id TEXT PRIMARY KEY, header TEXT NOT NULL, cwd TEXT, parent TEXT,',
+  'CREATE TABLE sessions (id TEXT PRIMARY KEY, header TEXT NOT NULL, cwd TEXT, parent TEXT, origin TEXT,',
   '  created_at REAL NOT NULL, live INTEGER NOT NULL, persisted INTEGER NOT NULL, outline_revision INTEGER NOT NULL, inherited_through INTEGER) STRICT;',
   'CREATE TABLE documents (rowid INTEGER PRIMARY KEY, session_id TEXT NOT NULL, seq INTEGER NOT NULL,',
   '  time REAL NOT NULL, type TEXT NOT NULL, surface TEXT NOT NULL) STRICT;',
@@ -28,7 +28,7 @@ const eraseOutline = db.prepare('DELETE FROM outline WHERE session_id = ?');
 const addOutline = db.prepare('INSERT INTO outline VALUES (?, ?, ?, ?, ?, ?)');
 const outlineSession = db.prepare('SELECT header, outline_revision, inherited_through FROM sessions WHERE id = ?');
 const outlinePage = db.prepare('SELECT position, seq, ordinal, depth, text FROM outline WHERE session_id = ? AND position > ? ORDER BY position LIMIT ?');
-const addSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+const addSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 const addDocument = db.prepare('INSERT INTO documents(session_id, seq, time, type, surface) VALUES (?, ?, ?, ?, ?)');
 const addTerms = db.prepare('INSERT INTO terms(rowid, text) VALUES (?, ?)');
 const readHeader = db.prepare('SELECT header FROM sessions WHERE id = ?');
@@ -46,7 +46,7 @@ function write(updates) {
       if (!snapshot) continue;
       const { header, cwd, parent, createdAt, live, persisted, documents, outline = [] } = snapshot;
       const fork = outline.findLast(row => row.kind === 'fork');
-      addSession.run(sessionId, JSON.stringify(header), cwd, parent, createdAt, +live, +persisted, revision + 1, fork ? fork.seq - 1 : null);
+      addSession.run(sessionId, JSON.stringify(header), cwd, parent, snapshot.origin ?? null, createdAt, +live, +persisted, revision + 1, fork ? fork.seq - 1 : null);
       outline.forEach((row, position) => {
         if (row.kind === 'heading') addOutline.run(sessionId, position, row.seq, row.ordinal, row.depth, row.text);
         else addOutline.run(sessionId, position, row.seq, null, null, null);
@@ -112,6 +112,7 @@ function search(request) {
       case 'id': values('s.id', filter.values); break;
       case 'cwd': values('s.cwd', filter.values); break;
       case 'parent': values('s.parent', filter.values); break;
+      case 'origin': values('s.origin', filter.values); break;
       case 'created-at': range('s.created_at', filter); break;
       case 'availability': conditions.push('(' + (filter.values.map(value => {
         if (value === 'live') return 's.live = 1';

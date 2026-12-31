@@ -32,17 +32,17 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-attachment": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-config-editor": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-credentials": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-llm-pi-ai": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-settings": "0.2.2-rc.3"
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-config-editor": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.4"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "link:../../../../deepseek-harness/vendor/schemastery",
-    "@earendil-works/pi-ai": "1.3.0",
+    "@earendil-works/pi-ai": "1.9.0",
     "@dsh-companion/provider-openrouter": "workspace:*",
     "@dsh-companion/model-policy": "workspace:*",
     "@dsh-companion/provider-catalog": "workspace:*"
@@ -62,7 +62,7 @@
     "typescript": "~6.0.3"
   },
   "engines": {
-    "node": ">=24.9.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "packageManager": "pnpm@11.28.5"
 }

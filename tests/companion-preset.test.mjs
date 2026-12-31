@@ -22,7 +22,7 @@ test('the Companion preset makes every divergence from the pinned DSH standard e
     'show', `${manifest.upstream.commit}:packages/bundle/web-app/presets/standard.patch.yml`,
   ], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
   const companion = await readFile(presetUrl, 'utf8');
-  const omittedStandardIds = new Set(['tool-subagent-fork', 'tool-ask-user', 'tool-schedule', 'tool-office', 'tool-plugin-market']);
+  const omittedStandardIds = new Set(['tool-subagent-fork', 'tool-ask-user', 'tool-schedule', 'tool-document', 'tool-cordis', 'tool-plugin-market']);
   const companionOnlyIds = new Set(['tool-session-title', 'tool-session-research', 'tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph']);
   const standardIds = rowIds(standard)
     .filter(id => !omittedStandardIds.has(id))
@@ -61,6 +61,9 @@ test('the Companion bundle selects its declarative preset and dedicated provider
   ]);
   assert.match(patch, /- id: agent-preset-registry\n\s+config:\n\s+default: dsh-companion/u);
   assert.match(patch, /fallbacks:\n\s+standard: dsh-companion/u);
+  for (const id of ['remote-connection', 'ui-cua', 'cua-runtime', 'tool-session-control']) {
+    assert.ok(patch.includes(`- id: ${id}\n  disabled: true`));
+  }
   assert.match(patch, /- id: llm-deepseek\n\s+disabled: true/u);
   assert.match(patch, /- id: llm-pi-ai\n\s+disabled: true/u);
   assert.match(patch, /- id: session-query-sqlite\n\s+disabled: true/u);

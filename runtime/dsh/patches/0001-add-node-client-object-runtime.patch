@@ -1,5 +1,6 @@
 diff --git a/packages/api/client-runtime/README.i18n.yaml b/packages/api/client-runtime/README.i18n.yaml
 new file mode 100644
+index 0000000000..8759cabc78
 --- /dev/null
 +++ b/packages/api/client-runtime/README.i18n.yaml
 @@ -0,0 +1,31 @@
@@ -36,6 +37,7 @@ new file mode 100644
 +  zh: 56b4248325f0e783
 diff --git a/packages/api/client-runtime/README.md b/packages/api/client-runtime/README.md
 new file mode 100644
+index 0000000000..bc0027fdba
 --- /dev/null
 +++ b/packages/api/client-runtime/README.md
 @@ -0,0 +1,42 @@
@@ -83,6 +85,7 @@ new file mode 100644
 +- The runtime has no Node file-upload body carrier.
 diff --git a/packages/api/client-runtime/README.zh.md b/packages/api/client-runtime/README.zh.md
 new file mode 100644
+index 0000000000..ca3425f2c9
 --- /dev/null
 +++ b/packages/api/client-runtime/README.zh.md
 @@ -0,0 +1,46 @@
@@ -134,13 +137,14 @@ new file mode 100644
 +- runtime 没有 Node 文件上传 body 载体。
 diff --git a/packages/api/client-runtime/package.json b/packages/api/client-runtime/package.json
 new file mode 100644
+index 0000000000..3281702e53
 --- /dev/null
 +++ b/packages/api/client-runtime/package.json
 @@ -0,0 +1,53 @@
 +{
 +  "name": "@deepseek-ai/dsh-api-client-runtime",
 +  "description": "React-free DSH Web Client object graph for non-browser product shells",
-+  "version": "0.2.2-rc.3",
++  "version": "0.3.0-rc.4",
 +  "publishConfig": {
 +    "access": "public"
 +  },
@@ -192,6 +196,7 @@ new file mode 100644
 +}
 diff --git a/packages/api/client-runtime/src/index.ts b/packages/api/client-runtime/src/index.ts
 new file mode 100644
+index 0000000000..d6cda8cfce
 --- /dev/null
 +++ b/packages/api/client-runtime/src/index.ts
 @@ -0,0 +1,178 @@
@@ -375,6 +380,7 @@ new file mode 100644
 +}
 diff --git a/packages/api/client-runtime/tests/node-graph.client.spec.ts b/packages/api/client-runtime/tests/node-graph.client.spec.ts
 new file mode 100644
+index 0000000000..3bdcbf7b23
 --- /dev/null
 +++ b/packages/api/client-runtime/tests/node-graph.client.spec.ts
 @@ -0,0 +1,91 @@
@@ -471,6 +477,7 @@ new file mode 100644
 +})
 diff --git a/packages/api/client-runtime/tsconfig.json b/packages/api/client-runtime/tsconfig.json
 new file mode 100644
+index 0000000000..73a2065ad0
 --- /dev/null
 +++ b/packages/api/client-runtime/tsconfig.json
 @@ -0,0 +1,33 @@
@@ -509,6 +516,7 @@ new file mode 100644
 +}
 diff --git a/packages/api/client-runtime/tsdown.config.ts b/packages/api/client-runtime/tsdown.config.ts
 new file mode 100644
+index 0000000000..66a83aed18
 --- /dev/null
 +++ b/packages/api/client-runtime/tsdown.config.ts
 @@ -0,0 +1,19 @@
@@ -531,21 +539,11 @@ new file mode 100644
 +}
 +
 +export default clientOnly([config])
-diff --git a/tsconfig.client.json b/tsconfig.client.json
---- a/tsconfig.client.json
-+++ b/tsconfig.client.json
-@@ -100,6 +100,7 @@
-     { "path": "./packages/typert/registry" },
-     { "path": "./packages/api/gateway/tsconfig.client.json" },
-     { "path": "./packages/api/session-controller/tsconfig.client.json" },
-+    { "path": "./packages/api/client-runtime" },
-     { "path": "./packages/api/remote-access/tsconfig.client.json" },
-     { "path": "./packages/api/workspace-controller/tsconfig.client.json" },
-     { "path": "./packages/api/remotes/tsconfig.client.json" },
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index bf3fb01193..c1dd9ba958 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
-@@ -1311,6 +1311,37 @@
+@@ -1775,6 +1775,37 @@ importers:
          specifier: workspace:*
          version: link:../../interaction/user-approval
  
@@ -584,9 +582,10 @@ diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
      dependencies:
        '@deepseek-ai/dsh-deque':
 diff --git a/tsconfig.base.json b/tsconfig.base.json
+index 4808ad5767..8b577009c8 100644
 --- a/tsconfig.base.json
 +++ b/tsconfig.base.json
-@@ -142,6 +142,7 @@
+@@ -215,6 +215,7 @@
        "@deepseek-ai/dsh-api-gateway": ["./packages/api/gateway/src/index.ts"],
        "@deepseek-ai/dsh-api-gateway/client": ["./packages/api/gateway/src/client/index.ts"],
        "@deepseek-ai/dsh-api-gateway/types": ["./packages/api/gateway/src/types.ts"],
@@ -594,3 +593,15 @@ diff --git a/tsconfig.base.json b/tsconfig.base.json
        "@deepseek-ai/dsh-api-job-controller": ["./packages/api/job-controller/src/index.ts"],
        "@deepseek-ai/dsh-api-job-controller/client": ["./packages/api/job-controller/src/client/index.ts"],
        "@deepseek-ai/dsh-api-job-controller/types": ["./packages/api/job-controller/src/types.ts"],
+diff --git a/tsconfig.client.json b/tsconfig.client.json
+index 97a7122acf..fc4e8b4157 100644
+--- a/tsconfig.client.json
++++ b/tsconfig.client.json
+@@ -118,6 +118,7 @@
+     { "path": "./packages/typert/registry" },
+     { "path": "./packages/api/gateway/tsconfig.client.json" },
+     { "path": "./packages/api/session-controller/tsconfig.client.json" },
++    { "path": "./packages/api/client-runtime" },
+     { "path": "./packages/api/remote-access/tsconfig.client.json" },
+     { "path": "./packages/api/workspace-controller/tsconfig.client.json" },
+     { "path": "./packages/api/remotes/tsconfig.client.json" },

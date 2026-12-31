@@ -1,0 +1,867 @@
+diff --git a/docs/config-catalog.md b/docs/config-catalog.md
+index 88f35b9409..7f58b8cefb 100644
+--- a/docs/config-catalog.md
++++ b/docs/config-catalog.md
+@@ -128,6 +128,8 @@ export interface Config {
+    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
+    */
+   maxParallelToolCalls: Volatile<number>
++  /** Keep startup work closed until the trusted owner commits recovery. */
++  startupClosed?: boolean
+   /**
+    * Ignored at startup. Falsy values and empty arrays are silent. Other values produce one warning per load.
+    * @deprecated Create and resume Agents through `ctx.agents`.
+@@ -168,6 +170,8 @@ export interface Config {
+   default?: string
+   /** User-selected default; edited through Settings. */
+   selectedDefault: Volatile<string | undefined>
++  /** Missing durable identities mapped to current declarations without entering the roster. */
++  fallbacks: Readonly<Record<string, string>>
+ }
+ ```
+ <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-preset-registry -->
+@@ -6815,6 +6819,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
+ | --- | --- | --- |
+ | `@deepseek-ai/dsh-agent-loop-testkit` | — | [`packages/test-support/agent-loop-testkit/src/index.ts`](../packages/test-support/agent-loop-testkit/src/index.ts) |
+ | `@deepseek-ai/dsh-anonymous-user-id` | — | [`packages/identity/anonymous-user-id/src/index.ts`](../packages/identity/anonymous-user-id/src/index.ts) |
++| `@deepseek-ai/dsh-api-client-runtime` | — | [`packages/api/client-runtime/src/index.ts`](../packages/api/client-runtime/src/index.ts) |
+ | `@deepseek-ai/dsh-app-boot` | — | [`packages/boot/app-boot/src/index.ts`](../packages/boot/app-boot/src/index.ts) |
+ | `@deepseek-ai/dsh-atomic-write` | — | [`packages/util/atomic-write/src/index.ts`](../packages/util/atomic-write/src/index.ts) |
+ | `@deepseek-ai/dsh-base` | — | [`packages/bundle/base/src/index.ts`](../packages/bundle/base/src/index.ts) |
+diff --git a/docs/config-catalog.zh.md b/docs/config-catalog.zh.md
+index 9eee3cd246..eaa8e99864 100644
+--- a/docs/config-catalog.zh.md
++++ b/docs/config-catalog.zh.md
+@@ -130,6 +130,8 @@ export interface Config {
+    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
+    */
+   maxParallelToolCalls: Volatile<number>
++  /** Keep startup work closed until the trusted owner commits recovery. */
++  startupClosed?: boolean
+   /**
+    * Ignored at startup. Falsy values and empty arrays are silent. Other values produce one warning per load.
+    * @deprecated Create and resume Agents through `ctx.agents`.
+@@ -170,6 +172,8 @@ export interface Config {
+   default?: string
+   /** User-selected default; edited through Settings. */
+   selectedDefault: Volatile<string | undefined>
++  /** Missing durable identities mapped to current declarations without entering the roster. */
++  fallbacks: Readonly<Record<string, string>>
+ }
+ ```
+ <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-preset-registry -->
+@@ -6817,6 +6821,7 @@ export interface Config {
+ | --- | --- | --- |
+ | `@deepseek-ai/dsh-agent-loop-testkit` | — | [`packages/test-support/agent-loop-testkit/src/index.ts`](../packages/test-support/agent-loop-testkit/src/index.ts) |
+ | `@deepseek-ai/dsh-anonymous-user-id` | — | [`packages/identity/anonymous-user-id/src/index.ts`](../packages/identity/anonymous-user-id/src/index.ts) |
++| `@deepseek-ai/dsh-api-client-runtime` | — | [`packages/api/client-runtime/src/index.ts`](../packages/api/client-runtime/src/index.ts) |
+ | `@deepseek-ai/dsh-app-boot` | — | [`packages/boot/app-boot/src/index.ts`](../packages/boot/app-boot/src/index.ts) |
+ | `@deepseek-ai/dsh-atomic-write` | — | [`packages/util/atomic-write/src/index.ts`](../packages/util/atomic-write/src/index.ts) |
+ | `@deepseek-ai/dsh-base` | — | [`packages/bundle/base/src/index.ts`](../packages/bundle/base/src/index.ts) |
+diff --git a/docs/subsystems/core.md b/docs/subsystems/core.md
+index 71fa4b1923..6db6f784de 100644
+--- a/docs/subsystems/core.md
++++ b/docs/subsystems/core.md
+@@ -356,6 +356,7 @@ type AgentCancelCause =
+   | { readonly kind: 'parent' }
+   | { readonly kind: 'hook'; readonly reason: string }
+   | { readonly kind: 'disposed' }
++  | { readonly kind: 'planned-handover'; readonly nonce: string }
+ ```
+ 
+ The cause is a TypeScript-enforced same-process input. An active cancellation holder exposes that same object as the runtime-only `AbortSignal.reason`; a signal grants cooperating listeners no classification authority. Durable `turn/end` records the outcome as `{ kind: 'aborted', reason: TurnEndCancelCause }`, so the cancel cause lands in the terminal result.
+@@ -531,6 +532,25 @@ Source: [`packages/core/agent-default-model/src/index.ts`](../../packages/core/a
+ Concrete agent driver service that registers its creation factory on `ctx.agents`.
+ 
+ ```ts cordis-catalog
++/**
++ * Close work admission synchronously and wait for admitted work without cancelling it.
++ * Hold the lease through planned disposal to preserve pending inbox input.
++ * @returns the exclusive lease; release it on deferral before starting disposal.
++ */
++beginPlannedHandover(): PlannedHandover
++
++/**
++ * Fence admissions and interrupt running turns without clearing their inboxes.
++ * @returns the fenced lease and verified durable checkpoints, or a rejection if verification fails.
++ */
++beginPlannedInterruption(): { readonly checkpoints: Promise<readonly RecoveryCheckpoint[]> release(): void }
++
++/**
++ * Take the one-shot in-process capability for a candidate started closed.
++ * @returns a commit function for the authenticated startup owner; failure leaves admission closed.
++ */
++claimStartupRecovery(): { commit(recover: (resume: (ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint) => Promise<AgentHandle>) => Promise<void>): Promise<void> }
++
+ /**
+  * Create an agent and session under one caller-supplied identity, owned by
+  * the accessing fiber. Delegates to `ctx.agents.create()`. When a persistence
+@@ -542,9 +562,18 @@ Concrete agent driver service that registers its creation factory on `ctx.agents
+  * @returns the published running agent.
+  */
+ async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent>
++
++/**
++ * Restore after committing or matching the exact durable recovery receipt.
++ * @param ownerCtx - caller context that owns the restored Agent.
++ * @param options - normal resume options for the checkpoint's session.
++ * @param checkpoint - trusted handover checkpoint.
++ * @returns the initialized Agent handle.
++ */
++async resumePlannedInterruption(ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint): Promise<AgentHandle>
+ ```
+ 
+-Types: [SessionHeader](persistence.md)
++Types: [PlannedHandover](../../packages/core/agent-loop/README.md#understand-the-implementation) · [RecoveryCheckpoint](../../packages/core/agent-loop/README.md#understand-the-implementation) · [SessionHeader](persistence.md)
+ 
+ Source: [`packages/core/agent-loop/src/index.ts`](../../packages/core/agent-loop/src/index.ts)
+ 
+diff --git a/docs/subsystems/core.zh.md b/docs/subsystems/core.zh.md
+index dedd420cd8..caa4913768 100644
+--- a/docs/subsystems/core.zh.md
++++ b/docs/subsystems/core.zh.md
+@@ -360,6 +360,7 @@ type AgentCancelCause =
+   | { readonly kind: 'parent' }
+   | { readonly kind: 'hook'; readonly reason: string }
+   | { readonly kind: 'disposed' }
++  | { readonly kind: 'planned-handover'; readonly nonce: string }
+ ```
+ 
+ cause 是由 TypeScript 强制约束的同进程输入。活跃的取消持有者把同一个对象暴露为仅运行时的 `AbortSignal.reason`；signal 不授予协作监听器任何分类权限。持久 `turn/end` 以 `{ kind: 'aborted', reason: TurnEndCancelCause }` 记录结果，取消原因随终态结果一起持久化。
+@@ -543,6 +544,25 @@ Source: [`packages/core/agent-default-model/src/index.ts`](../../packages/core/a
+ Concrete agent driver service that registers its creation factory on `ctx.agents`.
+ 
+ ```ts cordis-catalog
++/**
++ * Close work admission synchronously and wait for admitted work without cancelling it.
++ * Hold the lease through planned disposal to preserve pending inbox input.
++ * @returns the exclusive lease; release it on deferral before starting disposal.
++ */
++beginPlannedHandover(): PlannedHandover
++
++/**
++ * Fence admissions and interrupt running turns without clearing their inboxes.
++ * @returns the fenced lease and verified durable checkpoints, or a rejection if verification fails.
++ */
++beginPlannedInterruption(): { readonly checkpoints: Promise<readonly RecoveryCheckpoint[]> release(): void }
++
++/**
++ * Take the one-shot in-process capability for a candidate started closed.
++ * @returns a commit function for the authenticated startup owner; failure leaves admission closed.
++ */
++claimStartupRecovery(): { commit(recover: (resume: (ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint) => Promise<AgentHandle>) => Promise<void>): Promise<void> }
++
+ /**
+  * Create an agent and session under one caller-supplied identity, owned by
+  * the accessing fiber. Delegates to `ctx.agents.create()`. When a persistence
+@@ -554,9 +574,18 @@ Concrete agent driver service that registers its creation factory on `ctx.agents
+  * @returns the published running agent.
+  */
+ async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent>
++
++/**
++ * Restore after committing or matching the exact durable recovery receipt.
++ * @param ownerCtx - caller context that owns the restored Agent.
++ * @param options - normal resume options for the checkpoint's session.
++ * @param checkpoint - trusted handover checkpoint.
++ * @returns the initialized Agent handle.
++ */
++async resumePlannedInterruption(ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint): Promise<AgentHandle>
+ ```
+ 
+-Types: [SessionHeader](persistence.zh.md)
++Types: [PlannedHandover](../../packages/core/agent-loop/README.zh.md#understand-the-implementation) · [RecoveryCheckpoint](../../packages/core/agent-loop/README.zh.md#understand-the-implementation) · [SessionHeader](persistence.zh.md)
+ 
+ Source: [`packages/core/agent-loop/src/index.ts`](../../packages/core/agent-loop/src/index.ts)
+ 
+diff --git a/packages/core/agent-loop/README.i18n.yaml b/packages/core/agent-loop/README.i18n.yaml
+index 9e1514ad58..36f3c2d8a5 100644
+--- a/packages/core/agent-loop/README.i18n.yaml
++++ b/packages/core/agent-loop/README.i18n.yaml
+@@ -36,8 +36,8 @@
+   en: 0be721916f34dc20
+   zh: 923d0f71bcbe77e5
+ /deepseek-ai-dsh-agent-loop/understand-the-implementation/creation-and-teardown:
+-  en: 9529bb8451dbd62b
+-  zh: adfd85bee8f149ee
++  en: 9f208ef05c85c3af
++  zh: e630cbbc82beac58
+ /deepseek-ai-dsh-agent-loop/understand-the-implementation/persistence-integration:
+   en: d805944944d09cc5
+   zh: 2efb2a138c2c8cbf
+diff --git a/packages/core/agent-loop/README.md b/packages/core/agent-loop/README.md
+index c27e31dd6a..29edea422a 100644
+--- a/packages/core/agent-loop/README.md
++++ b/packages/core/agent-loop/README.md
+@@ -94,6 +94,8 @@ An in-process owner can call `ctx.agentLoop.beginPlannedHandover()` to close fac
+ 
+ `beginPlannedInterruption()` also cancels running turns with a unique nonce and confirms each checkpoint through the Session’s writer. `resumePlannedInterruption()` requires that exact local checkpoint and stores one continuation before publication. Retrying a consumed receipt does not reinsert the message.
+ 
++With `startupClosed: true`, ordinary work is blocked before factory publication. A trusted in-process owner can take `claimStartupRecovery()` once. Recovery wakes wait for successful commit; failure keeps admission closed. After commit the owner can start unrelated Agents through `ctx.agents`.
++
+ ### Persistence integration
+ 
+ The loop acquires writable Session data through `ctx.sessionData` and constructs each Session from it; with a backend, the data owns the Session's write handle. Fresh creation passes the id, metadata, seed, and fork `parentSource` to `sessionData.create()`, which builds the header internally; the persisted provider passes a fork's complete constructed log to `persistence.create()`, which stores that history before returning. SQLite owns prefix sharing, parent draining, and Segment creation; JSONL copies the log. Other constructor history is stored through the data immediately before publication, and setup appends through the live event feed. Resume calls `sessionData.open(id, { mode: 'write' })`, which acquires a write handle before reading history and stores interrupted-tail repair as ordinary events before it returns the data; a `SessionPersistenceNotFoundError` lets a configured exact `sessionId` fall back to first creation. The backend routes published Session events, flush barriers, and retirement into the active handle. Teardown closes the data after the driver commits its closing events; close drains the routed buffer and releases ownership. Without a backend, Sessions are memory-only.
+diff --git a/packages/core/agent-loop/README.zh.md b/packages/core/agent-loop/README.zh.md
+index 539cdfba9d..aaffaf27bf 100644
+--- a/packages/core/agent-loop/README.zh.md
++++ b/packages/core/agent-loop/README.zh.md
+@@ -94,6 +94,8 @@ loop 在发布工厂前等待必需的注册完成。它对模型选择和 inbox
+ 
+ `beginPlannedInterruption()` 还会用唯一的 nonce 取消运行中的轮次，并通过 Session 写句柄确认每个检查点。`resumePlannedInterruption()` 要求本地检查点完全匹配，在发布前存储一条继续执行的消息。重试已领取的回执不会再次插入该消息。
+ 
++配置 `startupClosed: true` 后，循环在发布工厂之前就阻止普通工作。可信的进程内所有者只能领取一次 `claimStartupRecovery()`。恢复唤醒须等提交成功，失败后仍禁止接纳。提交后，所有者可通过 `ctx.agents` 启动其他 Agent。
++
+ ### 持久化集成
+ 
+ 循环通过 `ctx.sessionData` 取得可写 Session 数据，并据此构造每个 Session；有后端时，数据拥有该 Session 的写句柄。全新创建向 `sessionData.create()` 传入 id、metadata、seed 与 fork 的 `parentSource`，由服务内部构建 header；persisted 提供方向 `persistence.create()` 传入 fork 构造完成的完整 log，该方法存储这些历史后才返回。SQLite 负责前缀共享、父写者排空与 Segment 创建；JSONL 复制整个 log。其他构造历史在发布前紧邻的时刻通过数据存储，setup 通过实时事件流追加。恢复调用 `sessionData.open(id, { mode: 'write' })`，它先取得写句柄再读取历史，并在返回数据前将中断尾部的修复作为普通事件存储；`SessionPersistenceNotFoundError` 让配置了确切 `sessionId` 的 agent 回退到首次创建。后端将已发布 Session 的事件、flush 屏障和退役路由到活跃句柄。驱动器提交收尾事件后，teardown 关闭数据；close 排空已路由的缓冲并释放所有权。没有后端时，Session 只存在于内存中。
+diff --git a/packages/core/agent-loop/src/index.ts b/packages/core/agent-loop/src/index.ts
+index 37b1c8aee8..5094dd628d 100644
+--- a/packages/core/agent-loop/src/index.ts
++++ b/packages/core/agent-loop/src/index.ts
+@@ -71,7 +71,7 @@ class FactoryOwnership {
+   }
+ 
+   assertAdmission = (): void => {
+-    if (this.handoverHeld) {
++    if (this.handoverHeld || this.startupHeld) {
+       throw new HarnessError('Agent work is unavailable during planned handover', 'AGENT_HANDOVER_UNAVAILABLE')
+     }
+   }
+@@ -110,7 +110,14 @@ class FactoryOwnership {
+     }
+   }
+ 
+-  constructor(private readonly fiber: Context['fiber']) {}
++  constructor(private readonly fiber: Context['fiber'], private startupClosed: boolean) {}
++
++  get startupHeld(): boolean { return this.startupClosed }
++
++  openStartup(): void {
++    if (!this.isActive()) throw new HarnessError('Startup recovery is unavailable', 'HANDOVER_STARTUP_UNAVAILABLE')
++    this.startupClosed = false
++  }
+ 
+   /** Aborts (reason: `agent loop is not active` error) when factory teardown begins. */
+   get signal(): AbortSignal {
+@@ -224,6 +231,8 @@ export interface Config {
+    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
+    */
+   maxParallelToolCalls: Volatile<number>
++  /** Keep startup work closed until the trusted owner commits recovery. */
++  startupClosed?: boolean
+   /**
+    * Ignored at startup. Falsy values and empty arrays are silent. Other values produce one warning per load.
+    * @deprecated Create and resume Agents through `ctx.agents`.
+@@ -232,6 +241,7 @@ export interface Config {
+ }
+ 
+ const profileConfig = z.object({
++    startupClosed: z.boolean().default(false),
+   maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS).volatile(),
+   agents: z.any<unknown>().description('Deprecated and ignored. Create and resume Agents through ctx.agents.'),
+ })
+@@ -241,11 +251,12 @@ export class AgentLoop extends Service {
+   static inject = ['agents', 'sessions', 'llm', 'tools', 'systemPrompt', 'sessionProjections', 'sessionData']
+ 
+   /** Runtime schema for the parallel-call budget and the deprecated startup configuration. */
+-  static Config: z<{ maxParallelToolCalls?: number; agents?: unknown }, Config> = profileConfig
++  static Config: z<{ maxParallelToolCalls?: number; agents?: unknown; startupClosed?: boolean }, Config> = profileConfig
+ 
+   /** Validated configuration owned by the agent-loop service. */
+   readonly config: Config
+   private readonly ownership: FactoryOwnership
++  private startupClaimed = false
+   private readonly interruptionCandidates = new Set<() => Promise<RecoveryCheckpoint | undefined>>()
+   /** Plain holder prevents Cordis from re-tracing the factory's dependency context through a caller shadow. */
+   private readonly runtime: { ctx: Context }
+@@ -259,14 +270,14 @@ export class AgentLoop extends Service {
+   private inboxProjectionHandle!: ProjectionHandle<InboxProjectionState>
+ 
+   constructor(ctx: Context, config: Config)
+-  constructor(ctx: Context, { agents, maxParallelToolCalls }: ReturnType<typeof profileConfig>) {
++  constructor(ctx: Context, { agents, maxParallelToolCalls, startupClosed }: ReturnType<typeof profileConfig>) {
+     super(ctx, 'agentLoop')
+ 
+     if (agents && (!Array.isArray(agents) || agents.length > 0)) {
+       ctx.logger.warn('agent-loop.agents is deprecated and ignored. Create and resume Agents through ctx.agents.')
+     }
+-    this.config = { maxParallelToolCalls }
+-    this.ownership = new FactoryOwnership(ctx.fiber)
++    this.config = { maxParallelToolCalls, startupClosed }
++    this.ownership = new FactoryOwnership(ctx.fiber, startupClosed)
+     this.runtime = { ctx }
+   }
+ 
+@@ -299,6 +310,52 @@ export class AgentLoop extends Service {
+     return { checkpoints, release: () => { void checkpoints.then(lease.release, lease.release) } }
+   }
+ 
++  /**
++   * Take the one-shot in-process capability for a candidate started closed.
++   * @returns a commit function for the authenticated startup owner; failure leaves admission closed.
++   */
++  claimStartupRecovery(): {
++    commit(recover: (resume: (ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint) => Promise<AgentHandle>) => Promise<void>): Promise<void>
++  } {
++    if (!this.ownership.startupHeld || this.startupClaimed || !this.ownership.isActive()) {
++      throw new HarnessError('Startup recovery is unavailable', 'HANDOVER_STARTUP_UNAVAILABLE')
++    }
++    this.startupClaimed = true
++    let used = false
++    return { commit: async (recover) => {
++      if (used || !this.ownership.isActive()) throw new HarnessError('Startup recovery is unavailable', 'HANDOVER_STARTUP_UNAVAILABLE')
++      used = true
++      let accepting = true
++      const wakes: (() => void)[] = []
++      const operations: Promise<AgentHandle>[] = []
++      const claimed = new Set<SessionId>()
++      const resumeOne = async (ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint): Promise<AgentHandle> => {
++        if (!accepting || !this.ownership.isActive() || options.resumeSessionId !== checkpoint.sessionId || claimed.has(checkpoint.sessionId)) {
++          throw new HarnessError('Invalid startup recovery admission', 'HANDOVER_STARTUP_UNAVAILABLE')
++        }
++        if (this.runtime.ctx.get('sessionPersistence') === undefined) {
++          throw new HarnessError('Recovery requires session persistence', 'HANDOVER_PERSISTENCE_REQUIRED')
++        }
++        claimed.add(checkpoint.sessionId)
++        return this.resumeWith(ownerCtx, options, checkpoint, (wake) => { wakes.push(wake) })
++      }
++      try {
++        await recover((ownerCtx, options, checkpoint) => {
++          const operation = resumeOne(ownerCtx, options, checkpoint)
++          if (accepting) operations.push(operation)
++          void operation.catch(() => undefined)
++          return operation
++        })
++      } finally {
++        accepting = false
++        const settlements = await Promise.allSettled(operations)
++        throwCollectedFailures(settlements.flatMap(result => result.status === 'rejected' ? [result.reason] : []), 'startup recovery failed')
++      }
++      this.ownership.openStartup()
++      for (const wake of wakes) wake()
++    } }
++  }
++
+   protected async [Service.init](): Promise<void> {
+     const ctx = this.runtime.ctx
+     const ownership = this.ownership
+@@ -374,7 +431,7 @@ export class AgentLoop extends Service {
+     // path, leave the registries, release bookkeeping.
+     const teardown = (): Promise<void> => (disposing ??= (async () => {
+       this.interruptionCandidates.delete(interrupt)
+-      const preserveInbox = this.ownership.handoverHeld
++      const preserveInbox = this.ownership.handoverHeld || this.ownership.startupHeld
+       abort.abort(new Error(this.ownership.isActive()
+         ? `agent "${id}" lifecycle disposed`
+         : 'agent loop is not active'))
+@@ -699,6 +756,7 @@ export class AgentLoop extends Service {
+     ownerCtx: Context,
+     options: ResumeAgentOptions,
+     checkpoint?: RecoveryCheckpoint,
++    stageWake?: (wake: () => void) => void,
+   ): Promise<AgentHandle> {
+     const id = options.resumeSessionId
+     const published = (async () => {
+@@ -748,8 +806,11 @@ export class AgentLoop extends Service {
+           signal: options.signal,
+           source: 'resume',
+         })
+-        if (!this.ownership.handoverHeld && recovery !== undefined && initialized.agent instanceof ReactLoopAgent) {
+-          initialized.agent.wakeRecovered(recovery.receipt.data.message)
++        if (recovery !== undefined && initialized.agent instanceof ReactLoopAgent) {
++          const agent = initialized.agent
++          const input = recovery.receipt.data.message
++          if (stageWake !== undefined) stageWake(() => { agent.wakeRecovered(input) })
++          else if (!this.ownership.handoverHeld) agent.wakeRecovered(input)
+         }
+         return initialized
+       } finally {
+diff --git a/packages/core/agent-loop/tests/shutdown-drain.spec.ts b/packages/core/agent-loop/tests/shutdown-drain.spec.ts
+index 7496f933f6..492c155774 100644
+--- a/packages/core/agent-loop/tests/shutdown-drain.spec.ts
++++ b/packages/core/agent-loop/tests/shutdown-drain.spec.ts
+@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
+ import { createUserMessage } from '@deepseek-ai/dsh-llm'
+ import LlmRuntime from '@deepseek-ai/dsh-llm'
+-import { SessionId } from '@deepseek-ai/dsh-session'
++import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+ import SessionStore from '@deepseek-ai/dsh-session-store'
+ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+@@ -220,7 +220,7 @@ it('rejects transferred Session data, releases its writer and permits explicit r
+   expect(ctx.agents.get(id)).toBe(resumed.agent)
+ })
+ 
+-it('checkpoints a running turn and admits its continuation before publication', async () => {
++it.each(['ordinary', 'startup', 'failed-startup'])('checkpoints and stages one continuation for %s resume', async (mode) => {
+   const { ctx, disposeLoop } = await mount('backend-first')
+   onTestFinished(async () => { await ctx.fiber.dispose() })
+   const sessionId = SessionId('interruption-round-trip')
+@@ -239,16 +239,62 @@ it('checkpoints a running turn and admits its continuation before publication',
+   if (checkpoint === undefined) throw new Error('missing checkpoint')
+   releaseRequest()
+   await disposeLoop()
+-  await ctx.plugin(AgentLoop, {})
+-  let observed = false
+-  const handle = await ctx.agentLoop.resumePlannedInterruption(ctx, {
++  const other = SessionId('other-after-commit')
++  await ctx.plugin(AgentLoop, { startupClosed: mode !== 'ordinary' })
++  const options = {
+     resumeSessionId: sessionId,
+     agentOptions: { provider: 'mock', model: 'mock' },
+-    setup: async (_ctx, restored) => {
+-      observed = restored.inbox.nextTurn.length === 1
++    setup: async (_ctx: Context, restored: Agent) => {
++      expect(restored.inbox.nextTurn).toHaveLength(1)
+       expect((await restored.session.readEvents()).some(event => event.type === 'agent/handover-admitted')).toBe(true)
+     },
+-  }, checkpoint)
+-  expect(observed).toBe(true)
+-  await expect.poll(async () => (await handle.agent.session.readEvents()).filter(event => event.type === 'turn/end')).toHaveLength(2)
++  }
++  if (mode === 'ordinary') {
++    await ctx.agentLoop.resumePlannedInterruption(ctx, options, checkpoint)
++  } else {
++    expect(ctx.agents.get(sessionId)).toBeUndefined()
++    await expect(ctx.agents.resume(options)).rejects.toMatchObject(unavailable)
++    await expect(ctx.agents.create({ sessionId: other })).rejects.toMatchObject(unavailable)
++    await expect(ctx.agentLoop.resumePlannedInterruption(ctx, options, checkpoint)).rejects.toMatchObject(unavailable)
++    const startup = ctx.agentLoop.claimStartupRecovery()
++    expect(() => ctx.agentLoop.claimStartupRecovery()).toThrow(expect.objectContaining({ code: 'HANDOVER_STARTUP_UNAVAILABLE' }))
++    const committing = startup.commit(async (resume) => {
++      const handle = await resume(ctx, options, checkpoint)
++      expect(handle.agent.status).toBe('idle')
++      expect(() => handle.agent.followup(prompt('not yet'))).toThrow(expect.objectContaining(unavailable))
++      if (mode === 'failed-startup') throw new Error('candidate failed')
++    })
++    if (mode === 'failed-startup') {
++      await expect(committing).rejects.toThrow('candidate failed')
++      await expect(ctx.agents.create({ sessionId: other })).rejects.toMatchObject(unavailable)
++      expect(ctx.agents.get(other)).toBeUndefined()
++      expect(ctx.agents.get(sessionId)?.status).toBe('idle')
++      expect(ctx.agents.get(sessionId)?.inbox.nextTurn).toHaveLength(1)
++      return
++    }
++    await committing
++    await ctx.agents.create({ sessionId: other })
++    expect(ctx.agents.get(other)?.id).toBe(other)
++  }
++  const restored = ctx.agents.get(sessionId)
++  if (restored === undefined) throw new Error('missing recovered Agent')
++  await expect.poll(async () => (await restored.session.readEvents()).filter(event => event.type === 'turn/end')).toHaveLength(2)
++})
++
++it('keeps startup closed after a rejected checkpoint even if its owner catches the rejection', async () => {
++  const { ctx, disposeLoop } = await mount('backend-first')
++  onTestFinished(async () => { await ctx.fiber.dispose() })
++  await disposeLoop()
++  await ctx.plugin(AgentLoop, { startupClosed: true })
++  const id = SessionId('failed-candidate')
++  const startup = ctx.agentLoop.claimStartupRecovery()
++  const rejected = { code: 'HANDOVER_STARTUP_UNAVAILABLE' }
++  await expect(startup.commit(async (resume) => {
++    await expect(resume(ctx, { resumeSessionId: id }, {
++      sessionId: SessionId('wrong'), seq: SessionSeq(2), turnEndSeq: SessionSeq(1), nonce: 'fixture-nonce',
++    })).rejects.toMatchObject(rejected)
++  })).rejects.toMatchObject(rejected)
++  await expect(startup.commit(async () => {})).rejects.toMatchObject(rejected)
++  await expect(ctx.agents.create({ sessionId: id })).rejects.toMatchObject(unavailable)
++  expect(ctx.agents.get(id)).toBeUndefined()
+ })
+diff --git a/packages/extensions/cordis-host-runner/src/api-catalog.ts b/packages/extensions/cordis-host-runner/src/api-catalog.ts
+index 72f831bd0b..ea51379af3 100644
+--- a/packages/extensions/cordis-host-runner/src/api-catalog.ts
++++ b/packages/extensions/cordis-host-runner/src/api-catalog.ts
+@@ -148,12 +148,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         description: 'Validated configuration owned by the agent-loop service.',
+         parameters: [],
+       },
++      {
++        signature: 'beginPlannedHandover(): PlannedHandover',
++        description: 'Close work admission synchronously and wait for admitted work without cancelling it. Hold the lease through planned disposal to preserve pending inbox input.',
++        parameters: [],
++        returns: 'the exclusive lease; release it on deferral before starting disposal.',
++      },
++      {
++        signature: 'beginPlannedInterruption(): { readonly checkpoints: Promise<readonly RecoveryCheckpoint[]> release(): void }',
++        description: 'Fence admissions and interrupt running turns without clearing their inboxes.',
++        parameters: [],
++        returns: 'the fenced lease and verified durable checkpoints, or a rejection if verification fails.',
++      },
++      {
++        signature: 'claimStartupRecovery(): { commit(recover: (resume: (ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint) => Promise<AgentHandle>) => Promise<void>): Promise<void> }',
++        description: 'Take the one-shot in-process capability for a candidate started closed.',
++        parameters: [],
++        returns: 'a commit function for the authenticated startup owner; failure leaves admission closed.',
++      },
+       {
+         signature: 'async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, \'cwd\'> = {}): Promise<Agent>',
+         description: 'Create an agent and session under one caller-supplied identity, owned by the accessing fiber. Delegates to `ctx.agents.create()`. When a persistence backend is mounted, the session\'s durable identity and any seed are stored before publication.',
+         parameters: [{ name: 'id', description: 'shared agent/session identity.' }, { name: 'options', description: 'concrete loop options.' }, { name: 'meta', description: 'optional fresh-session workspace metadata.' }],
+         returns: 'the published running agent.',
+       },
++      {
++        signature: 'async resumePlannedInterruption(ownerCtx: Context, options: ResumeAgentOptions, checkpoint: RecoveryCheckpoint): Promise<AgentHandle>',
++        description: 'Restore after committing or matching the exact durable recovery receipt.',
++        parameters: [{ name: 'ownerCtx', description: 'caller context that owns the restored Agent.' }, { name: 'options', description: 'normal resume options for the checkpoint\'s session.' }, { name: 'checkpoint', description: 'trusted handover checkpoint.' }],
++        returns: 'the initialized Agent handle.',
++      },
+     ],
+   },
+   {
+@@ -731,9 +755,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         returns: 'the compaction result, or `null` if no compaction was needed.',
+       },
+       {
+-        signature: 'abstract compactNow( agent: ManualCompactAgentContext, signal: AbortSignal, sourceCommandId?: CommandId, ): Promise<CompactionResult | null>',
++        signature: 'abstract compactNow( agent: ManualCompactAgentContext, signal: AbortSignal, sourceCommandId?: CommandId, target?: ManualCompactionTarget, ): Promise<CompactionResult | null>',
+         description: 'Explicitly compact useful history even below automatic pressure thresholds. Implementations synchronously start an idle task before any asynchronous work, select a useful range without writing on a no-op, then append a standalone `compaction/start` before summarization. That durable marker is the compaction lock until one `compaction/end` attempt. Later waking prompts remain accepted in FIFO order and start only after the optional durability checkpoint and idle-task settlement. Context injected while the summary runs may sit between the marker pair; only the selected span must remain stable.',
+-        parameters: [{ name: 'agent', description: 'idle agent whose durable history should be compacted.' }, { name: 'signal', description: 'cancellation scoped to this compaction request.' }, { name: 'sourceCommandId', description: 'initiating command identity for a manual compaction.' }],
++        parameters: [{ name: 'agent', description: 'idle agent whose durable history should be compacted.' }, { name: 'signal', description: 'cancellation scoped to this compaction request.' }, { name: 'sourceCommandId', description: 'initiating command identity for a manual compaction.' }, { name: 'target', description: 'optional exact route for this manual summary only.' }],
+         returns: 'the compaction result, or `null` when no safe useful range exists.',
+         throws: ['{@link ManualCompactionError} for expected busy, agent-cancellation, changed-span, summarization/shrink, commit-stage, or persistence failures; an aborted request preserves its exact abort reason. Failed attempts remain visible in the log.'],
+       },
+@@ -3250,6 +3274,35 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         parameters: [],
+         returns: 'detached directory entries in declaration order.',
+       },
++      {
++        signature: 'registerProviderFamily( family: LlmProviderFamily, controller: LlmProviderFamilyController, ): ProviderFamilyRegistrationHandle',
++        description: 'Register one installed provider family and its authoritative instance controller.',
++        parameters: [{ name: 'family', description: 'Installed family metadata.' }, { name: 'controller', description: 'Family-owned persistence and connectivity operations.' }],
++        returns: 'effect-scoped registration with an external-change notification operation.',
++      },
++      {
++        signature: '@Remote listProviderFamilies(): LlmProviderFamily[]',
++        description: 'List installed provider families independently from routes.',
++        parameters: [],
++        returns: 'detached family metadata in registration order.',
++      },
++      {
++        signature: '@Remote listProviderInstances(): Promise<LlmProviderInstance[]>',
++        description: 'List configured provider instances independently from active routes.',
++        parameters: [],
++        returns: 'validated detached instance projections in family order.',
++      },
++      {
++        signature: '@Remote saveProviderInstance( familyId: string, draft: LlmProviderInstanceDraft, signal: AbortSignal, ): Promise<LlmProviderInstance>',
++        description: 'Save and test one provider instance through its owning family.',
++        parameters: [{ name: 'familyId', description: 'Installed family identity.' }, { name: 'draft', description: 'Complete write-only credential action and JSON configuration.' }, { name: 'signal', description: 'Cancellation for validation and connection testing.' }],
++        returns: 'the committed redacted instance projection.',
++      },
++      {
++        signature: '@Remote deleteProviderInstance(familyId: string, instanceId: string, signal: AbortSignal): Promise<void>',
++        description: 'Delete one provider instance through its owning family.',
++        parameters: [{ name: 'familyId', description: 'Installed family identity.' }, { name: 'instanceId', description: 'Existing instance identity.' }, { name: 'signal', description: 'Cancellation for family-owned cleanup.' }],
++      },
+       {
+         signature: 'registerModelDiscovery( settingsNs: string, discover: ( request: LlmModelDiscoveryRequest, signal?: AbortSignal, ) => Promise<readonly LlmDiscoveredModel[]>, ): () => void',
+         description: 'Offer to interrogate provider endpoints on behalf of the settings namespace this plugin owns. The namespace is the key because that is what a configuration surface already holds from the configurable-provider directory, and because a provider being *added* has no route to name yet. Disposed with the fiber.',
+@@ -4305,6 +4358,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         parameters: [{ name: 'sessionId', description: 'Session identity whose Agent owns the operation.' }],
+         returns: 'the live Agent or the stable Session-domain failure.',
+       },
++      {
++        signature: 'recoverPlannedSession( sessionId: SessionId, resume: Parameters<ApiSessionAgentController[\'recoverPlannedSession\']>[1], ): ReturnType<ApiSessionAgentController[\'recoverPlannedSession\']>',
++        description: 'Resolve the recorded root Session composition and run trusted recovery under its claim.',
++        parameters: [{ name: 'sessionId', description: 'Session identity from the validated checkpoint.' }, { name: 'resume', description: 'trusted callback that consumes the checkpoint with composed options.' }],
++        returns: 'the recovered Agent.',
++      },
+       {
+         signature: '@Remote(\'list\') async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue>',
+         description: 'Read all visible Session rows without resuming an Agent.',
+@@ -4897,9 +4956,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
+         throws: ['{SessionTitleInvalidError} when the title normalizes to empty.', '{Error} when the session is not live or the service is disposed.'],
+       },
+       {
+-        signature: 'async refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>',
++        signature: 'proposeFromAgent( session: Session, title: string, providerId: SessionTitleProviderId, signal?: AbortSignal, ): SessionTitleSnapshot | undefined',
++        description: 'Accept a title proposed by the session\'s main model agent without another model call. Only committed human text messages are cited; a manual user title remains pinned.',
++        parameters: [{ name: 'session', description: 'exact live session whose agent proposed the title.' }, { name: 'title', description: 'untrusted proposed text, normalized to the configured byte limit.' }, { name: 'providerId', description: 'stable trusted plugin identity distinguishing this agent tool from auxiliary title providers.' }, { name: 'signal', description: 'optional cancellation checked at the commit point.' }],
++        returns: 'accepted snapshot, or undefined when pinned or without eligible human input.',
++        throws: ['{SessionTitleInvalidError} when proposed text normalizes to empty.'],
++      },
++      {
++        signature: 'async refresh(session: Session, signal?: AbortSignal, route?: SessionTitleModelIdentity): Promise<SessionTitleSnapshot | undefined>',
+         description: 'Explicitly retry the registered provider, or materialize the built-in fallback when no provider is registered.',
+-        parameters: [{ name: 'session', description: 'exact live session to refresh.' }, { name: 'signal', description: 'optional caller cancellation.' }],
++        parameters: [{ name: 'session', description: 'exact live session to refresh.' }, { name: 'signal', description: 'optional caller cancellation.' }, { name: 'route', description: 'optional exact auxiliary route, copied at invocation; configured provider overrides still apply.' }],
+         returns: 'latest accepted title, or `undefined` when no eligible text exists.',
+       },
+       {
+@@ -7592,7 +7658,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'AgentCancelCause',
+-    declaration: 'export type AgentCancelCause = {\n    readonly kind: \'user\';\n} | {\n    readonly kind: \'parent\';\n} | {\n    readonly kind: \'hook\';\n    readonly reason: string;\n} | {\n    readonly kind: \'disposed\';\n};',
++    declaration: 'export type AgentCancelCause = {\n    readonly kind: \'user\';\n} | {\n    readonly kind: \'parent\';\n} | {\n    readonly kind: \'hook\';\n    readonly reason: string;\n} | {\n    readonly kind: \'disposed\';\n} | {\n    readonly kind: \'planned-handover\';\n    readonly nonce: string;\n};',
+   },
+   {
+     name: 'AgentFactory',
+@@ -7690,6 +7756,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'ApiKeyRecord',
+     declaration: 'export interface ApiKeyRecord {\n    readonly kind: \'api-key\';\n    readonly key?: string;\n    readonly env?: Readonly<Record<string, string>>;\n}',
+   },
++  {
++    name: 'ApiSessionAgentController',
++    declaration: 'export class ApiSessionAgentController {\n    constructor(private readonly ctx: Context);\n    initialize(): void;\n    async resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>;\n    async resolveObservedAgent(observation: SessionObservation): Promise<ApiSessionAgentResult>;\n    async createSession(request: ApiSessionCreateRequest): Promise<ApiSessionCreated>;\n    presetForSession(session: Session): string | undefined;\n    serializeImageAdmission<Value>(agent: Agent, operation: () => Promise<Value>): Promise<Value>;\n    async composeAgent(presetId: string | undefined): Promise<ApiSessionComposition>;\n    recoverPlannedSession(sessionId: SessionId, resume: (options: ResumeAgentOptions) => Promise<Agent>): Promise<Agent>;\n    presetForObservation(observation: SessionObservation): string | undefined;\n}',
++  },
+   {
+     name: 'ApiSessionAgentError',
+     declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/agent-busy\' | \'session/writer-held\' | \'gateway/internal\'>;',
+@@ -7698,6 +7768,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'ApiSessionAgentResult',
+     declaration: 'export type ApiSessionAgentResult = {\n    readonly agent: Agent;\n} | {\n    readonly error: ApiSessionAgentError;\n};',
+   },
++  {
++    name: 'ApiSessionCreated',
++    declaration: 'export interface ApiSessionCreated {\n    readonly agent: Agent;\n    readonly agentPreset: string | undefined;\n}',
++  },
++  {
++    name: 'ApiSessionCreateRequest',
++    declaration: 'export interface ApiSessionCreateRequest {\n    readonly sessionId?: SessionId;\n    readonly cwd: string;\n    readonly agentPreset?: string;\n    readonly reusable: (sessionId: SessionId) => boolean;\n}',
++  },
+   {
+     name: 'AppCastOverlayData',
+     declaration: 'export interface AppCastOverlayData {\n    readonly data: Readonly<Record<string, string | number | boolean>>;\n    readonly rect?: {\n        readonly x: number;\n        readonly y: number;\n        readonly width: number;\n        readonly height: number;\n    };\n}',
+@@ -9576,7 +9654,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'GenerateOptions',
+-    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n}',
++    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    turnId?: LlmTurnId;\n    purpose?: Purpose;\n}',
+   },
+   {
+     name: 'GenericCallView',
+@@ -10348,7 +10426,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'LlmModelInfo',
+-    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    badge?: LlmModelBadge;\n}',
++    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    badge?: LlmModelBadge;\n    catalogHidden?: true;\n}',
+   },
+   {
+     name: 'LlmModelReasoningInfo',
+@@ -10358,10 +10436,46 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'LlmNativeAuth',
+     declaration: 'export interface LlmNativeAuth {\n    env: readonly string[];\n    oauth: boolean;\n}',
+   },
++  {
++    name: 'LlmProviderCredentialState',
++    declaration: 'export type LlmProviderCredentialState = \'configured\' | \'missing\' | \'not-required\';',
++  },
++  {
++    name: 'LlmProviderCredentialWrite',
++    declaration: 'export type LlmProviderCredentialWrite = {\n    readonly kind: \'keep\';\n} | {\n    readonly kind: \'replace\';\n    readonly value: string;\n} | {\n    readonly kind: \'remove\';\n};',
++  },
++  {
++    name: 'LlmProviderFamily',
++    declaration: 'export interface LlmProviderFamily {\n    readonly id: LlmProviderFamilyId;\n    readonly displayName: string;\n    readonly maxInstances: number | null;\n    readonly settingsNs: string;\n    readonly instancesPath: readonly string[];\n}',
++  },
++  {
++    name: 'LlmProviderFamilyController',
++    declaration: 'export interface LlmProviderFamilyController {\n    listInstances(): readonly LlmProviderInstance[] | Promise<readonly LlmProviderInstance[]>;\n    saveAndTest(save: LlmProviderInstanceSave, signal?: AbortSignal): Promise<LlmProviderInstance>;\n    deleteInstance(instanceId: LlmProviderInstanceId, signal?: AbortSignal): Promise<void>;\n}',
++  },
++  {
++    name: 'LlmProviderFamilyId',
++    declaration: 'export type LlmProviderFamilyId = Branded<\'LlmProviderFamilyId\'>;',
++  },
+   {
+     name: 'LlmProviderInfo',
+     declaration: 'export interface LlmProviderInfo {\n    id: string;\n    name: string;\n}',
+   },
++  {
++    name: 'LlmProviderInstance',
++    declaration: 'export interface LlmProviderInstance {\n    readonly id: LlmProviderInstanceId;\n    readonly familyId: LlmProviderFamilyId;\n    readonly provider: string;\n    readonly displayName: string;\n    readonly enabled: boolean;\n    readonly active: boolean;\n    readonly settingsNs: string;\n    readonly settingsPath: readonly string[];\n    readonly credential: LlmProviderCredentialState;\n    readonly error?: string;\n}',
++  },
++  {
++    name: 'LlmProviderInstanceDraft',
++    declaration: 'export interface LlmProviderInstanceDraft {\n    readonly instanceId?: LlmProviderInstanceId;\n    readonly displayName: string;\n    readonly enabled: boolean;\n    readonly config: Readonly<Record<string, JsonValue>>;\n    readonly credential?: LlmProviderCredentialWrite;\n}',
++  },
++  {
++    name: 'LlmProviderInstanceId',
++    declaration: 'export type LlmProviderInstanceId = Branded<\'LlmProviderInstanceId\'>;',
++  },
++  {
++    name: 'LlmProviderInstanceSave',
++    declaration: 'export interface LlmProviderInstanceSave {\n    readonly instanceId: LlmProviderInstanceId;\n    readonly create: boolean;\n    readonly draft: LlmProviderInstanceDraft;\n}',
++  },
+   {
+     name: 'LlmReasoningEffortInfo',
+     declaration: 'export interface LlmReasoningEffortInfo {\n    id: ReasoningEffortId;\n    name: string;\n    description?: string;\n}',
+@@ -10376,11 +10490,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'LlmResolvedModelInfo',
+-    declaration: 'export interface LlmResolvedModelInfo extends LlmModelInfo {\n    context?: LlmModelContext;\n    defaultMaxTokens?: number;\n    reasoning?: LlmModelReasoningInfo;\n    systemPromptUpdate?: SystemPromptUpdate;\n    toolUpdate?: ToolUpdate;\n}',
++    declaration: 'export interface LlmResolvedModelInfo extends LlmModelInfo {\n    context?: LlmModelContext;\n    defaultMaxTokens?: number;\n    reasoning?: LlmModelReasoningInfo;\n    options?: readonly {\n        readonly id: string;\n        readonly name: string;\n        readonly defaultValue: string;\n        readonly values: readonly {\n            readonly id: string;\n            readonly name: string;\n        }[];\n    }[];\n    optionSelections?: readonly {\n        readonly model: string;\n        readonly values: Readonly<Record<string, string>>;\n    }[];\n    systemPromptUpdate?: SystemPromptUpdate;\n    toolUpdate?: ToolUpdate;\n}',
+   },
+   {
+     name: 'LlmRuntime',
+-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async isModelInCatalog(provider: string, model: string): Promise<boolean>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallCo /* …truncated — full shape in source */',
++    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerProviderFamily(family: LlmProviderFamily, controller: LlmProviderFamilyController): ProviderFamilyRegistrationHandle;\n    @Remote\n    listProviderFamilies(): LlmProviderFamily[];\n    @Remote\n    listProviderInstances(): Promise<LlmProviderInstance[]>;\n    @Remote\n    saveProviderInstance(familyId: string, draft: LlmProviderInstanceDraft, signal: AbortSignal): Promise<LlmProviderInstance>;\n    @Remote\n    deleteProviderInstance(familyId: string, instanceId: string, signal: AbortSignal): Promise<void>;\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: st /* …truncated — full shape in source */',
++  },
++  {
++    name: 'LlmTurnId',
++    declaration: 'export type LlmTurnId = Branded<\'LlmTurnId\'>;',
+   },
+   {
+     name: 'LocalAtInput',
+@@ -10450,6 +10568,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'ManualCompactAgentContext',
+     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
+   },
++  {
++    name: 'ManualCompactionTarget',
++    declaration: 'export interface ManualCompactionTarget {\n    readonly provider: string;\n    readonly model: string;\n}',
++  },
+   {
+     name: 'MarketCompatibility',
+     declaration: 'export type MarketCompatibility = {\n    readonly compatible: true;\n} | {\n    readonly compatible: false;\n    readonly runtimeVersion: string;\n    readonly requirements: Readonly<Record<string, string>>;\n    readonly exempted: boolean;\n};',
+@@ -10722,6 +10844,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'Model',
+     declaration: 'export interface Model {\n    current(): Readonly<ModelSelection> | undefined;\n    select(selection: Readonly<ModelSelection>): void;\n}',
+   },
++  {
++    name: 'ModelCallAccounting',
++    declaration: 'export interface ModelCallAccounting {\n    readonly scope: \'call\' | \'turn\';\n    readonly costs: readonly ModelCallCost[];\n}',
++  },
++  {
++    name: 'ModelCallCost',
++    declaration: 'export interface ModelCallCost {\n    readonly kind: ModelCostKind;\n    readonly amount: MonetaryAmount;\n    readonly source: string;\n    readonly tariffVersion?: string;\n    readonly breakdown?: ModelCostBreakdown;\n}',
++  },
+   {
+     name: 'ModelCatalog',
+     declaration: 'export interface ModelCatalog {\n    readonly default: ModelCatalogSelection;\n    readonly routableProviders: readonly string[];\n    readonly groups: readonly ModelProviderGroup[];\n    readonly failures: readonly ModelCatalogFailure[];\n}',
+@@ -10732,12 +10862,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'ModelCatalogModel',
+-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
++    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly inputModalities?: readonly ModelModality[];\n    readonly context?: {\n        readonly contextWindow: number;\n    };\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n    readonly options?: NonNullable<LlmResolvedModelInfo[\'options\']>;\n    readonly optionSelections?: readonly {\n        readonly model: string;\n        readonly values: Readonly<Record<string, string>>;\n        readonly context?: {\n            readonly contextWindow: number;\n        };\n    }[];\n}',
+   },
+   {
+     name: 'ModelCatalogSelection',
+     declaration: 'export interface ModelCatalogSelection {\n    readonly provider: string;\n    readonly model: string;\n    readonly reasoningEffort?: string;\n}',
+   },
++  {
++    name: 'ModelCostBreakdown',
++    declaration: 'export interface ModelCostBreakdown {\n    readonly inputNanos?: number;\n    readonly outputNanos?: number;\n    readonly cacheReadNanos?: number;\n    readonly cacheWriteNanos?: number;\n}',
++  },
++  {
++    name: 'ModelCostKind',
++    declaration: 'export type ModelCostKind = \'reported\' | \'estimated\' | \'virtual\';',
++  },
+   {
+     name: 'ModelMessageSource',
+     declaration: 'export interface ModelMessageSource extends AssistantProviderMetadata {\n    kind: \'model\';\n}',
+@@ -10762,6 +10900,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'ModelReasoningEffort',
+     declaration: 'export interface ModelReasoningEffort {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
+   },
++  {
++    name: 'ModelStatus',
++    declaration: 'export type ModelStatus = {\n    [K in keyof ModelStatusMap]: {\n        readonly kind: K;\n    } & ModelStatusMap[K];\n}[keyof ModelStatusMap];',
++  },
++  {
++    name: 'ModelStatusMap',
++    declaration: 'export interface ModelStatusMap {\n    \'reasoning-token-progress\': {\n        readonly deltaTokens: number;\n        readonly basis: \'reported\' | \'estimated\';\n    };\n}',
++  },
+   {
+     name: 'ModEvents',
+     declaration: 'export interface ModEvents {\n    \'session.start\': {\n        input: SessionStartInput;\n        result: SessionStartResult;\n    };\n    \'session.end\': {\n        input: SessionEndInput;\n        result: SessionEndResult;\n    };\n    \'prompt.submit\': {\n        input: PromptSubmitInput;\n        result: PromptSubmitResult;\n    };\n    \'turn.start\': {\n        input: TurnStartInput;\n        result: TurnStartResult;\n    };\n    \'turn.complete\': {\n        input: TurnCompleteInput;\n        result: TurnCompleteResult;\n    };\n    \'tool.call\': {\n        input: ToolCallInput;\n        result: ToolCallResult;\n    };\n    \'command.run\': {\n        input: CommandRunInput;\n        result: CommandRunResult;\n    };\n    \'ui.render\': {\n        input: UiRenderInput;\n        result: UiRenderResult;\n    };\n}',
+@@ -10786,6 +10932,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'ModTier',
+     declaration: 'export type ModTier = \'prepend\' | \'user\' | \'append\' | \'builtin\' | \'core\';',
+   },
++  {
++    name: 'MonetaryAmount',
++    declaration: 'export interface MonetaryAmount {\n    readonly currency: string;\n    readonly nanos: number;\n}',
++  },
+   {
+     name: 'NativeFileApplication',
+     declaration: 'export interface NativeFileApplication {\n    readonly id: string;\n    readonly name: string;\n    readonly default: boolean;\n    readonly icon: string | null;\n}',
+@@ -11066,6 +11216,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'PiAiThinkingTokenBudgetField',
+     declaration: 'export type PiAiThinkingTokenBudgetField = NonNullable<OpenAICompletionsCompat[\'thinkingTokenBudgetField\']>;',
+   },
++  {
++    name: 'PlannedHandover',
++    declaration: 'export interface PlannedHandover {\n    readonly drained: Promise<void>;\n    release(): void;\n}',
++  },
+   {
+     name: 'PlatformSession',
+     declaration: 'export interface PlatformSession {\n    readonly origin: string;\n    readonly token: string;\n    readonly userId: AccountUserId | null;\n    readonly embeddedPageDist?: string;\n    readonly requestHeaders?: Readonly<Record<string, string>>;\n}',
+@@ -11318,6 +11472,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'PromptSubmitResult',
+     declaration: 'export type PromptSubmitResult = {\n    text: string;\n    context?: readonly string[];\n    drop?: undefined;\n} | {\n    drop: string;\n    text?: undefined;\n    context?: undefined;\n};',
+   },
++  {
++    name: 'ProviderFamilyRegistrationHandle',
++    declaration: 'export interface ProviderFamilyRegistrationHandle {\n    (): void;\n    changed(): void;\n}',
++  },
+   {
+     name: 'ProviderRequestId',
+     declaration: 'export type ProviderRequestId = Branded<\'ProviderRequestId\'>;',
+@@ -11446,6 +11604,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'ReconnectShareRequest',
+     declaration: 'export interface ReconnectShareRequest {\n    readonly shareId: string;\n}',
+   },
++  {
++    name: 'RecoveryCheckpoint',
++    declaration: 'export interface RecoveryCheckpoint {\n    readonly sessionId: SessionId;\n    readonly seq: SessionSeq;\n    readonly turnEndSeq: SessionSeq;\n    readonly nonce: string;\n}',
++  },
+   {
+     name: 'RecurringScheduleRecord',
+     declaration: 'export type RecurringScheduleRecord = EveryScheduleRecord | DailyScheduleRecord | WeeklyScheduleRecord | CronScheduleRecord | RRuleScheduleRecord;',
+@@ -11602,10 +11764,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'RequestErrorAction',
+     declaration: 'export type RequestErrorAction = {\n    kind: \'retry\';\n} | undefined;',
+   },
+-  {
+-    name: 'RequestHeaderReason',
+-    declaration: 'export type RequestHeaderReason = \'initial\' | \'resume\' | \'change\' | \'series\';',
+-  },
+   {
+     name: 'RequestImageAttachment',
+     declaration: 'export interface RequestImageAttachment {\n    variantId: ImageVariantId;\n    attachment: ImageAttachmentRef;\n    data: Uint8Array;\n    mediaType: ImageMediaType;\n    bytes: number;\n    width: number;\n    height: number;\n    depth: \'uchar\';\n    space: \'srgb\';\n    hasAlpha: boolean;\n}',
+@@ -12024,7 +12182,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'SessionData',
+-    declaration: 'export interface SessionData extends ReadonlySessionData {\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n}',
++    declaration: 'export interface SessionData extends ReadonlySessionData {\n    flushAndReadStoredEvents?(fromSeq: SessionLogOffset): Promise<readonly SessionEvent[]>;\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n}',
+   },
+   {
+     name: 'SessionDataCreateOptions',
+@@ -12064,7 +12222,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'SessionEventMap',
+-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'developer/message\': {\n        turn: number;\n        step: number;\n        message: DeveloperMessage;\n        headerSeq?: SessionSeq;\n    };\n    \'system/message\': {\n        turn: number;\n        step: number;\n        message: SystemMessage;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        stream: AssistantStreamRecord[];\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'assistant/attempt\': {\n        turn: number;\n        step: number;\n        stream: AssistantStreamRecord[];\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n            reason?: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n        startsSeries?: true;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': {\n   /* …truncated — full shape in source */',
++    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'developer/message\': {\n        turn: number;\n        step: number;\n        message: DeveloperMessage;\n        headerSeq?: SessionSeq;\n    };\n    \'system/message\': {\n        turn: number;\n        step: number;\n        message: SystemMessage;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        stream: AssistantStreamRecord[];\n        usage?: TokenUsage;\n        accounting?: ModelCallAccounting;\n        statuses?: readonly TimedModelStatus[];\n        interrupted?: true;\n    };\n    \'assistant/attempt\': {\n        turn: number;\n        step: number;\n        stream: AssistantStreamRecord[];\n        accounting?: ModelCallAccounting;\n        statuses?: readonly TimedModelStatus[];\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n            reason?: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/ /* …truncated — full shape in source */',
+   },
+   {
+     name: 'SessionEventMetadataFilter',
+@@ -13028,7 +13186,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'StreamChunk',
+-    declaration: 'export type StreamChunk = {\n    type: \'block-start\';\n    index: number;\n    blockType: ContentBlockType;\n} | {\n    type: \'text-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'reasoning-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'tool-call-delta\';\n    index: number;\n    id: ToolCallId;\n    name?: string;\n    argumentsDelta: string;\n} | {\n    type: \'block-end\';\n    index: number;\n    block: ContentBlock;\n} | {\n    type: \'usage\';\n    usage: TokenUsage;\n} | {\n    type: \'finish\';\n    reason: FinishReason;\n    replayState?: ReplayEnvelope;\n};',
++    declaration: 'export type StreamChunk = {\n    type: \'block-start\';\n    index: number;\n    blockType: ContentBlockType;\n} | {\n    type: \'text-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'reasoning-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'tool-call-delta\';\n    index: number;\n    id: ToolCallId;\n    name?: string;\n    argumentsDelta: string;\n} | {\n    type: \'block-end\';\n    index: number;\n    block: ContentBlock;\n} | {\n    type: \'usage\';\n    usage: TokenUsage;\n    accounting?: ModelCallAccounting;\n    statuses?: readonly ModelStatus[];\n} | {\n    type: \'finish\';\n    reason: FinishReason;\n    accounting?: ModelCallAccounting;\n    statuses?: readonly ModelStatus[];\n    replayState?: ReplayEnvelope;\n};',
+   },
+   {
+     name: 'SubagentActivation',
+@@ -13486,6 +13644,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'TextProps',
+     declaration: 'export interface TextProps {\n    readonly color?: string | undefined;\n    readonly bold?: boolean | undefined;\n    readonly dimColor?: boolean | undefined;\n    readonly italic?: boolean | undefined;\n    readonly underline?: boolean | undefined;\n    readonly children?: UiNode | undefined;\n}',
+   },
++  {
++    name: 'TimedModelStatus',
++    declaration: 'export interface TimedModelStatus {\n    readonly time: number;\n    readonly status: ModelStatus;\n}',
++  },
+   {
+     name: 'TimedUserQuestionResult',
+     declaration: 'export type TimedUserQuestionResult = AskUserQuestionAnswer | {\n    pending: true;\n    callId: ToolCallId;\n};',

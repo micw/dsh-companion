@@ -56,7 +56,9 @@ test('public inner modes are private in snapshots, unchanged in source, and rest
   const file = join(f.home, 'attachments', 'synthetic');
   await chmod(join(f.home, 'attachments'), 0o755);
   await chmod(file, 0o644);
-  await writeFile(join(f.home, 'executable'), 'synthetic-script', { mode: 0o755 });
+  await writeFile(join(f.home, 'executable'), 'synthetic-script');
+  // The process umask must not silently narrow this fixture's original mode.
+  await chmod(join(f.home, 'executable'), 0o755);
   const mode = async path => (await stat(path)).mode & 0o777;
   await createOfflineSnapshot(f.home, f.snapshot, identity);
   assert.equal(await mode(join(f.home, 'attachments')), 0o755);

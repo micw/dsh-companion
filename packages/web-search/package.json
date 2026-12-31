@@ -15,14 +15,14 @@
   "files": ["lib/**/*.js", "lib/**/*.d.ts", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map"],
   "scripts": { "build": "tsc -p tsconfig.json && tsdown", "test": "pnpm run build && node --test tests/*.test.mjs", "typecheck": "tsc -p tsconfig.json --noEmit" },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/cordis-plugin-loader": "1.1.0",
-    "@deepseek-ai/dsh-web": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-credentials": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-config-editor": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-settings": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-storage-domain": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.3"
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.1",
+    "@deepseek-ai/dsh-web": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-config-editor": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4"
   },
   "dependencies": { "@deepseek-ai/schemastery": "link:../../../deepseek-harness/vendor/schemastery", "zod": "4.6.6" },
   "devDependencies": {
@@ -39,5 +39,5 @@
     "@types/node": "^22.0.0",
     "tsdown": "^0.22.2", "typescript": "~6.0.3"
   },
-  "engines": { "node": ">=24.9.0" }
+  "engines": { "node": "^24.22.3 || >=26.13.1" }
 }

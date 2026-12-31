@@ -5,6 +5,20 @@
     fallbacks:
       standard: dsh-companion
 
+# Keep the Companion token exchange, remote gateway and restricted preset as
+# the only public entry points. Do not mount unrestricted messaging or CUA.
+- id: remote-connection
+  disabled: true
+
+- id: tool-session-control
+  disabled: true
+
+- id: ui-cua
+  disabled: true
+
+- id: cua-runtime
+  disabled: true
+
 - id: llm-deepseek
   disabled: true
 
@@ -62,6 +76,9 @@
 
     - id: dsh-companion-remote-access
       name: '@dsh-companion/remote-access'
+
+    - id: dsh-companion-runtime-handover
+      name: '@dsh-companion/runtime-handover'
 
     - id: dsh-companion-session-title
       name: '@dsh-companion/session-title'

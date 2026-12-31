@@ -4,7 +4,7 @@ The additive `Gateway checks and container` workflow leaves the existing VSIX re
 
 ## Build interface
 
-Use Node.js 24.9.0 or newer and pnpm 11.28.5. CI pins Node 24.21.0 and reuses the exact reviewed Actions SHAs from the existing release workflow.
+Use Node.js 24.22.3 (24.x) or 26.13.1+ and pnpm 11.28.5. CI pins Node 24.22.3 and reuses the exact reviewed Actions SHAs from the existing release workflow.
 
 ```bash
 pnpm install --frozen-lockfile

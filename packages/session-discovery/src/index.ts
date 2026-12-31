@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
-import type {} from '@deepseek-ai/dsh-session-query'
+import type { SessionSearchRequest } from '@deepseek-ai/dsh-session-query'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 
 import { streamActiveJobs, type ActivityServices } from './activeJobs.js'
@@ -75,16 +75,19 @@ export class CompanionSessionDiscovery extends TypertRemoteService {
     }
     const startedIndexing = status()
     if (workspace?.length === 0) return { items: [], hasMore: false, indexing: startedIndexing }
-    const page = await provider.searchSessions({
+    const search: SessionSearchRequest & { sidebarOnly: true } = {
+      sidebarOnly: true,
       query: query.trim(),
       ...(workspace === undefined ? {} : { sessionFilters: [{ kind: 'cwd', values: workspace }] }),
       eventFilters: [{ kind: 'type', values: ['session/title', 'user/message', 'assistant/message'] },
         { kind: 'surface', values: ['current', 'log-only'] }],
       limit: LIMIT,
-    }, { signal })
+    }
+    const page = await provider.searchSessions(search, { signal })
     signal.throwIfAborted()
     const items: DiscoveryItem[] = []
     for (const { header, bestMatch } of page.items.slice(0, LIMIT)) {
+      if (header.origin !== undefined && header.origin !== 'rewind') continue
       const { sessionId, seq, type, time, snippet, surface } = bestMatch
       if (sessionId !== header.id || (workspace !== undefined && (header.cwd === undefined || !workspace.includes(header.cwd)))) continue
       if (type !== 'session/title' && type !== 'user/message' && type !== 'assistant/message') continue

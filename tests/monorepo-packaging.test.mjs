@@ -28,7 +28,7 @@ test('all product DSH peers match the exact managed runtime pin', async () => {
     }
   }
   const openrouter = JSON.parse(await readFile(join(packages, 'providers', 'openrouter', 'package.json'), 'utf8'));
-  assert.equal(openrouter.dependencies['@earendil-works/pi-ai'], '1.3.0');
+  assert.equal(openrouter.dependencies['@earendil-works/pi-ai'], '1.9.0');
 });
 
 test('provider packages are optional workspace plugins at the same product revision', async () => {
@@ -83,6 +83,19 @@ test('runtime staging flattens all optional providers and preserves profile load
     assert.equal(entries.includes('chat-ui'), false, 'browser-only UI must not enter the managed backend payload');
     assert.equal(entries.includes('web-search'), true);
     assert.equal(entries.includes('web-search-brave'), true);
+    const handoverDir = join(destination, 'runtime-handover');
+    const handover = JSON.parse(await readFile(join(handoverDir, 'package.json'), 'utf8'));
+    const bundleDir = join(destination, 'bundle');
+    const bundle = JSON.parse(await readFile(join(bundleDir, 'package.json'), 'utf8'));
+    assert.equal(handover.name, '@dsh-companion/runtime-handover');
+    assert.equal(handover.peerDependencies['@deepseek-ai/dsh-api-remote-access'], 'workspace:*');
+    assert.equal(handover.peerDependencies['@deepseek-ai/cordis'], 'workspace:~');
+    assert.equal(handover.devDependencies, undefined);
+    await access(join(handoverDir, handover.main));
+    await access(join(handoverDir, handover.exports['./typert'].default));
+    assert.equal(bundle.dependencies[handover.name], 'workspace:*');
+    assert.match(await readFile(join(bundleDir, 'cordis.patch.yml'), 'utf8'),
+      /id: dsh-companion-runtime-handover\n\s+name: '@dsh-companion\/runtime-handover'/u);
     for (const provider of PRODUCT_PROVIDERS) {
       const dir = join(destination, provider.name.split('/')[1]);
       const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));

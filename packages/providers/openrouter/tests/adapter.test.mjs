@@ -90,6 +90,31 @@ const reasoningToolEvents = [
   '[DONE]',
 ]
 
+test('pi-ai applies the configured image dimensions and raw-byte cap within the shared budget', async t => {
+  const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+  t.after(() => server.close())
+  const generation = new OpenRouterCatalogGeneration(decodeOpenRouterCatalog(catalogPayload()), 'openrouter', server.url)
+  const attachment = { attachmentId: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png', width: 640, height: 480, bytes: 1 }
+  for (const [cap, expected] of [[500, 300], [200, 200]]) {
+    let target
+    const route = new OpenRouterAdapter({
+      generation: async () => generation,
+      apiKey: async () => 'test-key',
+      limits: () => ({ ...LIMITS, maxRequestImages: 3, imageOffloadCountQuantum: 1,
+        maxRequestImageBytes: 800, requestImageBudgetCount: 2, requestImageMaxDimension: 320, requestImageMaxBytes: cap }),
+      resolveAttachments: () => ({
+        async readImageRequest(ref, size) {
+          target = size
+          return { attachment: ref, ...size, data: Uint8Array.of(1), mediaType: ref.mediaType, bytes: 1 }
+        },
+      }),
+    })
+    await collect(route.stream({ provider: 'openrouter', model: 'acme/reasoner',
+      messages: [{ role: 'user', content: [{ type: 'image', attachment }] }] }))
+    assert.deepEqual(target, { width: 320, height: 240, maxImageBytes: expected, imageTargetBytes: expected })
+  }
+})
+
 test('reuses PiAiAdapter for a complete text stream', async (t) => {
   const server = await mockServer([{ events: textEvents }])
   t.after(() => server.close())

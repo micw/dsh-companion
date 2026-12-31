@@ -23,7 +23,7 @@ Users create and edit instances through DSH's provider-instance operations rathe
 
 Deleted instance IDs are retained as tombstones and cannot be rebound. Historical Session routes therefore become unavailable rather than resolving to a newly created account. Explicit manual migration may retain the legacy `openrouter` route for an imported instance.
 
-`baseURL` defaults to `https://openrouter.ai/api/v1`. Stream-idle and image-request bounds are configurable and default to the same values used by DSH's pi-ai data plane. Retry policy uses DSH's provider-owned retry contract.
+`baseURL` defaults to `https://openrouter.ai/api/v1`. Stream-idle and image-request bounds are configurable. DSH divides `maxRequestImageBytes` (20 MiB of base64) by `requestImageBudgetCount` (20, at least four bytes per slot) and applies `requestImageMaxBytes` (1 MiB) as an additional raw-byte cap. `requestImageMaxDimension` optionally overrides the model's width and height ceilings. Retry policy uses DSH's provider-owned retry contract.
 
 ## Catalog and account state
 

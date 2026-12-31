@@ -24,6 +24,8 @@ export interface OpenRouterPiAiLimits {
   readonly maxRequestImages: number
   readonly imageOffloadCountQuantum: number
   readonly maxRequestImageBytes: number
+  readonly requestImageBudgetCount?: number
+  readonly requestImageMaxDimension?: number
   readonly requestImagePixelBudget: number
   readonly requestImageMaxBytes: number
 }
@@ -150,7 +152,9 @@ export class OpenRouterAdapter extends LlmAdapter {
       imageOffloadCountQuantum: limits.imageOffloadCountQuantum,
       maxRequestImageBytes: limits.maxRequestImageBytes,
       requestImagePixelBudget: limits.requestImagePixelBudget,
-      requestImageMaxBytes: limits.requestImageMaxBytes,
+      requestImageBudgetCount: limits.requestImageBudgetCount ?? 20,
+      ...limits.requestImageMaxDimension === undefined ? {} : { requestImageMaxDimension: limits.requestImageMaxDimension },
+      maxImageBytes: limits.requestImageMaxBytes,
       retryPolicy: this.options.retryPolicy?.() ?? resolveRetryPolicy(undefined, 'OpenRouter retry policy'),
       configuredMaxTokens: new Map(),
       modelErrors: new Map(),

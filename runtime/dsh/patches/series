@@ -3,11 +3,11 @@
 0003-add-manual-compaction-route.patch
 0004-add-agent-preset-fallback.patch
 0006-add-agent-session-title-proposal.patch
-0007-label-configured-user-global-instructions.patch
 0009-reproducible-sea-bootstrap.patch
-0010-reuse-unchanged-live-search-observations.patch
-0011-search-api-lookahead.patch
 0012-explicit-title-refresh-route.patch
 0013-bash-sandbox-context.patch
 0014-add-model-option-catalog-transport.patch
+0015-planned-handover-admission.patch
+0016-planned-recovery-candidate.patch
+0017-startup-recovery-fence.patch
 0018-skip-identical-node-pty-prebuild-files.patch

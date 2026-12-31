@@ -11,10 +11,11 @@ import { parseArgs } from 'node:util';
 import { stageCompanionPackages } from './stage-companion.mjs';
 import { compilePairedCompanion } from './compile-paired.mjs';
 import { validateResourceLayout } from './resource-layout.mjs';
+import { verifySeaPrivacy } from './sea-privacy.mjs';
 import { loadUpstreamManifest, patchSetSha256 } from './manifest.mjs';
 
 const TARGET = 'linux-x64';
-const NODE_TARGET = 'node24.21.0-linux-x64';
+const NODE_TARGET = 'node24-linux-x64';
 const { values } = parseArgs({
   options: {
     source: { type: 'string' },
@@ -42,21 +43,26 @@ delete buildEnvironment.NODE_OPTIONS;
 let paired;
 await requireAbsent(output, 'Runtime payload output');
 await mkdir(dirname(output), { recursive: true, mode: 0o700 });
-const prepared = join(dirname(output), '.dsh-companion-dsh-source-linux-x64');
-await requireAbsent(prepared, 'Prepared DSH build directory');
+// Keep the sibling name used by relative module labels stable, but never
+// share a checkout (or a cleanup target) between independent builds.
+const buildRoot = await mkdtemp(join(dirname(output), '.companion-build-'));
+const prepared = join(buildRoot, 'deepseek-harness');
 try {
   await run(process.execPath, [
     resolve(import.meta.dirname, 'prepare.mjs'),
     '--source', source,
     '--output', prepared,
   ]);
+  // RC4 accepts a major-only CLI target; the upstream lock selects the exact binary.
+  const primaryLock = JSON.parse(await readFile(join(prepared, 'scripts/primary-runtime/lock.json'), 'utf8'));
+  if (primaryLock.nodeVersion !== '24.22.3') throw new Error('Unreviewed DSH primary Node version');
   await run('pnpm', ['install', '--frozen-lockfile'], { cwd: prepared, env: buildEnvironment });
   await run('pnpm', ['run', 'build'], { cwd: prepared, env: buildEnvironment });
   paired = await compilePairedCompanion(prepared, resolve(import.meta.dirname, '../../..'), buildEnvironment);
   const profileBundles = await stageCompanionPackages(prepared, paired.root);
   await run('pnpm', ['install', '--no-frozen-lockfile'], { cwd: prepared, env: buildEnvironment });
   const clientBundle = join(prepared, 'dist-exe', 'dsh-companion-client-runtime.js');
-  await bundleClientRuntime(prepared, clientBundle);
+  await bundleClientRuntime(prepared, paired.root, clientBundle);
   await run('pnpm', [
     'exec', 'tsx', 'scripts/build-exe-for-python-sdk.ts',
     '--targets', NODE_TARGET,
@@ -66,6 +72,8 @@ try {
   await mkdir(output, { recursive: true, mode: 0o700 });
   const executableName = 'dsh';
   const sourceExecutable = join(prepared, 'dist-exe', 'deepseek-harness-sdk-runtime-linux-x64');
+  const resourceCount = verifySeaPrivacy(await readFile(sourceExecutable), [buildRoot, paired.root]);
+  console.log(`Verified ${resourceCount} compressed SEA resources`);
   const sourceRipgrep = `${sourceExecutable}-rg`;
   const sourceResources = join(prepared, 'dist-exe', 'linux-x64');
   await validateResourceLayout(sourceResources);
@@ -126,7 +134,7 @@ try {
   throw error;
 } finally {
   await paired?.dispose();
-  await rm(prepared, { recursive: true, force: true });
+  await rm(buildRoot, { recursive: true, force: true });
 }
 
 async function copyArtifact(from, to, executable) {
@@ -205,11 +213,8 @@ async function removeCaseInsensitiveTerminfoAliases(resources) {
   }
 }
 
-async function bundleClientRuntime(prepared, outfile) {
-  const esbuild = await import(pathToFileURL(resolve(
-    import.meta.dirname,
-    '../../../vscode/node_modules/esbuild/lib/main.js',
-  )).href);
+async function bundleClientRuntime(prepared, pairedRoot, outfile) {
+  const esbuild = await import(pathToFileURL(join(pairedRoot, 'vscode/node_modules/esbuild/lib/main.js')).href);
   await esbuild.build({
     absWorkingDir: prepared,
     entryPoints: [join(prepared, 'packages/api/client-runtime/lib/index.js')],

@@ -25,7 +25,7 @@ test('master and tag packaging share one timestamp and restore only exact output
   assert.match(workflow, /Compute content-addressed Runtime identity[\s\S]*Restore verified Runtime payload candidate[\s\S]*Package VSIX and smoke-test/);
   assert.equal((workflow.match(/restore-keys:/g) ?? []).length, 1, 'Only dependency downloads may use partial-key fallback');
   assert.match(workflow, /retention-days: 7/);
-  assert.match(workflow, /node-version: 24\.21\.0/);
+  assert.match(workflow, /node-version: 24\.22\.3/);
   assert.match(workflow, /version: 11\.28\.5/);
   assert.match(workflow, /pnpm test\s+pnpm run test:runtime-inputs/);
   assert.equal((workflow.match(/DSH_COMPANION_EXPECTED_RUNTIME_ID: \$\{\{ steps\.runtime\.outputs\.runtimeId \}\}/g) ?? []).length, 2);

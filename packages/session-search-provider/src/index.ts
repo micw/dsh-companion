@@ -107,11 +107,14 @@ export default class CompanionSessionQueryEngine extends SessionQueryEngine {
     }
   }
 
-  override async searchSessions(request: SessionSearchRequest, exec?: SessionSearchExecContext) {
+  override async searchSessions(request: SessionSearchRequest & { sidebarOnly?: boolean }, exec?: SessionSearchExecContext) {
     const normalized = normalizeSearch(request)
     const result = await this.query({ ...normalized,
       ...(exec?.signal === undefined ? {} : { signal: exec.signal }),
-      sessionFilters: materializeSessionResultFilters(request.sessionFilters ?? []),
+      sessionFilters: [
+        ...materializeSessionResultFilters(request.sessionFilters ?? []),
+        ...(request.sidebarOnly ? [{ kind: 'origin' as const, values: [null, 'rewind'] }] : []),
+      ],
       eventFilters: metadataFilters(request.eventFilters),
     })
     return {
@@ -301,6 +304,8 @@ export default class CompanionSessionQueryEngine extends SessionQueryEngine {
   private replace(record: SessionRecord, events: Parameters<typeof slimDocuments>[1]) {
     const { header, live, persisted } = record
     return this.index.replace({ sessionId: header.id, header: record, live, persisted, createdAt: header.createdAt,
-      cwd: header.cwd ?? null, parent: header.parentSession ?? null, outline: outlineEntries(events), documents: slimDocuments(header.id, events) })
+      cwd: header.cwd ?? null, parent: header.parentSession ?? null,
+      ...(header.origin === undefined ? {} : { origin: header.origin }),
+      outline: outlineEntries(events), documents: slimDocuments(header.id, events) })
   }
 }

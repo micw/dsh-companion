@@ -4,13 +4,13 @@
 
 Sessions durably record the preset id used when they were created. Companion previously created Sessions with DSH's shipped `standard` preset, but its own restricted roster exposes only `dsh-companion`. Those Sessions must remain resumable without re-exposing the shipped presets or rewriting committed Session data.
 
-## 0.2.2-rc.3 semantic port
+## 0.3.0-rc.4 semantic port
 
-The registry now owns a durable preset projection and scope leases. Compatibility resolution remains one-step and direct declarations win; retained generation mounting returns the requested durable identity while composition inspection reports the actual declaration. The focused registry suite passes 37 tests including roster-hidden retired identity mounting.
+The registry now owns a durable preset projection and scope leases. Compatibility resolution remains one-step and direct declarations win; retained generation mounting returns the requested durable identity while composition inspection reports the actual declaration. The registry rechecks the resolved definition after asynchronous diagnostics and uses the same lookup for the pre-Turn selection fast path. The retired identity stays out of the roster.
 
 ## Scope
 
-The patch adds an optional `fallbacks` map to `@deepseek-ai/dsh-agent-presets`. Resolution still prefers an available preset with the requested id. Only when that id is unavailable does it resolve the configured replacement. Fallback keys do not appear in the roster, and the Session record retains its original preset id. Companion maps only the retired `standard` id to `dsh-companion`.
+The patch adds an optional `fallbacks` map to `@deepseek-ai/dsh-agent-preset-registry`. Resolution still prefers an available preset with the requested id. Only when that id is unavailable does it resolve the configured replacement. Fallback keys do not appear in the roster, and the Session record retains its original preset id. Companion maps only the retired `standard` id to `dsh-companion`.
 
 ## Alternatives
 

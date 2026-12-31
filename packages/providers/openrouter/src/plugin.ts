@@ -10,7 +10,6 @@ import type {} from '@deepseek-ai/dsh-config-editor'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import {
-  assertUsableApiKey,
   LlmError,
   LlmProviderFamilyId,
   LlmProviderInstanceId,
@@ -35,7 +34,7 @@ import type {
   CompanionProviderCatalogSource,
   CompanionProviderId as CompanionProviderRouteId,
 } from '@dsh-companion/provider-catalog'
-import { CompanionProviderId } from '@dsh-companion/provider-catalog'
+import { CompanionProviderId, requireProviderApiKey } from '@dsh-companion/provider-catalog'
 import { projectOpenRouterAccount } from './account.js'
 import { OpenRouterAdapter } from './adapter.js'
 import {
@@ -77,9 +76,13 @@ export interface OpenRouterInstanceConfig {
   imageOffloadCountQuantum?: number
   /** Aggregate base64 image payload bound passed to PiAiAdapter. */
   maxRequestImageBytes?: number
+  /** Fixed divisor used to share the aggregate base64 budget. */
+  requestImageBudgetCount?: number
+  /** Optional per-image width and height ceiling. */
+  requestImageMaxDimension?: number
   /** Per-image pixel budget passed to PiAiAdapter. */
   requestImagePixelBudget?: number
-  /** Per-image encoded-byte target passed to PiAiAdapter. */
+  /** Per-image encoded-byte cap passed to PiAiAdapter. */
   requestImageMaxBytes?: number
 }
 
@@ -102,6 +105,8 @@ const InstanceConfig: z<OpenRouterInstanceConfig> = z.object({
   maxRequestImages: z.number().step(1).min(1).default(50),
   imageOffloadCountQuantum: z.number().step(1).min(1),
   maxRequestImageBytes: z.number().step(1).min(1).default(20 * 1024 * 1024),
+  requestImageBudgetCount: z.number().step(1).min(1).default(20),
+  requestImageMaxDimension: z.number().step(1).min(1),
   requestImagePixelBudget: z.number().step(1).min(1).default(2048 * 2048),
   requestImageMaxBytes: z.number().step(1).min(1).default(1024 * 1024),
 })
@@ -130,6 +135,8 @@ interface ResolvedInstanceConfig {
   readonly maxRequestImages: number
   readonly imageOffloadCountQuantum: number
   readonly maxRequestImageBytes: number
+  readonly requestImageBudgetCount: number
+  readonly requestImageMaxDimension?: number
   readonly requestImagePixelBudget: number
   readonly requestImageMaxBytes: number
 }
@@ -288,7 +295,7 @@ class OpenRouterInstanceRuntime {
     if (credential === undefined) {
       throw new LlmError(`OpenRouter has no credential for ${config.apiKeyEnv}`, 'MISSING_CREDENTIAL')
     }
-    const apiKey = assertUsableApiKey(credential.value, 'provider-openrouter', config.apiKeyEnv)
+    const apiKey = requireProviderApiKey(credential.value, 'provider-openrouter', config.apiKeyEnv)
     return {
       apiKey,
       client: new OpenRouterClient({ baseURL: config.baseURL, apiKey }),
@@ -384,7 +391,7 @@ async function saveAndTest(
   let stagedRef: CredentialRef | undefined
   let apiKey: string
   if (save.draft.credential?.kind === 'replace') {
-    apiKey = assertUsableApiKey(save.draft.credential.value, 'provider-openrouter', 'submitted credential')
+    apiKey = requireProviderApiKey(save.draft.credential.value, 'provider-openrouter', 'submitted credential')
     const generation = randomUUID().replaceAll('-', '_')
     stagedRef = credentialRef(`DSH_COMPANION_OPENROUTER_${id.replace(/[^A-Za-z0-9]/gu, '_')}_${generation}`)
     nextRef = stagedRef
@@ -395,9 +402,10 @@ async function saveAndTest(
     if (nextRef === undefined) throw new LlmError('A new OpenRouter instance requires a credential', 'MISSING_CREDENTIAL')
     const resolved = await ctx.credentials.resolve(nextRef)
     if (resolved === undefined) throw new LlmError('The OpenRouter credential is not configured', 'MISSING_CREDENTIAL')
-    apiKey = assertUsableApiKey(resolved.value, 'provider-openrouter', nextRef)
+    apiKey = requireProviderApiKey(resolved.value, 'provider-openrouter', nextRef)
   }
   const candidate = resolveInstance(id, {
+    ...previous,
     ...input,
     displayName,
     enabled: save.draft.enabled,
@@ -454,7 +462,7 @@ async function replaceConfig(
 function decodeDraft(value: Readonly<Record<string, unknown>>): OpenRouterInstanceConfig {
   const allowed = new Set([
     'baseURL', 'retryPolicy', 'streamIdleTimeoutMs', 'maxRequestImages', 'imageOffloadCountQuantum', 'maxRequestImageBytes',
-    'requestImagePixelBudget', 'requestImageMaxBytes',
+    'requestImageBudgetCount', 'requestImageMaxDimension', 'requestImagePixelBudget', 'requestImageMaxBytes',
   ])
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) throw new LlmError(`OpenRouter config field "${key}" is not editable`, 'INVALID_CONFIG')
@@ -490,8 +498,10 @@ function storedInstance(config: ResolvedInstanceConfig): OpenRouterInstanceConfi
         },
     streamIdleTimeoutMs: config.streamIdleTimeoutMs,
     maxRequestImages: config.maxRequestImages,
-      imageOffloadCountQuantum: config.imageOffloadCountQuantum,
-      maxRequestImageBytes: config.maxRequestImageBytes,
+    imageOffloadCountQuantum: config.imageOffloadCountQuantum,
+    maxRequestImageBytes: config.maxRequestImageBytes,
+    requestImageBudgetCount: config.requestImageBudgetCount,
+    ...config.requestImageMaxDimension === undefined ? {} : { requestImageMaxDimension: config.requestImageMaxDimension },
     requestImagePixelBudget: config.requestImagePixelBudget,
     requestImageMaxBytes: config.requestImageMaxBytes,
   }
@@ -582,6 +592,11 @@ function resolveInstance(id: string, config: VolatileSnapshot<OpenRouterInstance
   const maxRequestImages = positive(config.maxRequestImages, 50, 'maxRequestImages')
   const imageOffloadCountQuantum = positive(config.imageOffloadCountQuantum, Math.min(10, maxRequestImages), 'imageOffloadCountQuantum')
   if (imageOffloadCountQuantum > maxRequestImages) throw new LlmError('imageOffloadCountQuantum must not exceed maxRequestImages', 'INVALID_CONFIG')
+  const maxRequestImageBytes = positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes')
+  const requestImageBudgetCount = positive(config.requestImageBudgetCount, 20, 'requestImageBudgetCount')
+  if (requestImageBudgetCount > Math.floor(maxRequestImageBytes / 4)) {
+    throw new LlmError('maxRequestImageBytes must allow four base64 bytes per requestImageBudgetCount', 'INVALID_CONFIG')
+  }
   return {
     displayName,
     enabled: config.enabled ?? false,
@@ -591,8 +606,12 @@ function resolveInstance(id: string, config: VolatileSnapshot<OpenRouterInstance
     retryPolicy: resolveRetryPolicy(detachRetryPolicy(config.retryPolicy), `provider-openrouter ${id} retryPolicy`),
     streamIdleTimeoutMs: positive(config.streamIdleTimeoutMs, 300_000, 'streamIdleTimeoutMs'),
     maxRequestImages,
-      imageOffloadCountQuantum,
-      maxRequestImageBytes: positive(config.maxRequestImageBytes, 20 * 1024 * 1024, 'maxRequestImageBytes'),
+    imageOffloadCountQuantum,
+    maxRequestImageBytes,
+    requestImageBudgetCount,
+    ...config.requestImageMaxDimension === undefined ? {} : {
+      requestImageMaxDimension: positive(config.requestImageMaxDimension, 1, 'requestImageMaxDimension'),
+    },
     requestImagePixelBudget: positive(config.requestImagePixelBudget, 2048 * 2048, 'requestImagePixelBudget'),
     requestImageMaxBytes: positive(config.requestImageMaxBytes, 1024 * 1024, 'requestImageMaxBytes'),
   }

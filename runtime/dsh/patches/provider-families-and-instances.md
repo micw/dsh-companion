@@ -1,5 +1,7 @@
 # Provider Families and Instances Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 DSH's configurable-provider directory combines an installed provider kind, one stored configuration, and one active route. DSH Companion needs an empty initial configuration, multiple independently named instances of one provider family, stable route identities across rename, server-enforced family limits, and one authoritative Save & Test operation without creating a second provider registry in the Extension.

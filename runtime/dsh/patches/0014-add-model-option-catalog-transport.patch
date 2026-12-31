@@ -1,17 +1,192 @@
-diff --git a/packages/api/session-controller/src/catalog.ts b/packages/api/session-controller/src/catalog.ts
-index 8074a27342..2b5faa47ec 100644
---- a/packages/api/session-controller/src/catalog.ts
-+++ b/packages/api/session-controller/src/catalog.ts
-@@ -3,7 +3,7 @@
- import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+diff --git a/docs/subsystems/llm-streaming.md b/docs/subsystems/llm-streaming.md
+index 19779c4b55..3c899f2327 100644
+--- a/docs/subsystems/llm-streaming.md
++++ b/docs/subsystems/llm-streaming.md
+@@ -585,6 +585,8 @@ interface LlmModelInfo {
+    * omits it, and no model request or Session event carries it.
+    */
+   badge?: LlmModelBadge
++  /** Suppress a standalone picker row without changing exact-ID availability. */
++  catalogHidden?: true
+ }
+ ```
+ 
+@@ -639,6 +641,18 @@ interface LlmResolvedModelInfo extends LlmModelInfo {
+   defaultMaxTokens?: number
+   /** Adapter-owned selectable reasoning levels when exposed. */
+   reasoning?: LlmModelReasoningInfo
++  /** Provider-authored choice controls for this picker row. */
++  options?: readonly {
++    readonly id: string
++    readonly name: string
++    readonly defaultValue: string
++    readonly values: readonly { readonly id: string; readonly name: string }[]
++  }[]
++  /** Complete option combinations keyed by exact model IDs in this provider. */
++  optionSelections?: readonly {
++    readonly model: string
++    readonly values: Readonly<Record<string, string>>
++  }[]
+   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
+   systemPromptUpdate?: SystemPromptUpdate
+   /** Declared mid-conversation tool declaration handling; absent means every request declares the complete tool list. */
+@@ -1105,6 +1119,38 @@ registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): Dire
+  */
+ @Remote listConfigurableProviders(): LlmConfigurableProvider[]
+ 
++/** Register one installed provider family and its authoritative instance controller.
++ * @param family Installed family metadata.
++ * @param controller Family-owned persistence and connectivity operations.
++ * @returns effect-scoped registration with an external-change notification operation.
++ */
++registerProviderFamily( family: LlmProviderFamily, controller: LlmProviderFamilyController, ): ProviderFamilyRegistrationHandle
++
++/** List installed provider families independently from routes.
++ * @returns detached family metadata in registration order.
++ */
++@Remote listProviderFamilies(): LlmProviderFamily[]
++
++/** List configured provider instances independently from active routes.
++ * @returns validated detached instance projections in family order.
++ */
++@Remote listProviderInstances(): Promise<LlmProviderInstance[]>
++
++/** Save and test one provider instance through its owning family.
++ * @param familyId Installed family identity.
++ * @param draft Complete write-only credential action and JSON configuration.
++ * @param signal Cancellation for validation and connection testing.
++ * @returns the committed redacted instance projection.
++ */
++@Remote saveProviderInstance( familyId: string, draft: LlmProviderInstanceDraft, signal: AbortSignal, ): Promise<LlmProviderInstance>
++
++/** Delete one provider instance through its owning family.
++ * @param familyId Installed family identity.
++ * @param instanceId Existing instance identity.
++ * @param signal Cancellation for family-owned cleanup.
++ */
++@Remote deleteProviderInstance(familyId: string, instanceId: string, signal: AbortSignal): Promise<void>
++
+ /**
+  * Offer to interrogate provider endpoints on behalf of the settings
+  * namespace this plugin owns. The namespace is the key because that is what
+diff --git a/docs/subsystems/llm-streaming.zh.md b/docs/subsystems/llm-streaming.zh.md
+index 9d34270a83..5c6d59477f 100644
+--- a/docs/subsystems/llm-streaming.zh.md
++++ b/docs/subsystems/llm-streaming.zh.md
+@@ -585,6 +585,8 @@ interface LlmModelInfo {
+    * omits it, and no model request or Session event carries it.
+    */
+   badge?: LlmModelBadge
++  /** Suppress a standalone picker row without changing exact-ID availability. */
++  catalogHidden?: true
+ }
+ ```
+ 
+@@ -639,6 +641,18 @@ interface LlmResolvedModelInfo extends LlmModelInfo {
+   defaultMaxTokens?: number
+   /** Adapter-owned selectable reasoning levels when exposed. */
+   reasoning?: LlmModelReasoningInfo
++  /** Provider-authored choice controls for this picker row. */
++  options?: readonly {
++    readonly id: string
++    readonly name: string
++    readonly defaultValue: string
++    readonly values: readonly { readonly id: string; readonly name: string }[]
++  }[]
++  /** Complete option combinations keyed by exact model IDs in this provider. */
++  optionSelections?: readonly {
++    readonly model: string
++    readonly values: Readonly<Record<string, string>>
++  }[]
+   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
+   systemPromptUpdate?: SystemPromptUpdate
+   /** Declared mid-conversation tool declaration handling; absent means every request declares the complete tool list. */
+@@ -1105,6 +1119,38 @@ registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): Dire
+  */
+ @Remote listConfigurableProviders(): LlmConfigurableProvider[]
+ 
++/** Register one installed provider family and its authoritative instance controller.
++ * @param family Installed family metadata.
++ * @param controller Family-owned persistence and connectivity operations.
++ * @returns effect-scoped registration with an external-change notification operation.
++ */
++registerProviderFamily( family: LlmProviderFamily, controller: LlmProviderFamilyController, ): ProviderFamilyRegistrationHandle
++
++/** List installed provider families independently from routes.
++ * @returns detached family metadata in registration order.
++ */
++@Remote listProviderFamilies(): LlmProviderFamily[]
++
++/** List configured provider instances independently from active routes.
++ * @returns validated detached instance projections in family order.
++ */
++@Remote listProviderInstances(): Promise<LlmProviderInstance[]>
++
++/** Save and test one provider instance through its owning family.
++ * @param familyId Installed family identity.
++ * @param draft Complete write-only credential action and JSON configuration.
++ * @param signal Cancellation for validation and connection testing.
++ * @returns the committed redacted instance projection.
++ */
++@Remote saveProviderInstance( familyId: string, draft: LlmProviderInstanceDraft, signal: AbortSignal, ): Promise<LlmProviderInstance>
++
++/** Delete one provider instance through its owning family.
++ * @param familyId Installed family identity.
++ * @param instanceId Existing instance identity.
++ * @param signal Cancellation for family-owned cleanup.
++ */
++@Remote deleteProviderInstance(familyId: string, instanceId: string, signal: AbortSignal): Promise<void>
++
+ /**
+  * Offer to interrogate provider endpoints on behalf of the settings
+  * namespace this plugin owns. The namespace is the key because that is what
+diff --git a/packages/api/session-controller/tests/session-models.host.spec.ts b/packages/api/session-controller/tests/session-models.host.spec.ts
+index a1ac77f447..096af97d5b 100644
+--- a/packages/api/session-controller/tests/session-models.host.spec.ts
++++ b/packages/api/session-controller/tests/session-models.host.spec.ts
+@@ -347,6 +347,28 @@ describe('Web session model selection', () => {
+     await ctx.fiber.dispose()
+   })
+ 
++  it('selects hidden option routes only by exact advertised model IDs', async () => {
++    const { ctx, sessionId } = await harness()
++    ctx.llm.registerAdapter(['option-provider'], new CatalogAdapter('Option Provider', [
++      { provider: 'option-provider', id: 'base', name: 'Base' },
++      { provider: 'option-provider', id: 'base-long-fast', name: 'Long and fast', catalogHidden: true },
++    ]))
++    const remote = await createSessionTestRemote(ctx, {
++      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp',
++    })
++
++    try {
++      const selection = { provider: 'option-provider', model: 'base-long-fast' }
++      expectValue(await remote.selectModel(request({ sessionId, ...selection })))
++      expect(currentSelection(ctx, sessionId)).toEqual(selection)
++      expect(await remote.selectModel(request({ sessionId, ...selection, model: 'unlisted' })))
++        .toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
++      expect(currentSelection(ctx, sessionId)).toEqual(selection)
++    } finally {
++      await ctx.fiber.dispose()
++    }
++  })
++
+   it('rejects unlisted models and records validated selections for the next step', async () => {
+     const { ctx, agent, sessionId } = await harness()
+     const remote = await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp' })
+diff --git a/packages/api/settings-controller/src/models.ts b/packages/api/settings-controller/src/models.ts
+index e3159af548..4ac3d3048a 100644
+--- a/packages/api/settings-controller/src/models.ts
++++ b/packages/api/settings-controller/src/models.ts
+@@ -1,7 +1,7 @@
+ /** Shared projection of the live LLM registry into the browser model catalog. */
+ 
+ import { brandString } from '@deepseek-ai/dsh-brand'
+-import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
++import type { LlmResolvedModelInfo, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+ import type {} from '@deepseek-ai/dsh-agent-default-model'
+ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
  import { credentialRef } from '@deepseek-ai/dsh-credentials'
- import type {} from '@deepseek-ai/dsh-settings'
--import type { LlmModelInfo } from '@deepseek-ai/dsh-llm'
-+import type { LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
- import type { Context } from '@deepseek-ai/cordis'
- import type {
-   ModelCatalog,
-@@ -25,8 +25,18 @@ export async function buildModelCatalog(
+@@ -23,8 +23,18 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
    const catalog = await Promise.all(providers.map(async (provider) => {
      try {
        const models = await ctx.llm.listModels(provider.id)
@@ -29,13 +204,13 @@ index 8074a27342..2b5faa47ec 100644
 +      }
 +      const entries = await Promise.all(models.filter(model => !model.catalogHidden).map(async (model) => {
 +        const resolved = await resolveListedModel(model.id)
-         const reasoning: ModelReasoning | undefined = resolved.reasoning === undefined
-           ? undefined
-           : {
-@@ -39,6 +49,13 @@ export async function buildModelCatalog(
-               ? {}
+         let reasoning: ModelReasoning | undefined
+         if (resolved.reasoning !== undefined) {
+           reasoning = {
+@@ -38,6 +48,13 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
                : { defaultEffort: resolved.reasoning.defaultEffort }),
            }
+         }
 +        const optionSelections = resolved.optionSelections === undefined ? undefined : await Promise.all(
 +          resolved.optionSelections.filter(selection => advertised.has(selection.model)).map(async (selection) => {
 +            // A supplemental lookup must not suppress the visible row if variant metadata is unavailable.
@@ -46,7 +221,7 @@ index 8074a27342..2b5faa47ec 100644
          return {
            id: model.id,
            name: model.name,
-@@ -46,6 +63,8 @@ export async function buildModelCatalog(
+@@ -45,6 +62,8 @@ async function buildModelCatalog(ctx: Context): Promise<ModelCatalog> {
            ...(resolved.inputModalities === undefined ? {} : { inputModalities: resolved.inputModalities }),
            ...(resolved.context === undefined ? {} : { context: resolved.context }),
            ...(reasoning === undefined ? {} : { reasoning }),
@@ -55,20 +230,20 @@ index 8074a27342..2b5faa47ec 100644
            ...(model.badge === undefined ? {} : { badge: model.badge }),
          }
        }))
-diff --git a/packages/api/session-controller/src/types.ts b/packages/api/session-controller/src/types.ts
-index 1bc0f27f4b..79201fc7b1 100644
---- a/packages/api/session-controller/src/types.ts
-+++ b/packages/api/session-controller/src/types.ts
-@@ -7,7 +7,7 @@ import type {
- } from '@deepseek-ai/dsh-attachment'
- import type { Branded } from '@deepseek-ai/dsh-brand'
- import type { LlmAttemptId, MessageId } from '@deepseek-ai/dsh-llm/brand'
--import type { LlmModelBadge, ModelModality, TextBlock } from '@deepseek-ai/dsh-llm'
-+import type { LlmModelBadge, LlmResolvedModelInfo, ModelModality, TextBlock } from '@deepseek-ai/dsh-llm'
- import type { SessionId, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
- import type { SessionProjectionMap, SessionProjectionSummaryExcluded, SessionProjectionSummaryValues } from '@deepseek-ai/dsh-session-projection/types'
- import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
-@@ -117,6 +117,15 @@ export interface ModelCatalogModel {
+diff --git a/packages/api/settings-controller/src/types.ts b/packages/api/settings-controller/src/types.ts
+index 2a61724739..31d24c0a68 100644
+--- a/packages/api/settings-controller/src/types.ts
++++ b/packages/api/settings-controller/src/types.ts
+@@ -7,7 +7,7 @@
+  * @module @deepseek-ai/dsh-api-settings-controller/types
+  */
+ 
+-import type { LlmModelBadge, ModelModality } from '@deepseek-ai/dsh-llm/types'
++import type { LlmModelBadge, LlmResolvedModelInfo, ModelModality } from '@deepseek-ai/dsh-llm/types'
+ 
+ declare module '@deepseek-ai/dsh-typert-protocol' {
+   interface RemoteErrorDetailsMap {
+@@ -62,6 +62,15 @@ export interface ModelCatalogModel {
    readonly reasoning?: ModelReasoning
    /** Provider-authored label shown beside the name; display data only. */
    readonly badge?: LlmModelBadge
@@ -84,16 +259,16 @@ index 1bc0f27f4b..79201fc7b1 100644
  }
  
  /** One provider and its successfully loaded model catalog. */
-diff --git a/packages/api/session-controller/tests/session-models.host.spec.ts b/packages/api/session-controller/tests/session-models.host.spec.ts
-index f8fc4920c5..ac2d94a9e6 100644
---- a/packages/api/session-controller/tests/session-models.host.spec.ts
-+++ b/packages/api/session-controller/tests/session-models.host.spec.ts
-@@ -474,6 +474,68 @@ describe('Web session model selection', () => {
-     await ctx.fiber.dispose()
-   })
+diff --git a/packages/api/settings-controller/tests/models.host.spec.ts b/packages/api/settings-controller/tests/models.host.spec.ts
+index e0c423aeb5..cba8d536ba 100644
+--- a/packages/api/settings-controller/tests/models.host.spec.ts
++++ b/packages/api/settings-controller/tests/models.host.spec.ts
+@@ -86,6 +86,58 @@ async function bootConfigured(credentials: object) {
+ }
  
-+  it('projects each option route’s context while selecting only exact advertised model IDs', async () => {
-+    const { ctx, sessionId } = await harness()
+ describe('models catalog', () => {
++  it('projects exact option capacities only for advertised routes', async () => {
++    const { ctx, models } = await boot()
 +    const options = [{ id: 'mode', name: 'Mode', defaultValue: 'standard', values: [
 +      { id: 'standard', name: 'Standard' }, { id: 'long-fast', name: 'Long and fast' },
 +      { id: 'other', name: 'Other' }, { id: 'offline', name: 'Offline' },
@@ -114,7 +289,7 @@ index f8fc4920c5..ac2d94a9e6 100644
 +          case 'base-offline': throw new Error('variant metadata offline')
 +          case 'base': return {
 +            ...info,
-+            context: { contextWindow: 500_000 },
++            context: { contextWindow: 500_000 }, inputModalities: ['text', 'image'],
 +            options,
 +            optionSelections: [...optionSelections, { model: 'unlisted', values: { mode: 'long-fast' } }],
 +          }
@@ -127,14 +302,10 @@ index f8fc4920c5..ac2d94a9e6 100644
 +      { provider: 'option-provider', id: 'base-other', name: 'Other', catalogHidden: true },
 +      { provider: 'option-provider', id: 'base-offline', name: 'Offline', catalogHidden: true },
 +    ]))
-+    const remote = await createSessionTestRemote(ctx, {
-+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp',
-+    })
-+
 +    try {
-+      const catalog = expectValue(await remote.modelCatalog())
++      const catalog = await models.catalog()
 +      expect(catalog.groups.find(group => group.id === 'option-provider')?.models).toEqual([{
-+        id: 'base', name: 'Base', context: { contextWindow: 500_000 }, options,
++        id: 'base', name: 'Base', inputModalities: ['text', 'image'], context: { contextWindow: 500_000 }, options,
 +        optionSelections: [
 +          { model: 'base', values: { mode: 'standard' }, context: { contextWindow: 500_000 } },
 +          { model: 'base-long-fast', values: { mode: 'long-fast' }, context: { contextWindow: 872_000 } },
@@ -143,25 +314,19 @@ index f8fc4920c5..ac2d94a9e6 100644
 +        ],
 +      }])
 +      expect(resolvedModels.sort()).toEqual(['base', 'base-long-fast', 'base-offline', 'base-other'])
-+      const selection = { provider: 'option-provider', model: 'base-long-fast' }
-+      expectValue(await remote.selectModel(request({ sessionId, ...selection })))
-+      expect(currentSelection(ctx, sessionId)).toEqual(selection)
-+      expect(await remote.selectModel(request({ sessionId, ...selection, model: 'unlisted' })))
-+        .toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
-+      expect(currentSelection(ctx, sessionId)).toEqual(selection)
 +    } finally {
 +      await ctx.fiber.dispose()
 +    }
 +  })
 +
-   it('rejects unlisted models and records validated selections for the next step', async () => {
-     const { ctx, agent, sessionId } = await harness()
-     const remote = await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp' })
+   it('groups successful providers and isolates provider failures', async () => {
+     const { ctx, models } = await boot()
+     ctx.llm.registerAdapter(['deepseek-official'], new CatalogAdapter('DeepSeek', [
 diff --git a/packages/llm/llm/src/index.ts b/packages/llm/llm/src/index.ts
-index d05c3a8911..fb59638da7 100644
+index 33bf5dc248..f282e84d77 100644
 --- a/packages/llm/llm/src/index.ts
 +++ b/packages/llm/llm/src/index.ts
-@@ -830,6 +830,7 @@ export class LlmRuntime extends TypertRemoteService {
+@@ -797,6 +797,7 @@ export class LlmRuntime extends TypertRemoteService {
          name: model.name,
          ...model.description === undefined ? {} : { description: model.description },
          ...inputModalities === undefined ? {} : { inputModalities },
@@ -169,7 +334,7 @@ index d05c3a8911..fb59638da7 100644
          ...badge === undefined ? {} : {
            badge: { text: typeof badge.text === 'string' ? badge.text : { ...badge.text }, tone: badge.tone },
          },
-@@ -928,6 +929,14 @@ export class LlmRuntime extends TypertRemoteService {
+@@ -908,6 +909,14 @@ export class LlmRuntime extends TypertRemoteService {
        ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
        ...resolved.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: resolved.systemPromptUpdate },
        ...resolved.toolUpdate === undefined ? {} : { toolUpdate: resolved.toolUpdate },
@@ -185,7 +350,7 @@ index d05c3a8911..fb59638da7 100644
      const reasoning = resolved.reasoning
      if (reasoning === undefined) return info
 diff --git a/packages/llm/llm/src/types.ts b/packages/llm/llm/src/types.ts
-index 48b8927740..a9c0817985 100644
+index af07896f87..c853929ac7 100644
 --- a/packages/llm/llm/src/types.ts
 +++ b/packages/llm/llm/src/types.ts
 @@ -478,6 +478,8 @@ export interface LlmModelInfo {

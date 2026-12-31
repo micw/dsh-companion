@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Keyless real-runtime regression: pasted image handles, local processing, and durable restore. */
+import { awaitSmokeRoute } from './smoke-model-route.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -133,6 +134,7 @@ try {
     modelOverrides: [{ id: 'image-smoke', contextWindow: 131072, maxTokens: 4096, reasoning: false, input: ['text', 'image'] }],
   }));
   const provider = settings.providers.find(item => item.name === 'Isolated image smoke'); assert.ok(provider);
+  await bounded(awaitSmokeRoute(graph, source, { provider: provider.id, model: 'image-smoke' }));
   await bounded(source.selectModel({ provider: provider.id, model: 'image-smoke' }));
   const require = createRequire(join(root, 'packages/image-generation/package.json'));
   const sharp = require('sharp');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAdapter, type AdapterClients } from '../src/adapter.ts';
+import { parseInboxQueue, parseModelCatalog, parseSessionListSnapshot } from '../../../vscode/src/dshClient.ts';
 
 function fixture(executeGoalCommand?: (line: string) => Promise<{kind: 'success' | 'error'; text?: string}>) {
   const events: unknown[] = [];
@@ -226,7 +227,34 @@ test('model selection validates the narrow operation and forwards only selection
   await assert.rejects(select(base), /disposed/);
 });
 
-function modelFixture(supported = true) {
+test('connector forwards rc4 root projections and late catalog metadata without relabeling agent messages', async () => {
+  const row = { displayTitle: 'Chat', running: false, blank: false, updatedAt: 42 };
+  const list = { phase: 'ready', ids: ['side', 'rewound'], byId: {
+    side: { ...row, id: 'side', origin: 'side', parentId: 'rewound' },
+    rewound: { ...row, id: 'rewound', origin: 'rewind', completed: true },
+  } };
+  const f = modelFixture(true, () => parseSessionListSnapshot(list));
+  assert.deepEqual(await f.adapter.execute('a', 'sessions.list', {}), { phase: 'ready', sessions: [
+    { sessionId: 'rewound', title: 'Chat', running: false, blank: false, updatedAt: 42, completed: true },
+  ] });
+  await f.adapter.execute('a', 'session.attach', { channelId: 'c', sessionId: 'rewound' });
+  const model = { id: 'm', name: 'Model', context: { contextWindow: 8192 },
+    options: [{ id: 'speed', name: 'Speed', defaultValue: 'fast', values: [{ id: 'fast', name: 'Fast' }] }],
+    optionSelections: [{ model: 'm', values: { speed: 'fast' }, context: { contextWindow: 4096 } }] };
+  const catalog = { default: { provider: 'p', model: 'm' }, routableProviders: ['p'],
+    groups: [{ id: 'p', name: 'Provider', models: [model] }], failures: [] };
+  f.sink().modelCatalog(parseModelCatalog(catalog));
+  assert.deepEqual(f.events.at(-1), { type: 'modelCatalog', args: [catalog] });
+  const queue = parseInboxQueue({ 'next-turn': [], 'next-step': [{ id: 'msg',
+    source: { kind: 'agent-message', form: 'relay', senderSessionId: 'other' },
+    content: [{ type: 'text', text: 'Result' }] }] }, true, new Map());
+  assert.equal(queue[0].contextLabel, 'Agent message');
+  f.sink().queue(queue);
+  assert.deepEqual(f.events.at(-1), { type: 'queue', args: [queue] });
+  await f.adapter.dispose();
+});
+
+function modelFixture(supported = true, snapshot?: () => unknown) {
   let sink!: Parameters<AdapterClients['chat']>[2];
   let complete!: () => void;
   let failure: Error | undefined;
@@ -234,7 +262,8 @@ function modelFixture(supported = true) {
   const events: { type: string; args: unknown[] }[] = [];
   const adapter = createAdapter({ origin: 'unused', cookie: 'secret', clientModule: 'unused',
     emit: (_client, _channel, event) => events.push(event) }, {
-    browser: async () => { throw new Error('unused'); },
+    browser: async () => ({ snapshot: snapshot ?? (() => { throw new Error('unused'); }),
+      refresh: async () => {}, dispose: async () => {} }),
     chat: async (_options, _session, output) => {
       sink = output;
       sink.reset();

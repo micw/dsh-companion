@@ -75,6 +75,22 @@ async function chat(t, { entries = [], list = snapshot(row('root')), preview, sd
   return { history, running, events, client, list: sessions.list, state, opened: sdk.opened, ids: () => history.at(-1).map(item => item.id) };
 }
 
+test('rewinds own independent activity; side chats and their descendants stay out of root sessions', async t => {
+  const rewind = { ...row('root', 'source'), origin: 'rewind', completed: true };
+  const side = { ...row('side', 'root', true), origin: 'side' };
+  const list = snapshot(row('source'), side, row('side-agent', 'side', true), rewind);
+  const f = await chat(t, { list, sdk: { remote: {} } });
+  assert.deepEqual(f.ids(), []);
+  const project = state => parseSessionListSnapshot(state, new Set(['side', 'side-agent'])).sessions
+    .map(r => [r.sessionId, r.completed, r.backgroundRunning]);
+  assert.deepEqual(project(list), [['source', false, undefined], ['root', true, undefined]]);
+  const active = snapshot(...Object.values(list.byId), row('own-agent', 'root', true));
+  f.list.set(active);
+  assert.deepEqual(f.ids(), ['own-agent']);
+  assert.deepEqual(project(active), [['source', false, undefined], ['root', true, true]]);
+  assert.throws(() => project(snapshot({ ...rewind, origin: 'future' })), /invalid Session list entry/);
+});
+
 test('idle roots project only running descendants through idle intermediates, including byId-only children', async t => {
   const list = snapshot(row('root'), row('child', 'root'), row('other'), row('unrelated', 'other', true),
     { ...row('fork'), parentId: 'root' }, row('forked', 'fork', true), row('orphan', 'missing', true),

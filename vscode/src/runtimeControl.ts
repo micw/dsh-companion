@@ -17,6 +17,7 @@ interface RuntimeState {
     readonly state: 'starting' | 'ready' | 'stopped';
     readonly origin: string;
     readonly runtimeId?: string;
+    readonly deploymentId?: string;
     readonly clientModule?: string;
     readonly pid?: number;
     readonly startedAt?: string;
@@ -54,7 +55,9 @@ export class RuntimeControl implements vscode.Disposable {
     } catch (error) {
       if (!isRecord(error) || !isRecord(error.cause) || error.cause.code !== 'ECONNREFUSED'
         || !processAbsent(value.supervisorPid)
-        || (value.runtime.pid !== undefined && !processAbsent(value.runtime.pid))
+        || (value.runtime.deploymentId !== undefined && (typeof value.runtime.deploymentId !== 'string'
+      || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value.runtime.deploymentId)))
+    || (value.runtime.pid !== undefined && !processAbsent(value.runtime.pid))
         || !await runtimePortRefused(value.runtime.origin)) throw error;
       // Discovery never removes state: the manager lock serializes replacement by a new supervisor.
       try {
@@ -65,7 +68,8 @@ export class RuntimeControl implements vscode.Disposable {
       return undefined;
     }
     if (!isStatus(status) || status.instanceId !== value.instanceId
-      || status.origin !== value.runtime.origin || status.state !== 'ready') {
+      || status.origin !== value.runtime.origin || status.state !== 'ready'
+      || status.deploymentId !== value.runtime.deploymentId) {
       throw new Error('DSH runtime supervisor is not ready');
     }
     await control.renew();
@@ -118,6 +122,30 @@ export class RuntimeControl implements vscode.Disposable {
 
   get runtimeId(): string | undefined {
     return this.state.runtime.runtimeId;
+  }
+
+  get deploymentId(): string | undefined {
+    return this.state.runtime.deploymentId;
+  }
+
+  /** Stop this exact owner and confirm both processes exited before transferring ownership. */
+  async stopAndVerifyExit(stateFile: string): Promise<void> {
+    const runtimePid = this.state.runtime.pid;
+    if (this.deploymentId === undefined || runtimePid === undefined) {
+      throw new Error('Cannot verify the DSH planned handover source incarnation');
+    }
+    await this.stop();
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const absent = await readFile(stateFile).then(() => false, (error: unknown) => {
+        if (isFileNotFound(error)) return true;
+        throw error;
+      });
+      if (absent && processAbsent(this.state.supervisorPid) && processAbsent(runtimePid)
+        && await runtimePortRefused(this.origin)) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error('Cannot verify that the DSH planned handover source stopped');
   }
 
   /** Reads the version string published for the supervised DSH backend. */
@@ -186,6 +214,8 @@ function isRuntimeState(value: unknown): value is RuntimeState {
   if (!isRecord(value) || value.version !== 2 || typeof value.instanceId !== 'string'
     || !isPid(value.supervisorPid) || typeof value.controlOrigin !== 'string'
     || typeof value.controlToken !== 'string' || !isRecord(value.runtime)
+    || (value.runtime.deploymentId !== undefined && (typeof value.runtime.deploymentId !== 'string'
+      || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value.runtime.deploymentId)))
     || (value.runtime.pid !== undefined && !isPid(value.runtime.pid))
     || !['starting', 'ready', 'stopped'].includes(String(value.runtime.state))
     || typeof value.runtime.origin !== 'string'
@@ -202,7 +232,7 @@ function isRuntimeState(value: unknown): value is RuntimeState {
   }
 }
 
-function isStatus(value: unknown): value is { instanceId: string; origin: string; state: string } {
+function isStatus(value: unknown): value is { instanceId: string; origin: string; state: string; deploymentId?: string } {
   return isRecord(value) && value.version === 1 && typeof value.instanceId === 'string'
     && typeof value.origin === 'string' && typeof value.state === 'string';
 }

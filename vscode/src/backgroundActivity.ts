@@ -23,13 +23,13 @@ function plain(text: string): string {
   return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu, '');
 }
 
-/** Ordinary forks start a new tree. Ignore cyclic, orphaned and malformed links. */
+/** Ordinary forks and rewinds start new trees. Side chats do not own activity in the main view. */
 function rootOf(byId: Record<string, unknown>, id: string): string | undefined {
   const path = new Set<string>();
   while (id && !path.has(id)) {
     const row = byId[id];
     if (!record(row) || row.id !== id || typeof row.running !== 'boolean') return undefined;
-    if (row.origin === undefined) return id;
+    if (row.origin === undefined || row.origin === 'rewind') return id;
     if (row.origin !== 'subagent' || typeof row.parentId !== 'string') return undefined;
     path.add(id);
     id = row.parentId;

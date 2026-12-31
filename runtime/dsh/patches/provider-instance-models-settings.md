@@ -1,5 +1,7 @@
 # Provider Instance Models Settings Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 DSH Web's Models page joins active routes with the configurable-provider directory and infers configuration from settings paths. That presentation renders dormant providers as rows, cannot add multiple instances of one family, sequences settings and credential writes in the browser, and contains a provider-specific DeepSeek onboarding step. DSH Companion needs the Web UI to consume the same authoritative family operations as the VS Code shell.

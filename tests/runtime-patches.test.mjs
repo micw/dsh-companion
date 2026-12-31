@@ -25,10 +25,10 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
   await verifyPatchFiles(manifest);
   assert.deepEqual(manifest.upstream, {
     repository: 'https://github.com/deepseek-ai/deepseek-harness.git',
-    version: '0.2.2-rc.3',
-    tag: 'dsh-v0.2.2-rc.3',
-    commit: '38a6a5c965aa99ab525161efb7cc5cf1fe62fced',
-    tree: '77ab54bbce37988207baa603b1d39aa9db9aeaaa',
+    version: '0.3.0-rc.4',
+    tag: 'dsh-v0.3.0-rc.4',
+    commit: '22a53e17f6b4c38096bfa655da76c46f2f9887b3',
+    tree: 'c3a6ea175ea2e34870ed22edac4b77df06467397',
   });
   assert.match(patchSetSha256(manifest), /^[0-9a-f]{64}$/);
   assert.deepEqual(manifest.patches.map((patch) => patch.id), [
@@ -37,15 +37,16 @@ test('the exact DSH runtime pin and ordered patch series are integrity checked',
     'explicit-manual-compaction-route',
     'agent-preset-fallbacks',
     'agent-session-title-proposal',
-    'label-configured-user-global-instructions',
     'reproducible-sea-bootstrap',
-    'reuse-unchanged-live-search-observations',
-    'search-api-lookahead',
     'explicit-title-refresh-route',
     'bash-sandbox-context',
     'model-option-catalog-transport',
+    'planned-handover-admission',
+    'planned-recovery-candidate',
+    'startup-recovery-fence',
     'skip-identical-node-pty-prebuild-files',
   ]);
+  assert.ok(manifest.patches.filter((patch) => ['planned-handover-admission', 'planned-recovery-candidate', 'startup-recovery-fence'].includes(patch.id)).every((patch) => patch.upstreamDiscussion === null));
 });
 
 test('staging the native PTY skips only files already installed as the same hard link', async () => {
@@ -74,12 +75,15 @@ test('staging the native PTY skips only files already installed as the same hard
 test('the model option patch stays in catalog and LLM metadata owners', async () => {
   const manifest = await loadUpstreamManifest();
   const { patch, text } = await patchText(manifest, 'model-option-catalog-transport');
-  assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-api-session-controller']);
+  assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-api-settings-controller', '@deepseek-ai/dsh-llm']);
   const changedPaths = [...text.matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gmu)].map((match) => match[2]);
   assert.deepEqual(changedPaths, [
-    'packages/api/session-controller/src/catalog.ts',
-    'packages/api/session-controller/src/types.ts',
+    'docs/subsystems/llm-streaming.md',
+    'docs/subsystems/llm-streaming.zh.md',
     'packages/api/session-controller/tests/session-models.host.spec.ts',
+    'packages/api/settings-controller/src/models.ts',
+    'packages/api/settings-controller/src/types.ts',
+    'packages/api/settings-controller/tests/models.host.spec.ts',
     'packages/llm/llm/src/index.ts',
     'packages/llm/llm/src/types.ts',
   ]);
@@ -157,17 +161,16 @@ test('the title patch accepts model proposals without changing the persisted sou
   assert.match(text, /provider: providerId/u);
   assert.match(text, /JSONL|persist|round.trip/iu);
   assert.doesNotMatch(text, /kind: 'agent'/u);
-  assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-session-title', '@deepseek-ai/dsh-tool-cordis']);
+  assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-session-title']);
 });
 
-test('the global instructions patch labels the configured source and scope', async () => {
+test('neither the disabled upstream search index nor user-global path rendering is patched', async () => {
   const manifest = await loadUpstreamManifest();
-  const { patch, text } = await patchText(manifest, 'label-configured-user-global-instructions');
-  assert.match(text, /fromHome = relative\(homedir\(\), home\)/u);
-  assert.match(text, /instructionHomeDisplay\(config\.dshHome\)/u);
-  assert.match(text, /agentsHomeDisplay\(config\.agentsHome\)/u);
-  assert.match(text, /~\/\.custom-harness\/AGENTS\.md/u);
-  assert.deepEqual(patch.affectedModules, ['@deepseek-ai/dsh-agent-instructions']);
+  const bundle = await readFile(new URL('../packages/bundle/cordis.patch.yml', import.meta.url), 'utf8');
+  assert.match(bundle, /- id: session-query-sqlite\n\s+disabled: true/u);
+  for (const id of ['label-configured-user-global-instructions', 'reuse-unchanged-live-search-observations', 'search-api-lookahead']) {
+    assert.ok(!manifest.patches.some(patch => patch.id === id));
+  }
 });
 
 test('upstream SEA compression replaces the retired downstream patch', async () => {
@@ -177,16 +180,20 @@ test('upstream SEA compression replaces the retired downstream patch', async () 
   assert.match(assessment, /Brotli/u);
 });
 
-test('SEA bootstrap uses a canonical embedded filename and permits exact target Node versions', async () => {
+test('SEA bootstrap uses a canonical embedded filename and relies on the exact upstream Node lock', async () => {
   const manifest = await loadUpstreamManifest();
   const { text } = await patchText(manifest, 'reproducible-sea-bootstrap');
   assert.match(text, /\+\s+main: 'sea-main\.js'/);
-  assert.match(text, /node24\.21\.0-linux-x64/);
-  assert.match(text, /filename: relative\(REPOSITORY_ROOT, fileId\)/);
-  assert.match(text, /await rm\(join\(this\.staging, 'node_modules', '\.modules\.yaml'\), \{ force: true \}\)/);
+  assert.doesNotMatch(text, /NODE_RANGE =/);
+  assert.match(text, /filename: stylesheetPath\(fileId\)/);
+  assert.match(text, /\.pnpm-workspace-state-v1\.json/);
+  assert.match(text, /\.pnpm\/lock\.yaml/);
+  assert.match(text, /prepareDeploymentManifest\(this\.staging\)/);
+  assert.match(text, /css:\$\{sourcePath\.slice\(0, -3\)\}/);
   const builder = await readFile(new URL('../runtime/dsh/scripts/build-linux.mjs', import.meta.url), 'utf8');
   assert.match(builder, /absWorkingDir: prepared/);
-  assert.match(builder, /const NODE_TARGET = 'node24\.21\.0-linux-x64'/);
+  assert.match(builder, /primaryLock\.nodeVersion !== '24\.22\.3'/u);
+  assert.match(builder, /const NODE_TARGET = 'node24-linux-x64'/);
 });
 
 test('compressed SEA assets admit empty files without dropping the decoded-size check', async () => {

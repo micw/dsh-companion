@@ -1296,12 +1296,12 @@ export class DshClient {
 
   private static async loadModelCatalog(graph: CanonicalClientGraph): Promise<DshModelCatalog> {
     const [result, preferences] = await Promise.all([
-      callCanonicalRemote(graph, 'session', 'modelCatalog'),
+      callCanonicalRemote(graph, 'models', 'catalog'),
       callCanonicalRemote(graph, 'companionModelPreferences', 'list')
         .then(value => parseModelPreferences(unwrapCanonicalResult(value, 'companionModelPreferences.list')))
         .catch(() => undefined), // Optional on older runtimes; never block catalog discovery on an error.
     ]);
-    const catalog = parseModelCatalog(unwrapCanonicalResult(result, 'session.modelCatalog'));
+    const catalog = parseModelCatalog(unwrapCanonicalResult(result, 'models.catalog'));
     if (!preferences?.size) return catalog;
     return mapCatalogPreferences(catalog, (provider, model) => {
       const saved = preferences.get(JSON.stringify([provider, model.id]));
@@ -1382,7 +1382,12 @@ export class DshClient {
         return client.receiveApprovalRequest(request, next);
       }));
       if (restoredSessionId !== undefined) {
-        if (!canonicalSessionIds(graph.sessions.list.getSnapshot()).has(restoredSessionId)) {
+        // Existing subagent tabs may be restored explicitly, but side chats have no Companion surface.
+        const list = graph.sessions.list.getSnapshot();
+        const row = isRecord(list) && isRecord(list.byId) ? list.byId[restoredSessionId] : undefined;
+        if (!isRecord(list) || !Array.isArray(list.ids) || list.ids.some(id => typeof id !== 'string')
+          || !list.ids.includes(restoredSessionId) || !isRecord(row) || row.id !== restoredSessionId
+          || (row.origin !== undefined && row.origin !== 'rewind' && row.origin !== 'subagent')) {
           throw new Error(`DSH Session ${restoredSessionId} is not available`);
         }
         await client.attachSession(restoredSessionId);
@@ -3230,14 +3235,6 @@ function unwrapCommandCatalog(value: unknown): unknown {
   return unwrapCanonicalResult(value, 'commands.list');
 }
 
-function canonicalSessionIds(value: unknown): ReadonlySet<string> {
-  if (!isRecord(value) || !Array.isArray(value.ids)
-    || value.ids.some((item) => typeof item !== 'string')) {
-    throw new Error('DSH Client returned an invalid Session list');
-  }
-  return new Set(value.ids);
-}
-
 /** Validates and detaches the canonical Client Session-list projection. */
 export function parseSessionListSnapshot(value: unknown, jobOwners?: ReadonlySet<string>): DshSessionListSnapshot {
   if (!isRecord(value) || (value.phase !== 'pending' && value.phase !== 'ready')
@@ -3255,11 +3252,12 @@ export function parseSessionListSnapshot(value: unknown, jobOwners?: ReadonlySet
       || typeof row.updatedAt !== 'number' || !Number.isSafeInteger(row.updatedAt) || row.updatedAt < 0
       || (row.completed !== undefined && typeof row.completed !== 'boolean')
       || (row.cwd !== undefined && typeof row.cwd !== 'string')
-      || (row.origin !== undefined && row.origin !== 'subagent')) {
+      || (row.origin !== undefined && row.origin !== 'subagent' && row.origin !== 'side' && row.origin !== 'rewind')) {
       throw new Error('DSH Client returned an invalid Session list entry');
     }
     seen.add(id);
-    if (row.origin === 'subagent') continue;
+    // Match DSH workspace/search: rewinds are independent rows despite their parent link.
+    if (row.origin === 'subagent' || row.origin === 'side') continue;
     sessions.push({
       sessionId: id,
       title: row.displayTitle,
@@ -3277,7 +3275,7 @@ export function parseSessionListSnapshot(value: unknown, jobOwners?: ReadonlySet
 /** Presents a DSH context source without interpreting its model-visible text. */
 export function contextPresentation(source: Record<string, unknown>): { label: string; summary?: string } {
   const labels: Record<string, string> = {
-    'agent-message': 'Subagent message',
+    'agent-message': 'Agent message',
     'subagent-settled': 'Subagent finished',
     'tool-jobs': 'Background job',
     'runtime-context': 'Runtime context',

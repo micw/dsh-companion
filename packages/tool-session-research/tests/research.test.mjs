@@ -40,6 +40,19 @@ test('defaults local, verifies each search hit and title, and emits versioned re
   assert.deepEqual(result.hits.map(({ sessionId, seq, title }) => [sessionId, seq, title]), [['local', 3, undefined]])
 })
 
+test('research remains workspace-authorized independently of sidebar origins', async () => {
+  const headers = ['side', 'subagent', 'rewind'].map(origin => ({ id: origin, origin, parentSession: 'parent', cwd: '/local' }))
+  const { call } = setup(undefined, {
+    searchSessions: async request => {
+      assert.equal(request.sidebarOnly, undefined)
+      return { items: [...headers, { ...remote, origin: 'rewind' }].map(grouped) }
+    },
+    filterSessions: async () => headers.map(record),
+  })
+  const result = await call('session_search', { query: 'evidence' })
+  assert.deepEqual(result.hits.map(hit => hit.sessionId), ['side', 'subagent', 'rewind'])
+})
+
 test('requires explicit non-local opt-in and honors the exact configured allowlist', async () => {
   assert.throws(() => setup({ scope: 'all' }), /explicit scope/)
   assert.throws(() => setup({ scope: 'allowlist', allowCrossWorkspace: true, allowlist: ['relative'] }), /absolute workspace/)

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { setTimeout } from 'node:timers/promises'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import Provider from '../lib/index.js'
@@ -21,10 +24,12 @@ const message = (text, source = { kind: 'user' }) => createUserMessage({ source,
 
 async function fixture(t, persistence) {
   const ctx = new Context()
-  const store = await ctx.plugin(SessionStore)
-  const durable = persistence === undefined ? undefined : await ctx.plugin(persistence)
-  const provider = await ctx.plugin(Provider, { reconcileIntervalMs: 150 })
-  t.after(async () => { await provider.dispose(); await durable?.dispose(); await store.dispose() })
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
+  if (persistence !== undefined) await ctx.plugin(persistence)
+  await ctx.plugin(Provider, { reconcileIntervalMs: 150 })
   return ctx
 }
 
@@ -32,9 +37,10 @@ test('live discovery groups by session and indexes only slim documents', async t
   const ctx = await fixture(t)
   const engine = ctx.sessionQuery
   assert.deepEqual(engine.searchStatus(), { indexing: true })
-  const session = ctx.sessions.prepare(SessionId('live'), { meta: { cwd: '/work' } })
-  const detach = ctx.sessions.enter(session)
-  ctx.sessions.announce(session)
+  let session
+  const owner = await ctx.inject(['sessions', 'sessionData'], async child => {
+    session = await createLiveSession(child, { id: SessionId('live'), meta: { cwd: '/work' } })
+  })
   session.append('user/message', message('first visible phrase'), { surfaceOp: 'append' })
   session.append('user/message', message('injected secret', { kind: 'fixture-injection' }), { surfaceOp: 'append' })
   session.append('assistant/message', {
@@ -57,14 +63,31 @@ test('live discovery groups by session and indexes only slim documents', async t
   assert.deepEqual((await engine.searchSessions({ ...request, query: 'private thought' })).items, [])
   assert.deepEqual((await engine.searchSessions({ ...request, query: 'injected secret' })).items, [])
   assert.deepEqual((await engine.searchSessions({ ...request, sessionFilters: [{ kind: 'cwd', values: ['/other'] }] })).items, [])
-  detach()
+  await owner.dispose()
   await eventually(() => engine.searchSessions(request), result => result.items.length === 0)
+})
+
+test('sidebar filters hidden origins before limiting without narrowing research', async t => {
+  const ctx = await fixture(t)
+  const engine = ctx.sessionQuery
+  for (const origin of ['rewind', 'side', 'subagent']) {
+    const session = await createLiveSession(ctx, {
+      id: SessionId(origin), meta: { origin, parentSession: SessionId('parent') },
+    })
+    session.append('user/message', message('shared phrase'), { surfaceOp: 'append' })
+  }
+  const request = { query: 'shared phrase' }
+  const all = await eventually(() => engine.searchSessions(request), page => page.items.length === 3)
+  assert.deepEqual(all.items.map(item => item.header.origin).sort(), ['rewind', 'side', 'subagent'])
+  const sidebar = await engine.searchSessions({ ...request, sidebarOnly: true, limit: 1 })
+  assert.deepEqual(sidebar.items.map(item => item.header.origin), ['rewind'])
+  assert.equal(sidebar.nextCursor, undefined)
 })
 
 test('explicit detail types use canonical one-session search and bound cursors', async t => {
   const ctx = await fixture(t)
   const engine = ctx.sessionQuery
-  const session = ctx.sessions.create(SessionId('detail'))
+  const session = await createLiveSession(ctx, { id: SessionId('detail') })
   for (let i = 0; i < 2; i++) session.append('tool/call', { turn: 1, step: 1, callId: `test${i}`, name: 'fixture', arguments: 'detail marker' })
   const request = { sessionId: session.id, query: 'detail marker', filters: [{ kind: 'type', values: ['tool/call'] }], limit: 1 }
   const first = await engine.searchEvents(request)
@@ -99,13 +122,15 @@ test('cold startup and revision changes reconcile without opening sessions', asy
       } }
     }
   }
-  const header = { id, createdAt: 1, isSeeded: false, version: 3 }
+  const header = buildSessionHeader(id, { createdAt: 1, origin: 'rewind', parentSession: SessionId('archived') })
   const ctx = await fixture(t, FixturePersistence)
   const engine = ctx.sessionQuery
   const request = { query: 'cold' }
   const first = await eventually(() => engine.searchSessions(request), result => result.items.length === 1)
   assert.equal(first.items[0].persisted, true)
   assert.equal(first.items[0].live, false)
+  const sidebar = await engine.searchSessions({ ...request, sidebarOnly: true })
+  assert.deepEqual(sidebar.items.map(item => item.header), [header])
   assert.equal(ctx.sessions.get(id), undefined)
   await setTimeout(220)
   assert.equal(reads, 1)
@@ -118,7 +143,7 @@ test('cold startup and revision changes reconcile without opening sessions', asy
 test('outline shows only recorded title revisions and invalidates changed pages', async t => {
   const ctx = await fixture(t)
   const engine = ctx.sessionQuery
-  const session = ctx.sessions.create(SessionId('outline'))
+  const session = await createLiveSession(ctx, { id: SessionId('outline') })
   session.append('user/message', message('Outline prompt'), { surfaceOp: 'append' })
   session.append('assistant/message', {
     stream: [], turn: 1, step: 1,

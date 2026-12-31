@@ -10,7 +10,6 @@ import type {} from '@deepseek-ai/dsh-config-editor'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import {
-  assertUsableApiKey,
   LlmError,
   LlmProviderFamilyId,
   LlmProviderInstanceId,
@@ -35,7 +34,7 @@ import type {
   CompanionProviderCatalogSource,
   CompanionProviderId as CompanionProviderRouteId,
 } from '@dsh-companion/provider-catalog'
-import { CompanionProviderId } from '@dsh-companion/provider-catalog'
+import { CompanionProviderId, requireProviderApiKey } from '@dsh-companion/provider-catalog'
 import type {} from '@dsh-companion/image-generation'
 import { CodexImageAdapter } from './image.js'
 import { CodexAccountProjection } from './account.js'
@@ -216,7 +215,7 @@ class CodexWrapperAdvancedInstanceRuntime {
           if (this.disposed || !this.config.enabled) throw new Error('Image account is unavailable')
           const credential = await this.ctx.credentials.resolve(this.config.apiKeyEnv)
           if (credential === undefined) throw new Error('Image account credential is unavailable')
-          return { baseURL: this.config.baseURL, apiKey: assertUsableApiKey(credential.value, 'provider-codex-wrapper-advanced', this.config.apiKeyEnv) }
+          return { baseURL: this.config.baseURL, apiKey: requireProviderApiKey(credential.value, 'provider-codex-wrapper-advanced', this.config.apiKeyEnv) }
         } })
         this.imageRegistration = child.companionImages.register({
           id: this.config.provider, accountProvider: this.config.provider,
@@ -295,7 +294,7 @@ class CodexWrapperAdvancedInstanceRuntime {
     if (credential === undefined) {
       throw new LlmError(`Codex Wrapper Advanced has no credential for ${this.config.apiKeyEnv}`, 'MISSING_CREDENTIAL')
     }
-    const apiKey = assertUsableApiKey(credential.value, 'provider-codex-wrapper-advanced', this.config.apiKeyEnv)
+    const apiKey = requireProviderApiKey(credential.value, 'provider-codex-wrapper-advanced', this.config.apiKeyEnv)
     return {
       apiKey,
       client: new CodexWireClient({ baseURL: this.config.baseURL, apiKey }),
@@ -386,7 +385,7 @@ async function saveAndTest(
   let stagedRef: CredentialRef | undefined
   let apiKey: string
   if (save.draft.credential?.kind === 'replace') {
-    apiKey = assertUsableApiKey(save.draft.credential.value, 'provider-codex-wrapper-advanced', 'submitted credential')
+    apiKey = requireProviderApiKey(save.draft.credential.value, 'provider-codex-wrapper-advanced', 'submitted credential')
     const generation = randomUUID().replaceAll('-', '_')
     stagedRef = credentialRef(`DSH_COMPANION_CODEX_WRAPPER_ADVANCED_${id.replace(/[^A-Za-z0-9]/gu, '_')}_${generation}`)
     nextRef = stagedRef
@@ -397,7 +396,7 @@ async function saveAndTest(
     if (nextRef === undefined) throw new LlmError('A new Codex Wrapper Advanced instance requires a credential', 'MISSING_CREDENTIAL')
     const resolved = await ctx.credentials.resolve(nextRef)
     if (resolved === undefined) throw new LlmError('The Codex Wrapper Advanced credential is not configured', 'MISSING_CREDENTIAL')
-    apiKey = assertUsableApiKey(resolved.value, 'provider-codex-wrapper-advanced', nextRef)
+    apiKey = requireProviderApiKey(resolved.value, 'provider-codex-wrapper-advanced', nextRef)
   }
   const candidate = resolveInstance(id, {
     ...previous,

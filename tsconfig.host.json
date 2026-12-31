@@ -26,6 +26,9 @@
       "path": "packages/session-discovery"
     },
     {
+      "path": "packages/runtime-handover"
+    },
+    {
       "path": "packages/remote-access"
     },
     {

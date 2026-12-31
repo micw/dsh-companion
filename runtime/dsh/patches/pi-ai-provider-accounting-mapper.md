@@ -1,5 +1,7 @@
 # Pi-AI Provider Accounting Mapper Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 OpenRouter reports the amount charged for each model call in the terminal response usage. Pi-ai also computes a catalog-based cost but does not preserve whether a value came from the provider, so Companion cannot classify that calculation as provider-reported accounting.

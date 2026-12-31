@@ -6,7 +6,7 @@ After a user selects another model, explicit title regeneration must use that se
 
 ## Scope
 
-Semantically ported to DSH 0.2.2-rc.3 after the preceding Companion patches. The upstream core Agent model selection replaces the former API-owned pending/lastUsed projection; callers capture the canonical selected route before asynchronous work. DSH `sessionTitle.refresh` accepts an optional third provider/model route argument; existing callers retain the second cancellation argument and logged-request fallback. The route is copied synchronously at invocation so deferred provider execution cannot observe later caller mutations. Companion reads DSH's canonical `modelSelection` state, preferring pending selection over lastUsed, and supplies only provider/model. No model selection is consumed, no prompt is sent, and no synthetic request header is appended.
+Semantically ported to DSH 0.3.0-rc.4 after the preceding Companion patches. The upstream core Agent model selection replaces the former API-owned pending/lastUsed projection; callers capture the canonical selected route before asynchronous work. DSH `sessionTitle.refresh` accepts an optional third provider/model route argument; existing callers retain the second cancellation argument and logged-request fallback. The route is copied synchronously at invocation so deferred provider execution cannot observe later caller mutations. Companion registers the Agent’s `modelSelectionProjectionDefinition` and reads its shared projection handle, preferring pending selection over lastUsed, and supplies only provider/model. No model selection is consumed, no main-model prompt is sent, and no synthetic request header is appended.
 
 ## Alternatives
 
@@ -14,15 +14,15 @@ Reading the last request header reproduces the reported bug until another main-m
 
 ## Security assessment
 
-The refresh endpoint continues to address the exact live Session and accepts only its existing Session id plus cancellation. Provider/model come from validated DSH-owned durable selection state, not untrusted webview labels. Missing model-selection projection fails explicitly rather than silently using a different model. Explicitly configured auxiliary title provider/model overrides retain their existing priority. Automatic title generation remains bound to its logged main-request route. Cancellation, supersession, fallback, unpin, title normalization and logged provider provenance remain unchanged. No persistent schema or model-visible input format changes.
+The refresh endpoint continues to address the exact live Session and accepts only its existing Session id plus cancellation. Provider/model come from validated DSH-owned durable selection state, not untrusted webview labels. Registration is required at service initialization; an empty selection supplies no override. Explicitly configured auxiliary title provider/model overrides retain their existing priority. Automatic title generation remains bound to its logged main-request route. Cancellation, supersession, fallback, unpin, title normalization and logged provider provenance remain unchanged. No persistent schema or model-visible input format changes.
 
-## Verification
+## Verification scope
 
-Companion tests use DSH's real canonical selection fold and title provider service: old header A then pending B; both live and restored logs; pending B followed by an in-flight mismatching header A and restore; selection without a header; last-used route without pending intent; missing projection; cancellation and inherited fork title behavior. Tests assert the pending selection remains intact and request headers are not synthesized. DSH tests cover explicit/no route with and without headers, mutation-safe capture, unchanged later automatic routing and the existing provider lifecycle. The first-prompt LLM Loader composition passes an explicit route while a configured title route remains authoritative. Generated service docs and the tool-cordis API catalog carry the optional argument; the Companion Remote request remains unchanged.
+Check pending selection before and after restore, last-used and empty selection, cancellation and inherited fork pins. The patch includes provider tests for explicit routing and synchronous capture, and a first-prompt Loader case in which configured title routing takes precedence. The Companion Remote request is unchanged.
 
 ## Cumulative catalog ownership
 
-This ordered patch also carries the final generated service/title documentation and tool-cordis API catalog for the complete preceding series. Its generator delta adds title and manual-compaction type links after patch 2's provider-family links. This placement deliberately depends on patches 2, 3, and 6; it avoids stale intermediate generated outputs while preserving separate semantic source patches. Generated persistence schema/catalog/migration acknowledgements remain owned by patch 2.
+0012 updates the title subsystem reference for both proposal and refresh operations and adds generator type links for title and manual compaction. The final generated Cordis Host Runner API catalog is in 0017. Persistence acknowledgements belong to 0002 and 0016.
 
 ## Compatibility and maintenance
 

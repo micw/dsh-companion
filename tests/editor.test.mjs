@@ -1175,7 +1175,7 @@ test('tabs restore through the serializer and Stop uses DSH cancellation plus qu
   assert.match(client, /graph\.sessions\.create\(\{\s*sessionId: randomUUID\(\),/);
   assert.match(client, /reasoningDisclosureId/);
   assert.match(client, /context:\$\{String\(event\.seq\)\}/);
-  assert.match(client, /callCanonicalRemote\(graph, 'session', 'modelCatalog'/);
+  assert.match(client, /callCanonicalRemote\(graph, 'models', 'catalog'/);
   assert.match(client, /binding\.session\.beginSubmission/);
   assert.match(client, /this\.requireBinding\(\)\.session\.loadOlder/);
   assert.match(client, /selectModelForSession/);

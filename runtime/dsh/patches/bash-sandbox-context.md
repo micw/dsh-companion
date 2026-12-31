@@ -6,7 +6,7 @@ Bash output must report the executor's known sandbox mode even when a CLI succee
 
 ## Scope
 
-This patch applies to published DSH 0.2.2-rc.3 at commit `38a6a5c965aa99ab525161efb7cc5cf1fe62fced` after the retained preceding Companion patches. Only `@deepseek-ai/dsh-tool-bash` changes: foreground rendering, promoted output reads, settled background outcomes, package documentation, and focused tests.
+This patch applies to published DSH 0.3.0-rc.4 at commit `22a53e17f6b4c38096bfa655da76c46f2f9887b3` after the retained preceding Companion patches. Only `@deepseek-ai/dsh-tool-bash` changes: foreground rendering, promoted output reads, settled background outcomes, package documentation, and focused tests.
 
 ## Alternatives
 
@@ -16,7 +16,7 @@ The published `tools/post-execute` waterfall receives `ToolExecutionResult`: suc
 
 ## Behavior and model effects
 
-`[sandbox: mode=<mode>]` reports only execution-local executor metadata. It does not imply a denial, enumerate writable paths, promise operating-system access, request approval, or retry a command. Missing metadata produces `[sandbox: context not reported]`, never an inferred unrestricted mode or invented denial flag. The marker is emitted once per rendered result, before existing denial/escalation/interruption/exit markers; exit parsing retains its final marker. Existing denial and escalation text and relative ordering remain unchanged. Mode-only text adds approximately 10–15 model tokens per result without adding system-prompt sections or request serialization fields.
+`[sandbox: mode=<mode>]` reports only execution-local executor metadata. It does not imply a denial, enumerate writable paths, promise operating-system access, request approval, or retry a command. Missing metadata produces `[sandbox: context not reported]`, never an inferred unrestricted mode or invented denial flag. The marker is emitted once per rendered result, before existing denial/escalation/interruption/exit markers; exit parsing retains its final marker. Existing denial and escalation text and relative ordering remain unchanged. Mode-only text adds a short line to each result without adding system-prompt sections or request serialization fields.
 
 Promoted reads use the process handle's reported mode. Settled background Bash outcomes retain context in the existing job detail, so later `job_output` reads and completion notices use the completed execution's facts rather than a changed Session policy. Immediate background acknowledgements confirm admission only: execution may not have started and no mode is claimed. Generic reads while a background job is still running may likewise have no execution metadata; the settled detail supplies the known context after completion. No structured value schema, Session event type, format migration, provider serialization, or native UI change is introduced.
 
@@ -26,7 +26,7 @@ No approval, enforcement, allowlist, executor, or authorization code changes. Ar
 
 ## Verification
 
-The owner-local tests cover all three known modes, absent metadata, successful stdout, swallowed CLI permissions errors with `denied: false`, denial/escalation ordering, exit parsing, promoted reads, settled background detail, and existing foreground/background behavior. A keyless REAL Loader composition boots the source fixture through the existing isolated-home app-boot test launcher, mocks only the external executor and model, and snapshots exact parity between the canonical `tool/result` content and the next model request's tool content. Companion verifies patch hashes, ordering, and exclusive module ownership. The target port preserves randomized job ids, startup failure settlement, scoped native/PTC execution, and the asynchronous Remote initialization introduced upstream. Fresh preparation must apply the complete retained ordered series with whitespace checks to the exact upstream pin before integration.
+The owner-local tests cover all three known modes, absent metadata, successful stdout, swallowed CLI permissions errors with `denied: false`, denial/escalation ordering, exit parsing, promoted reads, settled background detail, and existing foreground/background behavior. A keyless REAL Loader composition boots the source fixture through the existing isolated-home app-boot test launcher, mocks only the external executor and model, and snapshots exact parity between the canonical `tool/result` content and the next model request's tool content. Companion verifies patch hashes, ordering, and exclusive module ownership. RC4 execution-host cases use the reported remote sandbox facts. The marker does not change remote enforcement or reinterpret the target machine’s permissions. Fresh preparation must apply the complete retained ordered series with whitespace checks to the exact upstream pin before integration.
 
 ## Compatibility and maintenance
 

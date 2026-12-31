@@ -187,6 +187,44 @@ test('supervisor publishes authenticated lifecycle state and stops its DSH proce
   }
 });
 
+test('DSH receives handover launch values only from explicit supervisor config', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-companion-supervisor-env-'));
+  const keys = ['HANDOVER_ROOT', 'DEPLOYMENT_ID', 'DEPLOYMENT_DIRECTORY', 'ACTIVE_RECORD', 'HANDOVER_TRANSACTION_ID']
+    .map((suffix) => `DSH_COMPANION_${suffix}`);
+  const trusted = Object.fromEntries(keys.map((key) => [key, `trusted-${key}`]));
+  const before = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    for (const key of keys) process.env[key] = 'ambient';
+    const environmentFile = join(root, 'environment');
+    await writeFile(environmentFile, [...keys.map((key) => `${key}=file`), 'TEST_UNRELATED_ENV=preserved'].join('\n'));
+    for (const environment of [{}, trusted]) {
+      const stateFile = join(root, 'state.json');
+      const report = join(root, 'environment.json');
+      const origin = 'http://127.0.0.1:39181';
+      const program = [
+        `require('node:fs').writeFileSync(${JSON.stringify(report)}, JSON.stringify(Object.fromEntries(${JSON.stringify([...keys, 'TEST_UNRELATED_ENV'])}.map(key => [key, process.env[key]]))))`,
+        `console.log('dsh web: ${origin}/?token=test-token')`,
+        'setInterval(() => {}, 1000)',
+      ].join(';');
+      const supervisor = new RuntimeSupervisor({ version: 1, stateFile, command: process.execPath,
+        args: ['-e', program], cwd: root, origin, environment, environmentFile });
+      try {
+        await supervisor.start();
+        await waitForState(stateFile, (value) => value.runtime?.state === 'ready');
+        assert.deepEqual(JSON.parse(await readFile(report, 'utf8')), { ...environment, TEST_UNRELATED_ENV: 'preserved' });
+      } finally {
+        await supervisor.stop('test cleanup');
+      }
+    }
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 for (const failPublication of [false, true]) {
   test(`shutdown drains an in-flight ready publication${failPublication ? ' that fails' : ''}`, { timeout: 5_000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-companion-state-drain-'));

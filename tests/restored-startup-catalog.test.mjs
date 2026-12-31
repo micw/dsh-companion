@@ -19,7 +19,7 @@ const catalog = (model = 'saved') => ({ default: { provider: 'p', model: 'defaul
   groups: [{ id: 'p', name: 'Provider', models: [{ id: model, name: model, reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }], failures: [] });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function fixture({ restored = true, projection = { lastUsed: null, next: selected }, deferBinding = false } = {}) {
+async function fixture({ restored = true, origin, projection = { lastUsed: null, next: selected }, deferBinding = false } = {}) {
   const pending = deferred();
   const bindingReady = deferred();
   const calls = [], events = [];
@@ -32,7 +32,7 @@ async function fixture({ restored = true, projection = { lastUsed: null, next: s
     seq: 0, time: 1, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'restored history' }] },
   } }], change: { kind: 'replace' }, hasMore: false }) };
   const list = { phase: 'ready', ids: ['saved-session'], byId: { 'saved-session': {
-    id: 'saved-session', displayTitle: 'Saved', running: false, blank: false, updatedAt: 1,
+    id: 'saved-session', displayTitle: 'Saved', running: false, blank: false, updatedAt: 1, origin,
   } } };
   let modelRequest = () => pending.promise;
   const graph = {
@@ -42,7 +42,7 @@ async function fixture({ restored = true, projection = { lastUsed: null, next: s
       create() { assert.fail('startup must not create a Session'); },
       retain() { calls.push('retain'); return { ready: deferBinding ? bindingReady.promise : Promise.resolve(binding), binding, release() { calls.push('release'); } }; },
     },
-    remote: { $on: () => () => {}, session: { modelCatalog: () => { calls.push('catalog'); return modelRequest(); } },
+    remote: { $on: () => () => {}, models: { catalog: () => { calls.push('catalog'); return modelRequest(); } },
       commands: { list: async () => ({ ok: true, value: [] }) },
       companionProviderAccounts: { list: async () => ({ ok: true, value: [] }) } },
     dispose: async () => { calls.push('dispose'); },
@@ -53,11 +53,11 @@ async function fixture({ restored = true, projection = { lastUsed: null, next: s
     importExternalModule: async () => ({ DshWebClient: { connect() {} } }),
     isRecord: value => value !== null && typeof value === 'object',
     assembleCanonicalClient: async () => graph, isCanonicalClientGraph: value => value === graph,
-    callCanonicalRemote: async (_graph, namespace, method) => namespace === 'session'
-      ? graph.remote.session[method]() : { ok: true, value: {} },
+    callCanonicalRemote: async (_graph, namespace, method) => namespace === 'models'
+      ? graph.remote.models[method]() : { ok: true, value: {} },
     parseModelCatalog, parsePermissionCatalog: () => ({ options: [], currentValue: 'default' }),
     unwrapCanonicalResult: value => { if (!value.ok) throw Error('remote failed'); return value.value; },
-    canonicalSessionIds: value => new Set(value.ids), parseSessionListSnapshot, console,
+    parseSessionListSnapshot, console,
   });
   // Keep the real constructor, Session retain/open, projections, RPC, refresh and disposal methods.
   const Client = vm.runInContext(`class DshClient extends ProductionClient { ${source.slice(start, end)} }; DshClient`, context);
@@ -81,6 +81,21 @@ test('restored history and exact projection are ready before full catalog; pendi
   assert.equal(f.events.filter(([kind]) => kind === 'modelCatalog').length, 1);
   assert.deepEqual(f.events.filter(([kind]) => kind === 'modelSelection').map(([, value]) => value), [selected]);
   client.dispose();
+});
+
+test('explicit restore keeps rewind and subagent identities but rejects side chats before retention', async () => {
+  for (const origin of ['rewind', 'subagent']) {
+    const f = await fixture({ origin });
+    const client = await f.connecting;
+    assert.deepEqual(f.events.find(([kind]) => kind === 'sessionCreated'), ['sessionCreated', 'saved-session']);
+    assert.ok(f.events.some(([kind, role]) => kind === 'history' && role === 'user'));
+    client.dispose();
+  }
+  for (const origin of ['side', 'unknown']) {
+    const f = await fixture({ origin });
+    await assert.rejects(f.connecting, /is not available/);
+    assert.equal(f.calls.includes('retain'), false);
+  }
 });
 
 test('catalog arriving before retained projection never publishes an optimistic deployment default', async () => {

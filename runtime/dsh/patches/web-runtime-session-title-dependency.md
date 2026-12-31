@@ -1,5 +1,7 @@
 # Web Runtime Session Title Dependency Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 The pinned DSH single-executable build completes, but its Web profile fails at startup because `@deepseek-ai/dsh-session-title-first-prompt-llm` imports the peer `@deepseek-ai/dsh-session-title-llm` and the Python SDK runtime closure does not deploy that package. DSH Companion cannot ship a runtime that fails its isolated Web health check.

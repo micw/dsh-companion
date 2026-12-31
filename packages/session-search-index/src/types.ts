@@ -14,6 +14,7 @@ export interface SessionSearchSnapshot<Header> {
   header: Header
   cwd: string | null
   parent: string | null
+  origin?: string
   createdAt: number
   live: boolean
   persisted: boolean
@@ -45,7 +46,7 @@ export interface IndexedOutlinePage<Header> extends Omit<OutlinePage, 'status'> 
 type Range = { from?: number; to?: number }
 export type SessionFilter =
   | { kind: 'id'; values: readonly string[] }
-  | { kind: 'cwd' | 'parent'; values: readonly (string | null)[] }
+  | { kind: 'cwd' | 'parent' | 'origin'; values: readonly (string | null)[] }
   | ({ kind: 'created-at' } & Range)
   | { kind: 'availability'; values: readonly ('live' | 'persisted')[] }
 export type EventFilter =

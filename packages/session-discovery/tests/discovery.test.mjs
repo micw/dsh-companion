@@ -45,11 +45,26 @@ test('discovery scopes before ranking and reports index freshness from dispatch'
   const signal = new AbortController().signal
   const page = await f.search({ query: ' tit* ', workspace: ['/work'] }, signal)
   assert.deepEqual(f.calls[0].request.sessionFilters, [{ kind: 'cwd', values: ['/work'] }])
+  assert.equal(f.calls[0].request.sidebarOnly, true)
   assert.equal(f.calls[0].request.query, 'tit*')
   assert.equal(f.calls[0].signal, signal)
   assert.deepEqual(page, { items: [{ sessionId: 'a', seq: 4, time: 1, type: 'session/title', snippet: 'Old title', cwd: '/work' }], hasMore: true, indexing: true })
   await assert.rejects(f.search({ query: 'x'.repeat(501) }), /Invalid session discovery request/)
   assert.equal(f.calls.length, 1)
+})
+
+test('sidebar suppresses side and subagent hits but keeps rewinds and ordinary forks', async () => {
+  const f = fixture('owner')
+  f.ctx.sessionQuery.searchSessions = async request => {
+    assert.equal(request.sidebarOnly, true)
+    const items = ['side', 'subagent', 'rewind', undefined].map(origin => {
+      const item = hit(origin ?? 'fork', '/work', 'user/message', 'current')
+      return { ...item, header: { ...item.header, parentSession: 'parent', origin } }
+    })
+    return { items }
+  }
+  const page = await f.search({ query: 'title' })
+  assert.deepEqual(page.items.map(item => item.sessionId), ['rewind', 'fork'])
 })
 
 test('outline enforces owner and bounds before reading the optional provider', async () => {

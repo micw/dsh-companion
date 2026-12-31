@@ -10,12 +10,13 @@ const saved = { ...base, options: { ...normal, speed: 'fast' }, reasoningEffort:
 const labeled = id => ({ id, name: id });
 const model = {
   ...labeled('base'),
+  context: { contextWindow: 8192 }, inputModalities: ['text', 'image'],
   options: [
     { ...labeled('speed'), defaultValue: 'normal', values: ['normal', 'fast'].map(labeled) },
     { ...labeled('context'), defaultValue: 'short', values: ['short', 'long'].map(labeled) },
   ],
   optionSelections: [
-    { model: fast.model, values: saved.options },
+    { model: fast.model, values: saved.options, context: { contextWindow: 16384 } },
     { model: base.model, values: normal },
     { model: 'large', values: { ...normal, context: 'long' } },
   ],
@@ -32,14 +33,14 @@ async function fixture(rows = [], draft = false) {
     set: preference => { writes.push(['set', preference]); return ok(null); },
     reset: (...args) => { writes.push(['reset', ...args]); return ok(null); },
   };
-  const session = { modelCatalog: () => ok(catalog), selectModel: selected => ok({ selected }) };
+  const session = { selectModel: selected => ok({ selected }) };
   const binding = { eventSource: observable({}), session: {
     ...observable({ openState: 'open' }), sessionId: 's', projections: { faceOf() {} },
     beginSubmission() {}, prompt() {}, updateQueue() {}, cancel() {}, loadOlder() {}, loadThrough() {},
   } };
   const graph = {
     connection: { state: observable('connected') },
-    remote: { session, companionModelPreferences: preferences, commands: { list: () => ok([]) } },
+    remote: { session, models: { catalog: () => ok(catalog) }, companionModelPreferences: preferences, commands: { list: () => ok([]) } },
     sessions: { retain: () => ({ binding, ready: Promise.resolve(binding) }), subagentAddress() {},
       list: observable({ phase: 'ready', ids: [], byId: {} }) },
   };
@@ -55,7 +56,7 @@ async function fixture(rows = [], draft = false) {
 test('catalog resolves semantic preferences per base and provider without changing restored selection', async () => {
   const f = await fixture([null, { ...saved, options: { speed: 1 } }, { ...saved, model: 'opaque/old' },
     { ...saved, options: { speed: 'fast', context: 'removed', retired: 'yes' } }]);
-  assert.deepEqual(f.initial.groups[0].models[0].preference, { model: fast.model, reasoningEffort: 'high' });
+  assert.deepEqual(f.initial.groups[0].models[0], { ...model, preference: { model: fast.model, reasoningEffort: 'high' } });
   assert.equal(f.initial.groups[1].models[0].preference, undefined);
   assert.deepEqual(f.initial.default, base);
   f.client.acceptModelSelection({ lastUsed: null, next: fast }, 1);

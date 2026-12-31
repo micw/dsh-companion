@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Explicit keyless regression: real isolated payload, canonical fork, and local gated model. */
+import { awaitSmokeRoute } from './smoke-model-route.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -103,6 +104,7 @@ try {
     modelOverrides: [{ id: 'fork-smoke', contextWindow: 131072, maxTokens: 4096 }],
   }));
   const provider = settings.providers.find(item => item.name === 'Isolated fork smoke'); assert.ok(provider);
+  await bounded(awaitSmokeRoute(graph, source, { provider: provider.id, model: 'fork-smoke' }));
   await bounded(source.selectModel({ provider: provider.id, model: 'fork-smoke' }));
   await bounded(source.prompt(FIRST, 'initial'));
   await until(() => typeof releaseFirst === 'function');
@@ -135,6 +137,13 @@ try {
   console.log('Fork observation cursors:', JSON.stringify({ cut, tail: childBinding.eventSource.getSnapshot().entries.at(-1)?.event.seq, inbox: childBinding.session.projections.seqOf('inbox') }));
   const sourceBefore = JSON.stringify(sourceBinding.eventSource.getSnapshot().entries);
   await bounded(source.prepareForkChild(childId, cut));
+  // The observer owns a separate WS connection. The writer's acknowledgement
+  // does not order delivery of the observer's event and projection streams.
+  await until(() => {
+    const splice = childBinding.eventSource.getSnapshot().entries.find(entry => entry.event.seq > cut
+      && entry.event.type === 'agent/inbox/spliced' && entry.event.data.removedCount > 0);
+    return splice !== undefined && childBinding.session.projections.seqOf('inbox') >= splice.event.seq;
+  });
   console.log('Inherited child inbox removed without changing the source');
   assert.deepEqual(inbox()['next-turn'], []); assert.deepEqual(inbox()['next-step'], []);
   assert.equal(JSON.stringify(sourceBinding.eventSource.getSnapshot().entries), sourceBefore, 'Preparation must not mutate source');

@@ -16,6 +16,18 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 60_000;
 const LAUNCH_URL_PATTERN = /dsh web:\s+(http:\/\/[^\s]+\/?\?token=[A-Za-z0-9_-]+)/u;
 const LAUNCH_TOKEN_PATTERN = /([?&]token=)[A-Za-z0-9_-]+/gu;
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
+const HANDOVER_LAUNCH_ENVIRONMENT = new Set([
+  'DSH_COMPANION_HANDOVER_ROOT',
+  'DSH_COMPANION_DEPLOYMENT_ID',
+  'DSH_COMPANION_DEPLOYMENT_DIRECTORY',
+  'DSH_COMPANION_ACTIVE_RECORD',
+  'DSH_COMPANION_HANDOVER_TRANSACTION_ID',
+]);
+
+function withoutHandoverLaunchEnvironment(environment) {
+  return Object.fromEntries(Object.entries(environment).filter(([name]) =>
+    !HANDOVER_LAUNCH_ENVIRONMENT.has(name.toUpperCase())));
+}
 
 /** Supervises exactly one DSH runtime and exposes a private lifecycle-only control endpoint. */
 export class RuntimeSupervisor {
@@ -103,6 +115,7 @@ export class RuntimeSupervisor {
       state: this.#runtimeReady ? 'ready' : this.#runtime === undefined ? 'stopped' : 'starting',
       origin: this.#config.origin,
       runtimePid: this.#runtime?.pid,
+      deploymentId: this.#config.environment.DSH_COMPANION_DEPLOYMENT_ID,
       runtimeStartedAt: this.#runtimeStartedAt,
       clients: this.#clients.size,
       idleShutdown: 'awaiting-dsh-quiescence',
@@ -115,7 +128,10 @@ export class RuntimeSupervisor {
     const child = spawn(this.#config.command, this.#config.args, {
       cwd: this.#config.cwd,
       detached: process.platform !== 'win32',
-      env: { ...process.env, ...this.#config.environment, ...fileEnvironment,
+      env: {
+        // Only the installer-owned launch config may supply handover identity and authority.
+        ...withoutHandoverLaunchEnvironment(process.env), ...this.#config.environment,
+        ...withoutHandoverLaunchEnvironment(fileEnvironment),
         // Nonsecret local transport metadata; gateway credentials remain exclusively inside DSH credentials.
         DSH_COMPANION_RUNTIME_ORIGIN: this.#config.origin,
         ...(this.#config.clientModule ? { DSH_COMPANION_CLIENT_MODULE: this.#config.clientModule } : {}),
@@ -303,6 +319,8 @@ export class RuntimeSupervisor {
         state: this.#runtimeReady ? 'ready' : this.#runtime === undefined ? 'stopped' : 'starting',
         origin: this.#config.origin,
         ...(this.#config.runtimeId === undefined ? {} : { runtimeId: this.#config.runtimeId }),
+        ...(this.#config.environment.DSH_COMPANION_DEPLOYMENT_ID === undefined ? {}
+          : { deploymentId: this.#config.environment.DSH_COMPANION_DEPLOYMENT_ID }),
         ...(this.#config.clientModule === undefined ? {} : { clientModule: this.#config.clientModule }),
         ...(this.#runtime?.pid === undefined ? {} : { pid: this.#runtime.pid }),
         ...(this.#runtimeStartedAt === undefined ? {} : { startedAt: this.#runtimeStartedAt }),

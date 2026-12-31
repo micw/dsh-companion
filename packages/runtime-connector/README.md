@@ -4,7 +4,7 @@ Opt-in outbound connector for existing managed DSH sessions. The managed Setting
 
 ## Build and configuration
 
-Use Node.js 24.9.0 or newer and pnpm 11.28.5 from the product root:
+Use Node.js 24.22.3 (24.x) or 26.13.1+ and pnpm 11.28.5 from the product root:
 
 ```sh
 pnpm run build:remote

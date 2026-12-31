@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Keyless real-runtime smoke: an idle root can still own live background work. */
+import { awaitSmokeRoute } from './smoke-model-route.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -190,6 +191,7 @@ try {
       backendConnection(snapshot) { ready = snapshot.ready; },
     }), id, clientModule, origin));
     await until(`${tool} client readiness`, () => ready);
+    await bounded(awaitSmokeRoute(graph, client, { provider: provider.id, model: modelId }));
     await bounded(client.selectModel({ provider: provider.id, model: modelId }));
     await bounded(client.prompt(prompt, `smoke-${tool}`));
     const end = () => binding.eventSource.getSnapshot().entries.find(entry => entry.event.type === 'turn/end')?.event;
@@ -235,6 +237,7 @@ try {
   const watch = sessionId => bounded(DshClient.connect(cookie, workspace,
     sink({ goalActivity: value => { goal = value; } }), sessionId, clientModule, origin));
   client = await watch();
+  await bounded(awaitSmokeRoute(graph, client, { provider: provider.id, model: modelId }));
   await bounded(client.selectModel({ provider: provider.id, model: modelId }));
   const created = await bounded(client.executeGoalCommand('/goal Local activity smoke'));
   assert.equal(created.kind, 'success');

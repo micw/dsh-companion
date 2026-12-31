@@ -10,7 +10,6 @@ import type {} from '@deepseek-ai/dsh-config-editor'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import {
-  assertUsableApiKey,
   LlmError,
   LlmProviderFamilyId,
   LlmProviderInstanceId,
@@ -35,7 +34,7 @@ import type {
   CompanionProviderCatalogSource,
   CompanionProviderId as CompanionProviderRouteId,
 } from '@dsh-companion/provider-catalog'
-import { CompanionProviderId } from '@dsh-companion/provider-catalog'
+import { CompanionProviderId, requireProviderApiKey } from '@dsh-companion/provider-catalog'
 import { ClaudeAccountProjection } from './account.js'
 import { ClaudeWrapperAdvancedAdapter } from './adapter.js'
 import { CLAUDE_WRAPPER_ADVANCED_PROVIDER, ClaudeCatalogGeneration, decodeClaudeCatalogPayload, projectCompanionCatalog } from './catalog.js'
@@ -273,7 +272,7 @@ class ClaudeWrapperAdvancedInstanceRuntime {
     if (credential === undefined) {
       throw new LlmError(`Claude Wrapper Advanced has no credential for ${config.apiKeyEnv}`, 'MISSING_CREDENTIAL')
     }
-    const apiKey = assertUsableApiKey(credential.value, 'provider-claude-wrapper-advanced', config.apiKeyEnv)
+    const apiKey = requireProviderApiKey(credential.value, 'provider-claude-wrapper-advanced', config.apiKeyEnv)
     return {
       apiKey,
       client: new ClaudeWireClient({ baseURL: config.baseURL, apiKey }),
@@ -352,7 +351,7 @@ async function saveAndTest(
   let stagedRef: CredentialRef | undefined
   let apiKey: string
   if (save.draft.credential?.kind === 'replace') {
-    apiKey = assertUsableApiKey(save.draft.credential.value, 'provider-claude-wrapper-advanced', 'submitted credential')
+    apiKey = requireProviderApiKey(save.draft.credential.value, 'provider-claude-wrapper-advanced', 'submitted credential')
     const generation = randomUUID().replaceAll('-', '_')
     stagedRef = credentialRef(`DSH_COMPANION_CLAUDE_WRAPPER_ADVANCED_${id.replace(/[^A-Za-z0-9]/gu, '_')}_${generation}`)
     nextRef = stagedRef
@@ -363,7 +362,7 @@ async function saveAndTest(
     if (nextRef === undefined) throw new LlmError('A new Claude Wrapper Advanced instance requires a credential', 'MISSING_CREDENTIAL')
     const resolved = await ctx.credentials.resolve(nextRef)
     if (resolved === undefined) throw new LlmError('The Claude Wrapper Advanced credential is not configured', 'MISSING_CREDENTIAL')
-    apiKey = assertUsableApiKey(resolved.value, 'provider-claude-wrapper-advanced', nextRef)
+    apiKey = requireProviderApiKey(resolved.value, 'provider-claude-wrapper-advanced', nextRef)
   }
   const candidate = resolveInstance(id, {
     ...previous,

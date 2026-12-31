@@ -1,5 +1,7 @@
 # Provider-Neutral Model Cost Accounting Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 DSH persisted provider token usage but had no durable provider-neutral monetary accounting. Companion could not show restored Turn costs or a cumulative Session subtotal without inventing a second history or repricing old calls from a mutable current tariff.

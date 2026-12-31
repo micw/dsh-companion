@@ -15,7 +15,7 @@ const { chromium } = await import(pathToFileURL(resolve(values.playwright)).href
 const extension = await readFile(new URL('../vscode/src/extension.ts', import.meta.url), 'utf8');
 const sandbox = { randomBytes };
 vm.runInNewContext(ts.transpileModule(extension.slice(extension.indexOf('function editorHtml(')) + '\nglobalThis.render = editorHtml;', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, sandbox);
-const assets = ['transcript-state.js', 'scroll-diagnostics.js', 'performance-diagnostics.js', 'mermaid-bundle.js', 'main.js', 'style.css', 'chat-ui.js', 'chat-ui.css'];
+const assets = ['transcript-state.js', 'scroll-diagnostics.js', 'mermaid-bundle.js', 'main.js', 'style.css', 'chat-ui.js', 'chat-ui.css'];
 const html = sandbox.render({ cspSource: "'self'", asWebviewUri: uri => ({ toString: () => '/' + uri }) }, ...assets);
 const server = createServer((req, res) => { void (async () => {
   const name = new URL(req.url, 'http://localhost').pathname.slice(1);

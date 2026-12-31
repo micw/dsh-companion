@@ -1,5 +1,7 @@
 # SEA Client Module Proxy Patch Assessment
 
+> Historical assessment only. This is not a standalone patch in DSH 0.3.0-rc.4. See the [ordered manifest](../upstream.json) for current scope and evidence boundaries.
+
 ## Requirement
 
 The packaged Companion Runtime boots DSH Web from a single executable. DSH's profile fallback creates filesystem package proxies for modules inside the executable, but those proxies retain only runtime export targets. The Web client-module scanner therefore sees no `dsh.client` declaration, emits an empty browser roster, and the UI fails before Cordis boot because `@deepseek-ai/dsh-client-modules/client.js` was not preloaded.

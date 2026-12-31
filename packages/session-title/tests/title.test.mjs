@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { buildForkSeed, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import CompanionSessionTitle from '../lib/index.js'
@@ -33,6 +35,7 @@ const config = { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 40 }
 async function fixture() {
   const ctx = new Context()
   await ctx.plugin(SessionStore).await()
+  await ctx.plugin(MemorySessionDataService).await()
   await ctx.plugin(SessionProjectionRegistry).await()
   await ctx.plugin(AgentRegistry).await()
   selectionHandles.set(ctx, await ctx.sessionProjections.register(modelSelectionProjectionDefinition))
@@ -43,9 +46,10 @@ async function fixture() {
 
 test('refresh delegates the exact live session and returns DSH title', async () => {
   const ctx = await fixture()
-  const session = ctx.sessions.create(SessionId('session-1'))
+  const session = await createLiveSession(ctx, { id: SessionId('session-1') })
   session.append('turn/start', { turn: 1 })
   session.append('user/message', {
+    id: 'message-1', role: 'user',
     content: [{ type: 'text', text: 'The original prompt title' }],
     source: { kind: 'user' },
   }, { surfaceOp: 'append' })
@@ -62,7 +66,7 @@ test('refresh delegates the exact live session and returns DSH title', async () 
 
 test('rejects invalid identifiers and aborted calls without mutating title', async () => {
   const ctx = await fixture()
-  const session = ctx.sessions.create(SessionId('session-1'))
+  const session = await createLiveSession(ctx, { id: SessionId('session-1') })
   ctx.sessionTitle.rename(session, 'Pinned custom title')
   const controller = new AbortController()
   for (const value of ['', ' session', 'session ']) {
@@ -76,7 +80,7 @@ test('rejects invalid identifiers and aborted calls without mutating title', asy
 
 test('prepares an inherited user title without changing the source title', async () => {
   const ctx = await fixture()
-  const source = ctx.sessions.create(SessionId('source'))
+  const source = await createLiveSession(ctx, { id: SessionId('source') })
   source.append('turn/start', { turn: 1 })
   source.append('user/message', {
     id: 'message-1', role: 'user',
@@ -85,7 +89,10 @@ test('prepares an inherited user title without changing the source title', async
   }, { surfaceOp: 'append' })
   ctx.sessionTitle.rename(source, 'Pinned custom title')
   const end = source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-  const child = ctx.sessions.fork(source, end.seq, SessionId('child'))
+  const seed = buildForkSeed(source.snapshotEvents(), end.seq)
+  const child = await createLiveSession(ctx, {
+    id: SessionId('child'), seed, meta: { isSeeded: true }, inheritedEventCount: SessionLogOffset(end.seq + 1),
+  })
   const signal = new AbortController().signal
   assert.equal(ctx.sessionTitle.get(child).source.kind, 'user')
   await ctx.companionSessionTitle.prepareForkTitle('child', signal)
@@ -101,7 +108,7 @@ test('prepares an inherited user title without changing the source title', async
 for (const restored of [false, true]) {
   test(`explicit refresh uses pending model selection without a new prompt (restored: ${restored})`, async () => {
     const original = await fixture()
-    const source = original.sessions.create(SessionId('selected-route'))
+    const source = await createLiveSession(original, { id: SessionId('selected-route') })
     source.append('turn/start', { turn: 1 })
     source.append('user/message', {
       id: 'restore-route-message', role: 'user',
@@ -112,7 +119,7 @@ for (const restored of [false, true]) {
     source.append('model/selection', { provider: 'selected-provider', model: 'selected-model', reasoningEffort: 'high' })
     const events = source.snapshotEvents()
     const ctx = restored ? await fixture() : original
-    const session = restored ? ctx.sessions.create(source.id, { seed: events, meta: source.header }) : source
+    const session = restored ? await createLiveSession(ctx, { id: source.id, seed: events, meta: source.header }) : source
     const before = selectionOf(ctx, session)
     const requestCount = session.snapshotEvents().filter(event => event.type === 'request/header').length
     const seen = []
@@ -140,14 +147,14 @@ test('a later mismatching request header does not consume pending intent after r
   const original = await fixture()
   const restored = await fixture()
   try {
-    const source = original.sessions.create(SessionId('in-flight-route'))
+    const source = await createLiveSession(original, { id: SessionId('in-flight-route') })
     source.append('user/message', {
       id: 'in-flight-prompt', role: 'user',
       content: [{ type: 'text', text: 'An existing conversation' }], source: { kind: 'user' },
     }, { surfaceOp: 'append' })
     source.append('model/selection', { provider: 'selected-provider', model: 'selected-model' })
     source.append('request/header', { header: { config: { provider: 'in-flight-provider', model: 'in-flight-model' } }, reason: 'initial' })
-    const session = restored.sessions.create(source.id, { seed: source.snapshotEvents(), meta: source.header })
+    const session = await createLiveSession(restored, { id: source.id, seed: source.snapshotEvents(), meta: source.header })
     let route
     restored.sessionTitle.register({ id: 'in-flight-test', automatic: 'first-prompt', async generate(request) {
       route = request.route
@@ -168,8 +175,9 @@ test('a later mismatching request header does not consume pending intent after r
 test('selection without a request header supplies the explicit title route', async () => {
   const ctx = await fixture()
   try {
-    const session = ctx.sessions.create(SessionId('selected-no-header'))
+    const session = await createLiveSession(ctx, { id: SessionId('selected-no-header') })
     session.append('user/message', {
+      id: 'message-1', role: 'user',
       content: [{ type: 'text', text: 'Imported prompt without a request header' }], source: { kind: 'user' },
     }, { surfaceOp: 'append' })
     session.append('model/selection', { provider: 'selected-provider', model: 'selected-model' })
@@ -187,8 +195,9 @@ test('selection without a request header supplies the explicit title route', asy
 test('refresh retains the last-used model when there is no pending selection', async () => {
   const ctx = await fixture()
   try {
-    const session = ctx.sessions.create(SessionId('last-used-route'))
+    const session = await createLiveSession(ctx, { id: SessionId('last-used-route') })
     session.append('user/message', {
+      id: 'message-1', role: 'user',
       content: [{ type: 'text', text: 'Existing conversation' }], source: { kind: 'user' },
     }, { surfaceOp: 'append' })
     session.append('request/header', { header: { config: { provider: 'last-provider', model: 'last-model' } }, reason: 'initial' })
@@ -205,6 +214,7 @@ test('refresh retains the last-used model when there is no pending selection', a
 test('title reader shares the canonical projection and releases only its own registration on reload', async () => {
   const ctx = new Context()
   await ctx.plugin(SessionStore).await()
+  await ctx.plugin(MemorySessionDataService).await()
   await ctx.plugin(SessionProjectionRegistry).await()
   await ctx.plugin(AgentRegistry).await()
   const owner = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
@@ -212,7 +222,7 @@ test('title reader shares the canonical projection and releases only its own reg
   const first = ctx.plugin(CompanionSessionTitle)
   await first.await()
   try {
-    const session = ctx.sessions.create(SessionId('shared-projection'))
+    const session = await createLiveSession(ctx, { id: SessionId('shared-projection') })
     session.append('model/selection', { provider: 'selected-provider', model: 'selected-model' })
     const before = owner.stateOf(session)
     await first.dispose()

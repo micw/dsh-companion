@@ -51,6 +51,21 @@ test('ranks only allowed documents and returns original event anchors and commit
   }
 })
 
+test('origin filtering precedes paging and remains independent of parent lineage', async t => {
+  const i = index(t)
+  for (const origin of ['side', 'subagent', 'rewind', undefined]) {
+    await i.replace(snapshot(origin ?? 'fork', [doc(1, 'keyword')], { origin, parent: 'root' }))
+  }
+  const request = { query: 'keyword', limit: 1, sessionFilters: [{ kind: 'origin', values: [null, 'rewind'] }] }
+  const first = await i.query(request)
+  assert.deepEqual(first.hits.map(hit => hit.sessionId), ['fork'])
+  assert.ok(first.nextCursor)
+  await assert.rejects(i.query({ ...request, sessionFilters: [], cursor: first.nextCursor }), code('invalid-cursor'))
+  const last = await i.query({ ...request, cursor: first.nextCursor })
+  assert.deepEqual(last.hits.map(hit => hit.sessionId), ['rewind'])
+  assert.equal(last.nextCursor, undefined)
+})
+
 test('filters before picking the strongest session match', async t => {
   const i = index(t)
   await Promise.all([

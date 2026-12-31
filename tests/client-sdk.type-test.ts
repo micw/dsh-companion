@@ -61,6 +61,7 @@ export async function exercisePublishedClient(client: DshWebClient, attachment: 
   client.connection.state.getSnapshot();
   const stop = client.sessions.list.subscribe(() => {});
   client.sessions.list.getSnapshot();
+  await client.remote.models.catalog();
   await client.sessions.refresh();
   await client.sessions.search('compile-only', new AbortController().signal);
   const id = await client.sessions.create();

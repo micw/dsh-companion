@@ -150,11 +150,11 @@ test('initial settle-assistant delta also replays the complete retained window',
   assert.equal(output.find(item => item.kind === 'history' && item.text === 'original')?.role, 'user');
 });
 
-test('subagent messages retain their Inbox identity and Turn in live and restored context rows', () => {
+test('cross-session messages and subagent settlements retain Inbox identity and Turn live and restored', () => {
   const entries = [
     event(1, 'turn/start', { turn: 3 }),
     event(2, 'step/start', { turn: 3, step: 1 }),
-    event(3, 'user/message', { id: 'relay-1', source: { kind: 'agent-message' },
+    event(3, 'user/message', { id: 'relay-1', source: { kind: 'agent-message', form: 'relay', senderSessionId: 'other-session' },
       content: [{ type: 'text', text: 'Agent report' }] }),
     event(4, 'user/message', { id: 'settled-1', source: { kind: 'subagent-settled' },
       content: [{ type: 'text', text: 'Finished' }] }),
@@ -169,7 +169,7 @@ test('subagent messages retain their Inbox identity and Turn in live and restore
   const contexts = output => output.filter(item => item.type === 'context')
     .map(({ turn, messageId, label, detail }) => ({ turn, messageId, label, detail }));
   assert.deepEqual(contexts(live.output), [
-    { turn: 3, messageId: 'relay-1', label: 'Subagent message', detail: 'Agent report' },
+    { turn: 3, messageId: 'relay-1', label: 'Agent message', detail: 'Agent report' },
     { turn: 3, messageId: 'settled-1', label: 'Subagent finished', detail: 'Finished' },
   ]);
   assert.deepEqual(contexts(restored.output), contexts(live.output));

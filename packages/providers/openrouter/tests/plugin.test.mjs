@@ -275,7 +275,7 @@ test('creates, renames, and deletes isolated instances through the DSH family AP
     const first = await ctx.llm.saveProviderInstance(OPENROUTER_FAMILY_ID, {
       displayName: 'Work',
       enabled: true,
-      config: { baseURL: 'https://openrouter.example/api/v1', maxRequestImages: 3, imageOffloadCountQuantum: 2 },
+      config: { baseURL: 'https://openrouter.example/api/v1', maxRequestImages: 3, imageOffloadCountQuantum: 2, requestImageBudgetCount: 6, requestImageMaxDimension: 800 },
       credential: { kind: 'replace', value: 'work-key' },
     }, signal)
     assert.equal(settings.get().instances[first.id].maxRequestImages, 3)
@@ -302,6 +302,12 @@ test('creates, renames, and deletes isolated instances through the DSH family AP
       config: { baseURL: 'https://openrouter.example/api/v1' },
     }, signal)
     assert.equal(renamed.provider, first.provider)
+    assert.equal(settings.get().instances[first.id].requestImageBudgetCount, 6)
+    assert.equal(settings.get().instances[first.id].requestImageMaxDimension, 800)
+    await assert.rejects(ctx.llm.saveProviderInstance(OPENROUTER_FAMILY_ID, {
+      instanceId: first.id, displayName: 'Invalid budget', enabled: true,
+      config: { maxRequestImageBytes: 23 },
+    }, signal), /four base64 bytes/u)
     await waitFor(() => ctx.llm.listProviders().some(provider => provider.name === 'Work renamed'))
 
     await ctx.llm.deleteProviderInstance(OPENROUTER_FAMILY_ID, second.id, signal)

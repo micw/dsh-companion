@@ -1,0 +1,672 @@
+diff --git a/docs/architecture.i18n.yaml b/docs/architecture.i18n.yaml
+index ae0cdbf8cd..e5d40d5bdd 100644
+--- a/docs/architecture.i18n.yaml
++++ b/docs/architecture.i18n.yaml
+@@ -21,11 +21,11 @@
+   en: 085658309003d2c0
+   zh: 75aca89669eb91ed
+ /deepseek-harness-architecture/events:
+-  en: b702e2e34f6b8bb7
+-  zh: 5a46375a8461e05d
++  en: 9673c08bf1663856
++  zh: b9b838ee3d150084
+ /deepseek-harness-architecture/turn-flow:
+-  en: 91e0e9d42b4a409c
+-  zh: 5058086194a6e395
++  en: 45a2e31724f23a6c
++  zh: 2a615fd81346d985
+ /deepseek-harness-architecture/session-log:
+   en: 0b5bbfbc63b42ae7
+   zh: 90b66dbe831bb905
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 1d5577bd12..497db9cfc8 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -70,7 +70,7 @@ Events provide extension points in three domains.
+ 
+ Subagent Activations own runtime tree membership.
+ 
+-AgentLoop rolls back failed initialization and awaits serial `agent/created` before queued work; shutdown cancels and awaits active work despite queue-cleanup failures before releasing resources ([ordering](../packages/core/agent-loop/README.md#understand-the-implementation)).
++AgentLoop rolls back failed initialization and awaits serial `agent/created` before queued work; shutdown cancels and awaits active work despite queue-cleanup failures before releasing resources ([ordering](../packages/core/agent-loop/README.md#understand-the-implementation)). For planned handover, AgentLoop closes admission before waiting for admitted work.
+ 
+ Event matrix: `pnpm gen-doc-graphs --print=event-producer-consumer`.
+ 
+diff --git a/docs/architecture.zh.md b/docs/architecture.zh.md
+index 205c526e8d..d9ab9416ed 100644
+--- a/docs/architecture.zh.md
++++ b/docs/architecture.zh.md
+@@ -70,7 +70,7 @@ Electron 使用 Electron Node 模式启动私有 Desktop Host。Host 调用共
+ 
+ Subagent Activation 拥有运行时树成员关系。
+ 
+-AgentLoop 回滚失败的初始化，并在启动已排队工作前等待串行 `agent/created`；关闭时即使队列清理失败，也会取消并等待当前工作，再释放资源（[顺序](../packages/core/agent-loop/README.zh.md#understand-the-implementation)）。
++AgentLoop 回滚失败的初始化，并在启动已排队工作前等待串行 `agent/created`；关闭时即使队列清理失败，也会取消并等待当前工作，再释放资源（[顺序](../packages/core/agent-loop/README.zh.md#understand-the-implementation)）。计划交接时，AgentLoop 先暂停接纳新工作，再等待已接纳的工作结束。
+ 
+ 事件矩阵：`pnpm gen-doc-graphs --print=event-producer-consumer`。
+ 
+diff --git a/packages/core/agent-loop/README.md b/packages/core/agent-loop/README.md
+index 30d8ea0a2b..346a8ddd82 100644
+--- a/packages/core/agent-loop/README.md
++++ b/packages/core/agent-loop/README.md
+@@ -90,6 +90,8 @@ Fresh creation and resume share one rollback-covered initialization: construct t
+ 
+ The loop awaits its required registrations before publishing its factory. It calls `readerFor(session)` on its model-selection and inbox handles and passes the callbacks to the driver in one typed object; the model and inbox collaborators receive their respective callbacks. During factory unload, global registrations may disappear before teardown finishes; retained handles remain readable through scope cleanup, including cancellation from scoped abort listeners. Caller unload, factory unload, and handle disposal await the same teardown. Queue-clear errors do not skip cancellation or the wait for admitted work, and resources remain available until that work settles.
+ 
++An in-process owner can call `ctx.agentLoop.beginPlannedHandover()` to close factory, input, inbox mutation, maintenance, and Stop admission before waiting for work. New calls fail with `AGENT_HANDOVER_UNAVAILABLE`; a Stop admitted earlier keeps its normal effect. Wait for `lease.drained` and hold the lease through disposal to keep unclaimed inbox input. If the owner defers, `lease.release()` reopens admission without aborting work. Drain alone does not flush persistence, stop other runtime services, or arrange replay after restart.
++
+ ### Persistence integration
+ 
+ The loop acquires writable Session data through `ctx.sessionData` and constructs each Session from it; with a backend, the data owns the Session's write handle. Fresh creation passes the id, metadata, seed, and fork `parentSource` to `sessionData.create()`, which builds the header internally; the persisted provider passes a fork's complete constructed log to `persistence.create()`, which stores that history before returning. SQLite owns prefix sharing, parent draining, and Segment creation; JSONL copies the log. Other constructor history is stored through the data immediately before publication, and setup appends through the live event feed. Resume calls `sessionData.open(id, { mode: 'write' })`, which acquires a write handle before reading history and stores interrupted-tail repair as ordinary events before it returns the data; a `SessionPersistenceNotFoundError` lets a configured exact `sessionId` fall back to first creation. The backend routes published Session events, flush barriers, and retirement into the active handle. Teardown closes the data after the driver commits its closing events; close drains the routed buffer and releases ownership. Without a backend, Sessions are memory-only.
+diff --git a/packages/core/agent-loop/README.zh.md b/packages/core/agent-loop/README.zh.md
+index 80defe0ac1..be510d1656 100644
+--- a/packages/core/agent-loop/README.zh.md
++++ b/packages/core/agent-loop/README.zh.md
+@@ -90,6 +90,8 @@ fork 创建按与直接回放完全相同的方式准备调用方的 `seed`，
+ 
+ loop 在发布工厂前等待必需的注册完成。它对模型选择和 inbox 句柄调用 `readerFor(session)`，将读取回调放入一个类型化对象传给驱动器；模型和 inbox 小组件接收各自的回调。工厂卸载时，全局注册可以先于 teardown 完成而消失；保留句柄在整个作用域清理期间仍可读取，包括作用域内 abort 监听器发起取消的时刻。调用方卸载、工厂卸载和句柄释放等待同一次 teardown。清队列错误不会跳过取消或等待已接纳工作，资源会保留到该工作结束。
+ 
++进程内所有者可调用 `ctx.agentLoop.beginPlannedHandover()` 暂停工厂、输入、收件箱修改、维护及停止操作。新调用以 `AGENT_HANDOVER_UNAVAILABLE` 失败，已接纳的停止操作仍然生效。等待 `lease.drained` 并持有租约直至释放资源，以保留未领取的输入。若推迟交接，`lease.release()` 会恢复接纳且不中止工作。排空本身不会刷新持久化存储、停止其他运行时服务或安排重启后重放。
++
+ ### 持久化集成
+ 
+ 循环通过 `ctx.sessionData` 取得可写 Session 数据，并据此构造每个 Session；有后端时，数据拥有该 Session 的写句柄。全新创建向 `sessionData.create()` 传入 id、metadata、seed 与 fork 的 `parentSource`，由服务内部构建 header；persisted 提供方向 `persistence.create()` 传入 fork 构造完成的完整 log，该方法存储这些历史后才返回。SQLite 负责前缀共享、父写者排空与 Segment 创建；JSONL 复制整个 log。其他构造历史在发布前紧邻的时刻通过数据存储，setup 通过实时事件流追加。恢复调用 `sessionData.open(id, { mode: 'write' })`，它先取得写句柄再读取历史，并在返回数据前将中断尾部的修复作为普通事件存储；`SessionPersistenceNotFoundError` 让配置了确切 `sessionId` 的 agent 回退到首次创建。后端将已发布 Session 的事件、flush 屏障和退役路由到活跃句柄。驱动器提交收尾事件后，teardown 关闭数据；close 排空已路由的缓冲并释放所有权。没有后端时，Session 只存在于内存中。
+diff --git a/packages/core/agent-loop/src/agent.ts b/packages/core/agent-loop/src/agent.ts
+index 8f844717cb..02a03ecd2e 100644
+--- a/packages/core/agent-loop/src/agent.ts
++++ b/packages/core/agent-loop/src/agent.ts
+@@ -141,13 +141,14 @@ export class ReactLoopAgent implements Agent {
+     projections: LoopProjections,
+     lastTurn: number,
+     private readonly lifetimeSignal: AbortSignal,
++    private readonly assertAdmission: () => void = () => {},
+   ) {
+     this.requestSurfaceGeneration = session.surface.contentGeneration
+     this.dispatch = agentEvents(loopCtx, this)
+     this.scope = createScope(loopCtx, this)
+     this.ctx = this.scope.ctx
+     this.model = new AgentModel(projections.modelSelection, session, options)
+-    this.inbox = new ReactLoopInbox(projections.inbox, session, this.dispatch)
++    this.inbox = new ReactLoopInbox(projections.inbox, session, this.dispatch, assertAdmission)
+     this.phase = { kind: 'idle', lastTurn }
+     this.runtimeContext = new RuntimeContextProjection(this.ctx, session)
+   }
+@@ -171,7 +172,8 @@ export class ReactLoopAgent implements Agent {
+     // Captured before the insertion so a reentrant cancel from a splice observer cannot reclassify it.
+     const wakingAfterAbort = wakeup && this.phase.kind !== 'idle' && this.phase.abort.signal.aborted
+     const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
+-    this.inbox.splice(resolvedTarget, Infinity, 0, [message])
++    this.assertAdmission()
++    this.inbox.spliceAdmitted(resolvedTarget, Infinity, 0, [message])
+     if (wakeup) this.wakeDriver(wakingAfterAbort)
+   }
+ 
+@@ -188,8 +190,18 @@ export class ReactLoopAgent implements Agent {
+   }
+ 
+   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
++    this.assertAdmission()
++    this.cancelAdmitted(cause, options)
++  }
++
++  /**
++   * Cancel from the lifecycle owner or an already admitted public call.
++   * @param cause - cancellation reason.
++   * @param options - inbox retention policy.
++   */
++  cancelAdmitted(cause: AgentCancelCause, options: CancelOptions): void {
+     try {
+-      if (!options.keepInbox) this.inbox.clear()
++      if (!options.keepInbox) this.inbox.clearAdmitted()
+     } finally {
+       // Queue persistence must not prevent cancellation of admitted work.
+       if (this.phase.kind !== 'idle') {
+@@ -200,6 +212,16 @@ export class ReactLoopAgent implements Agent {
+   }
+ 
+   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
++    this.assertAdmission()
++    return this.runAdmittedMaintenance(job)
++  }
++
++  /**
++   * Run maintenance for an already admitted operation, including factory initialization.
++   * @param job - work that owns the phase until settlement.
++   * @returns the job's result.
++   */
++  runAdmittedMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
+     if (this.phase.kind !== 'idle') throw new Error(`agent "${this.id}" already has active work`)
+     const done = Promise.withResolvers<void>()
+     const maintenance: Phase = {
+@@ -598,13 +620,13 @@ export class ReactLoopAgent implements Agent {
+             maxParallelToolCalls, toolStep: decision.toolStep,
+           })
+           for (const context of result.additionalContexts) {
+-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
++            this.inbox.spliceAdmitted('next-step', this.inbox.nextStep.length, 0, [context])
+           }
+           return result.concluded ? { kind: 'completed' } : null
+         } catch (error: unknown) {
+           if (!(error instanceof ToolBatchExecutionError)) throw error
+           for (const context of error.partial.additionalContexts) {
+-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
++            this.inbox.spliceAdmitted('next-step', this.inbox.nextStep.length, 0, [context])
+           }
+           throw error.cause
+         }
+diff --git a/packages/core/agent-loop/src/inbox.ts b/packages/core/agent-loop/src/inbox.ts
+index ea2c6ad780..52e62277ee 100644
+--- a/packages/core/agent-loop/src/inbox.ts
++++ b/packages/core/agent-loop/src/inbox.ts
+@@ -143,6 +143,7 @@ export class ReactLoopInbox implements InboxContract {
+     private readonly readState: () => InboxProjectionState,
+     private readonly session: Session,
+     private readonly dispatch: AgentEventDispatch,
++    private readonly assertAdmission: () => void = () => {},
+   ) {}
+ 
+   /** Prompts awaiting individual turns. */
+@@ -176,7 +177,7 @@ export class ReactLoopInbox implements InboxContract {
+     const claims = state.claim[source]
+     if (claims.length === 0) return
+     const queued = new Set([...state.queues['next-turn'], ...state.queues['next-step']].map(message => message.id))
+-    this.splice('next-turn', 0, 0, claims.filter(message => !queued.has(message.id)))
++    this.spliceAdmitted('next-turn', 0, 0, claims.filter(message => !queued.has(message.id)))
+   }
+ 
+   /** Whether either pending-message list contains work. */
+@@ -187,9 +188,15 @@ export class ReactLoopInbox implements InboxContract {
+ 
+   /** Durably cancel all pending input, clearing next-step before next-turn. */
+   clear(): void {
++    this.assertAdmission()
++    this.clearAdmitted()
++  }
++
++  /** Clear both lists as part of already admitted cancellation. */
++  clearAdmitted(): void {
+     this.claimDiscarded = true
+-    this.splice('next-step', 0, this.nextStep.length, [])
+-    this.splice('next-turn', 0, this.nextTurn.length, [])
++    this.spliceAdmitted('next-step', 0, this.nextStep.length, [])
++    this.spliceAdmitted('next-turn', 0, this.nextTurn.length, [])
+   }
+ 
+   /**
+@@ -231,9 +238,10 @@ export class ReactLoopInbox implements InboxContract {
+    * @returns whether the message was still pending.
+    */
+   replace(messageId: MessageId, newMessage: UserMessage): boolean {
++    this.assertAdmission()
+     const location = this.locate(messageId)
+     if (location === undefined) return false
+-    this.splice(location.target, location.index, 1, [newMessage])
++    this.spliceAdmitted(location.target, location.index, 1, [newMessage])
+     return true
+   }
+ 
+@@ -243,9 +251,10 @@ export class ReactLoopInbox implements InboxContract {
+    * @returns whether the message was still pending.
+    */
+   remove(messageId: MessageId): boolean {
++    this.assertAdmission()
+     const location = this.locate(messageId)
+     if (location === undefined) return false
+-    this.splice(location.target, location.index, 1, [])
++    this.spliceAdmitted(location.target, location.index, 1, [])
+     return true
+   }
+ 
+@@ -263,6 +272,19 @@ export class ReactLoopInbox implements InboxContract {
+     deleteCount: number,
+     inserted: UserMessage[],
+   ): UserMessage[] {
++    this.assertAdmission()
++    return this.spliceAdmitted(target, start, deleteCount, inserted)
++  }
++
++  /**
++   * Mutate pending input as part of already admitted loop work.
++   * @param target - pending list to mutate.
++   * @param start - splice position.
++   * @param deleteCount - maximum number of messages to remove.
++   * @param inserted - messages to insert.
++   * @returns messages removed by the splice.
++   */
++  spliceAdmitted(target: InboxTarget, start: number, deleteCount: number, inserted: UserMessage[]): UserMessage[] {
+     return this.mutate(target, start, deleteCount, inserted, true)
+   }
+ 
+diff --git a/packages/core/agent-loop/src/index.ts b/packages/core/agent-loop/src/index.ts
+index 26142c0215..7b68001a1d 100644
+--- a/packages/core/agent-loop/src/index.ts
++++ b/packages/core/agent-loop/src/index.ts
+@@ -4,6 +4,7 @@
+  *
+  * @module @deepseek-ai/dsh-agent-loop
+  */
++import { HarnessError } from '@deepseek-ai/dsh-llm'
+ import type { Volatile } from '@deepseek-ai/cosmokit'
+ 
+ import { Context, FiberState, Service } from '@deepseek-ai/cordis'
+@@ -45,12 +46,66 @@ function throwCollectedFailures(failures: readonly unknown[], message: string):
+   if (failures.length > 1) throw new AggregateError(failures, message)
+ }
+ 
++/** Exclusive in-process admission lease; holding it does not cancel admitted work. */
++export interface PlannedHandover {
++  /** Settles after admitted factories and drivers finish, rejecting if released before then. */
++  readonly drained: Promise<void>
++  /** Abandon the handover and reopen admission. Safe to call more than once. */
++  release(): void
++}
++
+ /** Factory-level ownership: live agent teardowns plus in-flight public create/resume work. */
+ class FactoryOwnership {
+   private accepting = true
+   private readonly teardown = new AbortController()
+-  private readonly liveAgents = new Set<() => Promise<void>>()
+-  private pendingWrappers = new Set<Promise<void>>()
++  private readonly inactive = Promise.withResolvers<void>()
++  private readonly liveAgents = new Map<() => Promise<void>, () => Promise<void>>()
++  private handover: Promise<void> | undefined
++  private readonly pendingWrappers = new Set<Promise<void>>()
++
++  get handoverHeld(): boolean {
++    return this.handover !== undefined
++  }
++
++  assertAdmission = (): void => {
++    if (this.handoverHeld) {
++      throw new HarnessError('Agent work is unavailable during planned handover', 'AGENT_HANDOVER_UNAVAILABLE')
++    }
++  }
++
++  beginPlannedHandover(): PlannedHandover {
++    this.assertAdmission()
++    if (!this.isActive()) throw new HarnessError('Agent loop is not active', 'AGENT_HANDOVER_INACTIVE')
++    const released = Promise.withResolvers<void>()
++    const token = released.promise
++    this.handover = token
++    const requireHeld = (): void => {
++      if (this.handover !== token || !this.isActive()) {
++        throw new HarnessError('Planned handover is no longer active', 'AGENT_HANDOVER_INACTIVE')
++      }
++    }
++    const drained = Promise.race([
++      // Defer enumeration until any reentrant admission on the current stack returns.
++      Promise.resolve().then(async () => {
++        requireHeld()
++        await Promise.allSettled(this.pendingWrappers)
++        requireHeld()
++        await Promise.all([...this.liveAgents.values()].map(whenIdle => whenIdle()))
++      }),
++      released.promise,
++      this.inactive.promise,
++    ]).then(requireHeld)
++    // Release is safe without awaiting drain (e.g. a caller-imposed deadline).
++    void drained.catch(() => undefined)
++    return {
++      drained,
++      release: () => {
++        if (this.handover !== token || !this.isActive()) return
++        this.handover = undefined
++        released.resolve()
++      },
++    }
++  }
+ 
+   constructor(private readonly fiber: Context['fiber']) {}
+ 
+@@ -64,8 +119,8 @@ class FactoryOwnership {
+   }
+ 
+   /** Track one live agent's shared teardown until it has run. */
+-  track(dispose: () => Promise<void>): () => void {
+-    this.liveAgents.add(dispose)
++  track(dispose: () => Promise<void>, whenIdle: () => Promise<void>): () => void {
++    this.liveAgents.set(dispose, whenIdle)
+     return () => { this.liveAgents.delete(dispose) }
+   }
+ 
+@@ -80,8 +135,9 @@ class FactoryOwnership {
+   async dispose(): Promise<void> {
+     this.accepting = false
+     this.teardown.abort(new Error('agent loop is not active'))
++    this.inactive.resolve()
+     const settlements = await Promise.allSettled([
+-      ...[...this.liveAgents].map(dispose => dispose()),
++      ...[...this.liveAgents.keys()].map(dispose => dispose()),
+       ...this.pendingWrappers,
+     ])
+     const failures: unknown[] = []
+@@ -210,6 +266,15 @@ export class AgentLoop extends Service {
+     this.runtime = { ctx }
+   }
+ 
++  /**
++   * Close work admission synchronously and wait for admitted work without cancelling it.
++   * Hold the lease through planned disposal to preserve pending inbox input.
++   * @returns the exclusive lease; release it on deferral before starting disposal.
++   */
++  beginPlannedHandover(): PlannedHandover {
++    return this.ownership.beginPlannedHandover()
++  }
++
+   protected async [Service.init](): Promise<void> {
+     const ctx = this.runtime.ctx
+     const ownership = this.ownership
+@@ -261,6 +326,7 @@ export class AgentLoop extends Service {
+     // stop the machine, unwind the scope, drain and close the session's write
+     // path, leave the registries, release bookkeeping.
+     const teardown = (): Promise<void> => (disposing ??= (async () => {
++      const preserveInbox = this.ownership.handoverHeld
+       abort.abort(new Error(this.ownership.isActive()
+         ? `agent "${id}" lifecycle disposed`
+         : 'agent loop is not active'))
+@@ -281,7 +347,8 @@ export class AgentLoop extends Service {
+         /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
+         if (machine !== undefined) {
+           try {
+-            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
++            if (preserveInbox || this.ownership.handoverHeld) machine.cancelAdmitted({ kind: 'disposed' }, { keepInbox: true })
++            else machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+           } catch (error: unknown) {
+             failures.push(error)
+           }
+@@ -322,7 +389,7 @@ export class AgentLoop extends Service {
+         await Promise.all([unfollowOwner(), unfollowScope?.()])
+       }
+     }
+-    const untrack = this.ownership.track(dispose)
++    const untrack = this.ownership.track(dispose, async () => { await machine?.whenIdle() })
+     try {
+       assertAgentOptions(agentOptions)
+       ownerCtx.fiber.assertActive()
+@@ -339,11 +406,12 @@ export class AgentLoop extends Service {
+         modelSelection: this.modelProjectionHandle.readerFor(session),
+         inbox: this.inboxProjectionHandle.readerFor(session),
+       }
++      const assertAdmission = this.ownership.assertAdmission
+       unfollowOwner = ownerCtx.effect(function* () {
+         const created = machine = new ReactLoopAgent(
+           loopCtx, id, agentOptions, session,
+           projections,
+-          lastTurn, abort.signal,
++          lastTurn, abort.signal, assertAdmission,
+         )
+         machineReady.resolve()
+         // Adopt the scope on its original fiber so it cannot unload before teardown.
+@@ -388,7 +456,7 @@ export class AgentLoop extends Service {
+       const agent = machine
+       assertLive()
+ 
+-      return await agent.runMaintenance(async () => {
++      return await agent.runAdmittedMaintenance(async () => {
+         publication = Promise.withResolvers<void>()
+         try {
+           assertLive()
+@@ -414,7 +482,7 @@ export class AgentLoop extends Service {
+           return { agent, dispose }
+         } catch (error: unknown) {
+           // Failed initialization must not release queued input into a new turn.
+-          agent.cancel({ kind: 'disposed' }, { keepInbox: true })
++          agent.cancelAdmitted({ kind: 'disposed' }, { keepInbox: true })
+           throw error
+         } finally {
+           publication.resolve()
+@@ -476,6 +544,7 @@ export class AgentLoop extends Service {
+    * @returns the published handle.
+    */
+   private async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
++    this.ownership.assertAdmission()
+     const sessionId = options.sessionId
+     const meta = options.meta === undefined ? undefined : { ...options.meta }
+     const published = (async () => {
+@@ -523,6 +592,7 @@ export class AgentLoop extends Service {
+       let session: Session
+       /* jscpd:ignore-start -- Each creation entry closes the data it acquired and hands it to initializeAgent inline. */
+       try {
++        this.ownership.assertAdmission()
+         session = this.runtime.ctx.sessions.prepare(data, { mode: options.mode })
+         // A cancelled handover stores no resume marker; initializeAgent reports the cancellation.
+         if (options.mode === 'restore' && options.signal?.aborted !== true) await this.appendUnstoredSuffix(data)
+@@ -552,6 +622,7 @@ export class AgentLoop extends Service {
+    * @returns the published handle.
+    */
+   private async resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle> {
++    this.ownership.assertAdmission()
+     const persistence = this.runtime.ctx.get('sessionPersistence')
+     if (persistence === undefined) {
+       throw new Error('cannot resume: session persistence is not configured (load a dsh-session-persistence backend)')
+diff --git a/packages/core/agent-loop/tests/shutdown-drain.spec.ts b/packages/core/agent-loop/tests/shutdown-drain.spec.ts
+index 5dea0c7bb6..ea42b9a351 100644
+--- a/packages/core/agent-loop/tests/shutdown-drain.spec.ts
++++ b/packages/core/agent-loop/tests/shutdown-drain.spec.ts
+@@ -1,14 +1,14 @@
+ /** Root-fiber shutdown drains buffered session events durably (both mount orders). */
+ 
+ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+-import { describe, expect, it, afterEach } from 'vitest'
++import { describe, expect, it, onTestFinished } from 'vitest'
+ import { Context } from '@deepseek-ai/cordis'
+ import { mkdtemp, rm } from 'node:fs/promises'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
+ import { createUserMessage } from '@deepseek-ai/dsh-llm'
+ import LlmRuntime from '@deepseek-ai/dsh-llm'
+-import { type SessionId } from '@deepseek-ai/dsh-session'
++import { SessionId } from '@deepseek-ai/dsh-session'
+ import SessionStore from '@deepseek-ai/dsh-session-store'
+ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+@@ -16,12 +16,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+ import ToolRuntime from '@deepseek-ai/dsh-tools'
+ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
+ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
++import AgentLoop, { type PlannedHandover } from '@deepseek-ai/dsh-agent-loop'
+ import { MockAdapter, textResponse } from './mock-adapter.ts'
+-import { brandString } from '@deepseek-ai/dsh-brand'
+-
+-const dirs: string[] = []
+-afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) })
+ 
+ function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
+   return new Promise((resolve) => {
+@@ -31,9 +27,9 @@ function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
+   })
+ }
+ 
+-async function mount(order: 'backend-first' | 'loop-first'): Promise<{ ctx: Context; root: string }> {
++async function mount(order: 'backend-first' | 'loop-first'): Promise<{ ctx: Context; root: string; disposeLoop: () => Promise<void> }> {
+   const root = await mkdtemp(join(tmpdir(), 'dsh-shutdown-drain-'))
+-  dirs.push(root)
++  onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
+   const ctx = new Context()
+   await ctx.plugin(LlmRuntime)
+   await ctx.plugin(SessionStore)
+@@ -43,21 +39,17 @@ async function mount(order: 'backend-first' | 'loop-first'): Promise<{ ctx: Cont
+   await ctx.plugin(ToolRuntime)
+   await ctx.plugin(NativeToolRegistry)
+   await ctx.plugin(AgentRegistry)
+-  if (order === 'backend-first') {
+-    await ctx.plugin(JsonlSessionPersistence, { root })
+-    await ctx.plugin(AgentLoop, {})
+-  } else {
+-    await ctx.plugin(AgentLoop, {})
+-    await ctx.plugin(JsonlSessionPersistence, { root })
+-  }
++  if (order === 'backend-first') await ctx.plugin(JsonlSessionPersistence, { root })
++  const loop = await ctx.plugin(AgentLoop, {})
++  if (order === 'loop-first') await ctx.plugin(JsonlSessionPersistence, { root })
+   ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('done')]))
+-  return { ctx, root }
++  return { ctx, root, disposeLoop: async () => { await loop.dispose() } }
+ }
+ 
+ describe.each(['backend-first', 'loop-first'] as const)('root shutdown drain (%s)', (order) => {
+   it('persists buffered turn events without an explicit flush before dispose', async () => {
+     const { ctx, root } = await mount(order)
+-    const sessionId = brandString<SessionId>('shutdown-drain')
++    const sessionId = SessionId('shutdown-drain')
+     const handle = await ctx.agents.create({ sessionId, agentOptions: { provider: 'mock', model: 'mock' } })
+     handle.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } }))
+     await waitForIdle(ctx, handle.agent)
+@@ -73,3 +65,157 @@ describe.each(['backend-first', 'loop-first'] as const)('root shutdown drain (%s
+     await verify.fiber.dispose()
+   })
+ })
++
++function prompt(text: string) {
++  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
++}
++
++const unavailable = { code: 'AGENT_HANDOVER_UNAVAILABLE' }
++
++it('joins a pre-admitted factory and idle-status maintenance, and rejects competing work', async () => {
++  const { ctx } = await mount('backend-first')
++  const setup = Promise.withResolvers<undefined>()
++  const maintenance = Promise.withResolvers<undefined>()
++  onTestFinished(async () => {
++    setup.resolve(undefined)
++    maintenance.resolve(undefined)
++    await ctx.fiber.dispose()
++  })
++  const live = await ctx.agentLoop.create(SessionId('live'))
++  const pending = prompt('preserve me')
++  live.inject(pending)
++  const work = live.runMaintenance(() => maintenance.promise)
++  expect(live.status).toBe('idle')
++  const entered = Promise.withResolvers<undefined>()
++  const creating = ctx.agents.create({ sessionId: SessionId('creating'), setup: async () => {
++    entered.resolve(undefined)
++    await setup.promise
++  } })
++  await entered.promise
++  const lease = ctx.agentLoop.beginPlannedHandover()
++  let drained = false
++  void lease.drained.then(() => { drained = true }, () => undefined)
++  expect(() => ctx.agentLoop.beginPlannedHandover()).toThrow(expect.objectContaining(unavailable))
++  await expect(ctx.agentLoop.create(SessionId('blocked-direct'))).rejects.toMatchObject(unavailable)
++  await expect(ctx.agents.create({ sessionId: SessionId('blocked-create') })).rejects.toMatchObject(unavailable)
++  await expect(ctx.agents.resume({ resumeSessionId: SessionId('blocked-resume') })).rejects.toMatchObject(unavailable)
++  expect(() => live.followup(prompt('blocked'))).toThrow(expect.objectContaining(unavailable))
++  expect(() => live.inbox.splice('next-step', 0, 1, [])).toThrow(expect.objectContaining(unavailable))
++  expect(() => live.cancel({ kind: 'user' })).toThrow(expect.objectContaining(unavailable))
++  expect(() => live.runMaintenance(async () => {})).toThrow(expect.objectContaining(unavailable))
++  expect(live.inbox.nextStep.map(message => message.id)).toEqual([pending.id])
++
++  maintenance.resolve(undefined)
++  await work
++  expect(drained).toBe(false)
++  setup.resolve(undefined)
++  await creating
++  await lease.drained
++  lease.release()
++  live.cancel({ kind: 'user' })
++  expect(live.inbox.nextStep).toEqual([])
++})
++
++it('lets a pre-admitted send finish waking its driver when the fence closes from an insertion listener', async () => {
++  const { ctx } = await mount('backend-first')
++  onTestFinished(async () => { await ctx.fiber.dispose() })
++  const agent = await ctx.agentLoop.create(SessionId('reentrant'), { provider: 'mock', model: 'mock' })
++  let lease: PlannedHandover | undefined
++  ctx.on('agent/inbox/inserted', () => { lease ??= ctx.agentLoop.beginPlannedHandover() })
++  agent.followup(prompt('run before drain'))
++  expect(lease).toBeDefined()
++  await lease?.drained
++  expect((await agent.session.readEvents()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
++})
++
++it('allows deferral without cancelling work and prevents a stale lease from reopening admission', async () => {
++  const { ctx } = await mount('backend-first')
++  const finish = Promise.withResolvers<undefined>()
++  onTestFinished(async () => {
++    finish.resolve(undefined)
++    await ctx.fiber.dispose()
++  })
++  const agent = await ctx.agentLoop.create(SessionId('deferred'))
++  const work = agent.runMaintenance(async (signal) => {
++    await finish.promise
++    return signal.aborted
++  })
++  const first = ctx.agentLoop.beginPlannedHandover()
++  first.release()
++  await expect(first.drained).rejects.toMatchObject({ code: 'AGENT_HANDOVER_INACTIVE' })
++  const second = ctx.agentLoop.beginPlannedHandover()
++  first.release()
++  expect(() => agent.inject(prompt('still fenced'))).toThrow(expect.objectContaining(unavailable))
++  finish.resolve(undefined)
++  expect(await work).toBe(false)
++  await second.drained
++  second.release()
++  agent.inject(prompt('reopened'))
++  expect(agent.inbox.nextStep).toHaveLength(1)
++})
++
++it('does not override a manual Stop admitted before the fence closes', async () => {
++  const { ctx } = await mount('backend-first')
++  onTestFinished(async () => { await ctx.fiber.dispose() })
++  const agent = await ctx.agentLoop.create(SessionId('stop-first'))
++  const stopped = Promise.withResolvers<unknown>()
++  const work = agent.runMaintenance((signal) => {
++    signal.addEventListener('abort', () => { stopped.resolve(signal.reason) }, { once: true })
++    return stopped.promise
++  })
++  agent.send(prompt('step'), 'next-step', false)
++  agent.send(prompt('turn'), 'next-turn', false)
++  let lease: PlannedHandover | undefined
++  ctx.on('agent/inbox/discarded', () => { lease ??= ctx.agentLoop.beginPlannedHandover() })
++  agent.cancel({ kind: 'user' })
++  expect(await work).toEqual({ kind: 'user' })
++  expect(lease).toBeDefined()
++  await lease?.drained
++  expect(agent.inbox.nextStep).toEqual([])
++  expect(agent.inbox.nextTurn).toEqual([])
++})
++
++it.each(['root', 'loop-remount'] as const)('restores pending inbox after planned %s teardown', async (owner) => {
++  const { ctx, root, disposeLoop } = await mount('backend-first')
++  onTestFinished(async () => { await ctx.fiber.dispose() })
++  const agent = await ctx.agentLoop.create(SessionId('keep-pending'))
++  const step = prompt('step')
++  const turn = prompt('turn')
++  agent.send(step, 'next-step', false)
++  agent.send(turn, 'next-turn', false)
++  const lease = ctx.agentLoop.beginPlannedHandover()
++  await lease.drained
++  let restoredCtx = ctx
++  if (owner === 'root') {
++    await ctx.fiber.dispose()
++    restoredCtx = new Context()
++    const { mountAgentLoopTestDependencies } = await import('@deepseek-ai/dsh-agent-loop-testkit')
++    onTestFinished(async () => { await restoredCtx.fiber.dispose() })
++    await mountAgentLoopTestDependencies(restoredCtx)
++    await restoredCtx.plugin(JsonlSessionPersistence, { root })
++  } else {
++    await disposeLoop()
++  }
++  await restoredCtx.plugin(AgentLoop, {})
++  const restored = await restoredCtx.agents.resume({ resumeSessionId: agent.id })
++  expect(restored.agent.inbox.nextStep.map(message => message.id)).toEqual([step.id])
++  expect(restored.agent.inbox.nextTurn.map(message => message.id)).toEqual([turn.id])
++  expect(restored.agent.status).toBe('idle')
++})
++
++it('rejects transferred Session data, releases its writer and permits explicit resume after deferral', async () => {
++  const { ctx } = await mount('backend-first')
++  onTestFinished(async () => { await ctx.fiber.dispose() })
++  const id = SessionId('deferred-resume')
++  const handle = await ctx.agents.create({ sessionId: id })
++  handle.agent.inject(prompt('materialize before teardown'))
++  await handle.dispose()
++  const data = await ctx.sessionData.open(id, { mode: 'write' })
++  const lease = ctx.agentLoop.beginPlannedHandover()
++  await expect(ctx.agents.createFromData(data, { mode: 'restore' })).rejects.toMatchObject(unavailable)
++  await lease.drained
++  expect(ctx.agents.get(id)).toBeUndefined()
++  lease.release()
++  const resumed = await ctx.agents.resume({ resumeSessionId: id })
++  expect(ctx.agents.get(id)).toBe(resumed.agent)
++})

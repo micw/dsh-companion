@@ -15,10 +15,9 @@ test('the Companion preset loads every declared configuration through the target
   const load = async name => import(pathToFileURL((name.startsWith('@dsh-companion/') ? requireCompanion : requireTarget).resolve(name)).href);
   const { Context } = await load('@deepseek-ai/cordis');
   const { default: Loader } = await load('@deepseek-ai/cordis-plugin-loader');
-  const { entryListSchema } = await load('@deepseek-ai/cordis-plugin-include');
-  const { load: yamlLoad } = await load('js-yaml');
+  const { parseEntryYaml } = await load('@deepseek-ai/cordis-plugin-include');
   const text = await readFile(new URL('../packages/bundle/presets/dsh-companion.patch.yml', import.meta.url), 'utf8');
-  const declaration = yamlLoad(text, { schema: entryListSchema })[0].insert[0];
+  const declaration = parseEntryYaml(text)[0].insert[0];
   const rows = [];
   function collect(entries) {
     for (const row of entries) {

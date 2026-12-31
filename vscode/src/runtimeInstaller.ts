@@ -8,6 +8,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type * as vscode from 'vscode';
 import { PACKAGED_DSH_ORIGIN } from './dshClient';
 import { RuntimeControl } from './runtimeControl';
+import { activateWithHandover, assertNoPendingHandover, hasPendingHandover } from './runtimeHandoverActivation';
 import type { RuntimePhase } from './runtimeProgress';
 
 type ReportProgress = (phase: RuntimePhase) => void;
@@ -24,6 +25,23 @@ const PRODUCT_PROFILE_BUNDLES = [
   '@dsh-companion/provider-claude-wrapper-advanced',
   '@dsh-companion/provider-codex-wrapper-advanced',
 ] as const;
+
+// Candidate startup must enforce a transaction-specific admission gate before enabling this path.
+const PLANNED_HANDOVER_ENABLED = false;
+const HANDOVER_BUNDLE = '@dsh-companion/runtime-handover';
+const HANDOVER_PROFILE_BUNDLES = [...PRODUCT_PROFILE_BUNDLES, HANDOVER_BUNDLE] as const;
+
+// The production profile loads the bridge through the Companion bundle.
+// Require the exact reviewed DSH patch series, not just the presence of a bundle name.
+const HANDOVER_PATCH_SET = '082bbd862462fdc9e6b2ce9683e7aaba4c69522904e8e05ab272a1f92722faaf';
+const HANDOVER_UPSTREAM = '22a53e17f6b4c38096bfa655da76c46f2f9887b3';
+
+function qualifiesPlannedHandover(manifest: RuntimeManifest): boolean {
+  return manifest.formatVersion === 2
+    && sameStrings(manifest.launch.profileBundles, PRODUCT_PROFILE_BUNDLES)
+    && manifest.dsh.upstreamCommit === HANDOVER_UPSTREAM
+    && manifest.dsh.patchSetSha256 === HANDOVER_PATCH_SET;
+}
 
 interface RuntimeArtifact {
   readonly file: string;
@@ -247,6 +265,7 @@ async function activateInstalledRuntime(
   if (current !== undefined && shouldReuseInstalledRuntime(active?.directory, current.runtimeId, installed, manifest)) {
     return current;
   }
+  const handoverRoot = join(lifecycleRoot, 'handover');
   if (current !== undefined && manifest.formatVersion === 2 && current.runtimeId === runtimeIdentity(manifest)) {
     try {
       // The authenticated owner can execute an identical payload from another VS Code storage root.
@@ -259,6 +278,10 @@ async function activateInstalledRuntime(
         || JSON.stringify(runningManifest) !== JSON.stringify(manifest)) {
         throw new Error('Running immutable runtime manifest differs from the installed payload');
       }
+      if (await hasPendingHandover(handoverRoot).catch(() => true)) {
+        // Attach without changing the active record while an interrupted transfer is unresolved.
+        return current;
+      }
       if (active !== undefined && active.directory !== installed) {
         await writeJsonAtomic(rollbackFile, active);
       }
@@ -268,6 +291,58 @@ async function activateInstalledRuntime(
     } catch (error) {
       current.dispose();
       throw new Error('Cannot safely adopt the running DSH runtime with the same identity', { cause: error });
+    }
+  }
+  if (PLANNED_HANDOVER_ENABLED) {
+    try {
+      await assertNoPendingHandover(handoverRoot);
+      // A legacy owner has no deployment identity and cannot have prepared a
+      // handover. Use ordinary replacement after the unresolved-intent check.
+      if (current?.deploymentId !== undefined && qualifiesPlannedHandover(manifest)) {
+        const sourceDirectory = current.clientModule === undefined ? undefined : dirname(current.clientModule);
+        if (sourceDirectory === undefined || !isAbsolute(sourceDirectory)) {
+          throw new Error('The running DSH does not publish its installed runtime directory');
+        }
+        // A replacement may only publish a rollback pointer for the authenticated predecessor.
+        // Identical cross-store runtimes are still reusable above without stopping the owner.
+        if (active?.directory !== sourceDirectory) {
+          throw new Error('Planned DSH replacement requires the active record of the running runtime');
+        }
+        const source = await verifyPayload(sourceDirectory);
+        if (!qualifiesPlannedHandover(source) || runtimeIdentity(source) !== current.runtimeId) {
+          throw new Error('The running DSH payload does not qualify for planned handover');
+        }
+        await verifyPayload(installed);
+        // Until a cross-format compatibility contract exists, only transfer
+        // between payloads built from the same pinned and patched DSH source.
+        if (source.dsh.upstreamCommit !== manifest.dsh.upstreamCommit
+          || source.dsh.upstreamTree !== manifest.dsh.upstreamTree
+          || source.dsh.patchSetSha256 !== manifest.dsh.patchSetSha256) {
+          throw new Error('Planned DSH handover requires matching pinned runtime source and patches');
+        }
+        return await activateWithHandover({
+          root: handoverRoot, activeRecord: activeFile, source: current,
+          sourceDeploymentId: current.deploymentId, targetDirectory: installed,
+          async stopAndVerifySource() {
+            report('stopping');
+            try { await current.stopAndVerifyExit(stateFile); } finally { current.dispose(); }
+          },
+          async startCandidate(deploymentId, transactionId) {
+            report('starting');
+            return startSupervisor(installed, globalStorage, dataHome, stateFile, lifecycleRoot, origin, report,
+              { deploymentId, transactionId });
+          },
+          async publishActive() {
+            if (active !== undefined && active.directory !== installed) await writeJsonAtomic(rollbackFile, active, true);
+            await writeJsonAtomic(activeFile, desired, true);
+          },
+          releaseCandidate: control => control.dispose(),
+        });
+      }
+      if (current?.deploymentId !== undefined) throw new Error('The replacement DSH payload does not qualify for planned handover');
+    } catch (error) {
+      current?.dispose();
+      throw error;
     }
   }
   if (current !== undefined) {
@@ -334,15 +409,27 @@ async function startSupervisor(
   ownerRoot: string,
   origin: string,
   report: ReportProgress = noProgress,
+  handover?: { deploymentId: string; transactionId: string },
 ): Promise<RuntimeControl> {
   const manifest = await readRuntimeManifest(installed);
-  await ensureManagedProfile(dataHome, manifest.launch.profileBundles);
+  const deploymentId = PLANNED_HANDOVER_ENABLED && qualifiesPlannedHandover(manifest)
+    ? handover?.deploymentId ?? randomUUID() : undefined;
+  // The product bundle already registers the bridge. Only a recovery candidate
+  // needs a launch overlay; never register another bridge instance here.
+  await ensureManagedProfile(dataHome, manifest.launch.profileBundles.filter(bundle => bundle !== HANDOVER_BUNDLE));
+  const overlayArgs: string[] = [];
+  if (deploymentId !== undefined && handover !== undefined) {
+    const overlay = join(ownerRoot, `handover-launch-${deploymentId}.patch.yml`);
+    const fence = '- id: agent-loop\n  config:\n    startupClosed: true\n';
+    await writeFile(overlay, fence, { mode: 0o600, flag: 'wx' });
+    overlayArgs.push('--patch', overlay);
+  }
   const configFile = join(ownerRoot, 'supervisor-config.json');
   const config = {
     version: 1,
     stateFile,
     command: join(installed, manifest.launch.executable),
-    args: [...manifest.launch.args, '--port', new URL(origin).port],
+    args: [...overlayArgs, ...manifest.launch.args, '--port', new URL(origin).port],
     cwd: globalStorage,
     origin,
     backendVersion: `${manifest.dsh.upstreamVersion} (${manifest.dsh.upstreamCommit.slice(0, 8)}${
@@ -351,6 +438,13 @@ async function startSupervisor(
     environment: {
       DSH_HOME: dataHome,
       DSH_TELEMETRY_DISABLED: '1',
+      ...(deploymentId === undefined ? {} : {
+        DSH_COMPANION_HANDOVER_ROOT: join(ownerRoot, 'handover'),
+        DSH_COMPANION_DEPLOYMENT_ID: deploymentId,
+        DSH_COMPANION_DEPLOYMENT_DIRECTORY: installed,
+        DSH_COMPANION_ACTIVE_RECORD: join(globalStorage, 'runtime', 'active.json'),
+        ...(handover === undefined ? {} : { DSH_COMPANION_HANDOVER_TRANSACTION_ID: handover.transactionId }),
+      }),
     },
     clientModule: join(installed, 'client-runtime.js'),
     runtimeId: runtimeIdentity(manifest),
@@ -376,7 +470,8 @@ async function startSupervisor(
       try {
         const control = await RuntimeControl.fromStateFile(stateFile);
         if (control !== undefined) {
-          if (child.pid === undefined || !control.matchesStartupOwner(child.pid, config.runtimeId, config.clientModule, origin)) {
+          if (child.pid === undefined || !control.matchesStartupOwner(child.pid, config.runtimeId, config.clientModule, origin)
+            || control.deploymentId !== deploymentId) {
             control.dispose();
             throw new Error('Runtime owner changed during candidate startup');
           }
@@ -601,7 +696,9 @@ function parseRuntimeManifest(value: unknown): RuntimeManifest {
     '@dsh-companion/provider-codex-wrapper-advanced'];
   const retainedProduct = sameStrings(rawProfileBundles, priorProduct)
     || sameStrings(rawProfileBundles, priorProduct.filter(name => name !== '@dsh-companion/provider-openai-compatible'));
-  if (!legacy && !product && !retainedProduct) {
+  const handover = PLANNED_HANDOVER_ENABLED && value.formatVersion === 2
+    && sameStrings(rawProfileBundles, HANDOVER_PROFILE_BUNDLES);
+  if (!legacy && !product && !retainedProduct && !handover) {
     throw new Error('Invalid DSH Companion runtime profile bundle list');
   }
   const profileBundles = rawProfileBundles as string[];
@@ -841,15 +938,22 @@ export async function cleanupVersions(
   }
 }
 
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+async function writeJsonAtomic(path: string, value: unknown, durable = false): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    if (durable) await syncPath(temporary);
     await rename(temporary, path);
+    if (durable) await syncPath(dirname(path));
   } finally {
     await rm(temporary, { force: true });
   }
+}
+
+async function syncPath(path: string): Promise<void> {
+  const handle = await open(path, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
 }
 
 async function waitUntilAbsent(path: string, timeoutMs: number): Promise<void> {

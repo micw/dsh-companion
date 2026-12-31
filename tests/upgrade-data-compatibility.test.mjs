@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, readFile, chmod, cp, appendFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -24,7 +24,10 @@ async function sourceModule(root, directory, label) {
       export { LocalCredentialProvider } from './packages/credentials/credentials-local/src/index.ts';
       export { releasedV4SessionFormatCodec, restoreReleasedV4Artifact } from './packages/session/session-format-v3-to-v4/src/index.ts';
       export { SessionFormatEventCollector } from './packages/session/session-format/src/index.ts';
-      export { Session } from './packages/core/session/src/index.ts';
+      ${label === 'target' ? `
+        export { createUnpublishedSession } from './packages/test-support/agent-loop-testkit/src/session-fixtures.ts';
+        export { MemorySessionDataService } from './packages/test-support/agent-loop-testkit/src/session-data.ts';
+      ` : ''}
       export * as JsonlSessionPersistence from './packages/session/session-persistence-jsonl/src/index.ts';
       export { generationLogPath } from './packages/session/session-persistence-jsonl/src/format.ts';
       export { commitPreparedImageFile, readImageFile, normalizedImagePath } from './packages/attachment/attachment-local/src/store.ts';
@@ -74,19 +77,14 @@ function restore(api, rows) {
   return api.restoreReleasedV4Artifact({ header: reader.header, events: collector.values, inheritedEventCount }, api.KNOWN_SESSION_EVENT_TYPES);
 }
 
-// These are payload-level fixtures, not claims that the job/team plugins were
-// launched. The real target codec writes each physical required-event envelope.
-const requiredEvents = [
-  ['job/registered', { jobId: 'synthetic-job', startedAt: 1 }],
-  ['job/settled', { jobId: 'synthetic-job', startedAt: 1, finishedAt: 2 }],
-  ['team/mode', { enabled: true }],
-  ['working-directory/change', { cwd: '/synthetic/qualification' }],
+// Isolate each vocabulary difference; these are not plugin lifecycle tests.
+const targetOnly = [
+  ['action-cards/decision', { cardId: 'synthetic-card', action: 'synthetic_action', phase: 'done' }],
+  ['workspace-root/change', { cwd: '/synthetic/qualification' }],
 ];
 
 test('keyless source-backed upgrade credential and required-event qualification', { skip: !enabled }, async t => {
-  const parent = resolve(homedir(), '.local/share/dsh-companion');
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const directory = await mkdtemp(join(parent, 'upgrade-data-compatibility-'));
+  const directory = await mkdtemp(join(tmpdir(), 'upgrade-data-compatibility-'));
   await chmod(directory, 0o700);
   // Bundled model attribution reads ../package.json; no model is invoked.
   await writeFile(join(directory, 'package.json'), '{"version":"0.0.0"}\n', { mode: 0o600 });
@@ -96,35 +94,25 @@ test('keyless source-backed upgrade credential and required-event qualification'
   const target = await sourceModule(resolve(targetRoot), bundles, 'target');
   const ref = 'DSH_COMPAT_SYNTHETIC_KEY';
   {
-    await t.test('old environment wins; target stored value wins and remains writable', async () => {
-      for (const [name, api, source] of [['old', old, 'env'], ['target', target, 'file']]) {
-        const path = join(directory, `${name}-credentials.yaml`);
-        await writeFile(path, `version: 1\nrefs:\n  ${ref}: synthetic-stored-not-a-secret\n`, { mode: 0o600 });
+    await t.test('stored credentials win across edits; unsetting reveals the synthetic environment', async () => {
+      const path = join(directory, 'credentials.yaml');
+      await writeFile(path, `version: 1\nrefs: {}\nforeign_metadata:\n  marker: synthetic-only\n`, { mode: 0o600 });
+      let expected = { source: 'env', value: 'synthetic-environment-not-a-secret' };
+      for (const [api, replacement] of [[old, 'synthetic-stored'], [target, 'synthetic-replacement'], [old, undefined]]) {
         const provider = await boot(api, path);
         try {
-          const resolved = await provider.credentials.resolve(ref);
-          assert.equal(resolved.source, source);
-          assert.equal(resolved.value, source === 'file' ? 'synthetic-stored-not-a-secret' : 'synthetic-environment-not-a-secret');
-          const before = await readFile(path, 'utf8');
-          if (name === 'old') {
-            await assert.rejects(provider.credentials.set(ref, 'synthetic-replacement'));
-            assert.equal(await readFile(path, 'utf8'), before);
+          assert.deepEqual(await provider.credentials.resolve(ref), expected);
+          if (replacement === undefined) {
+            await provider.credentials.unset(ref);
+            expected = { source: 'env', value: 'synthetic-environment-not-a-secret' };
           } else {
-            await provider.credentials.set(ref, 'synthetic-replacement');
-            assert.equal((await provider.credentials.resolve(ref)).value, 'synthetic-replacement');
+            await provider.credentials.set(ref, replacement);
+            expected = { source: 'file', value: replacement };
           }
+          assert.deepEqual(await provider.credentials.resolve(ref), expected);
+          assert.match(await readFile(path, 'utf8'), /foreign_metadata:\n  marker: synthetic-only/);
         } finally { await provider.dispose(); }
       }
-    });
-    await t.test('foreign top-level field is refused by old and preserved by target edits', async () => {
-      const path = join(directory, 'foreign-credentials.yaml');
-      await writeFile(path, `version: 1\nrefs:\n  ${ref}: synthetic-stored\nforeign_metadata:\n  marker: synthetic-only\n`, { mode: 0o600 });
-      await assert.rejects(boot(old, path));
-      const provider = await boot(target, path);
-      try {
-        await provider.credentials.set(ref, 'synthetic-replacement');
-        assert.match(await readFile(path, 'utf8'), /foreign_metadata:\n  marker: synthetic-only/);
-      } finally { await provider.dispose(); }
     });
     const header = { version: 4, id: 'synthetic-compatibility', createdAt: 1, isSeeded: false, delegationDepth: 0 };
     await t.test('copied old JSONL fixture recovers torn tail on target and reopens on old', async () => {
@@ -184,17 +172,43 @@ test('keyless source-backed upgrade credential and required-event qualification'
       const rows = [old.releasedV4SessionFormatCodec.encodeHeader(header, 0), old.releasedV4SessionFormatCodec.encodeEvent(event)];
       assert.deepEqual(restore(target, rows).events, [event]);
     });
+    // The earlier rc.3 patch series predates planned handover. Never invent
+    // those rows for a writer that did not understand them.
+    const nonce = 'synthetic-handover';
+    const message = {
+      id: 'synthetic-continuation', role: 'user', source: { kind: 'planned-handover', nonce },
+      content: [{ type: 'text', text: 'Synthetic continuation' }],
+    };
+    const handover = [
+      ['agent/handover-checkpoint', { nonce, turnEndSeq: 1 }],
+      ['agent/handover-admitted', { nonce, checkpointSeq: 2, message }],
+    ];
+    const oldHasHandover = old.KNOWN_SESSION_EVENT_TYPES.has('agent/handover-checkpoint');
+    assert.equal(old.KNOWN_SESSION_EVENT_TYPES.has('agent/handover-admitted'), oldHasHandover);
+    if (oldHasHandover) {
+      await t.test('target restores planned handover checkpoint and receipt from patched old writer', async () => {
+        const events = [
+          { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+          { type: 'turn/end', seq: 1, time: 2, data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'planned-handover', nonce } } } },
+          ...handover.map(([type, data], i) => ({ type, seq: i + 2, time: i + 3, data })),
+        ];
+        const codec = old.releasedV4SessionFormatCodec;
+        const rows = [codec.encodeHeader(header, 0), ...events.map(event => codec.encodeEvent(event))];
+        assert.deepEqual(restore(target, rows).events, events);
+      });
+    }
+    const additions = [...target.KNOWN_SESSION_EVENT_TYPES].filter(type => !old.KNOWN_SESSION_EVENT_TYPES.has(type));
+    const requiredEvents = oldHasHandover ? targetOnly : [...targetOnly, ...handover];
+    assert.deepEqual(additions.sort(), requiredEvents.map(([type]) => type).sort());
+    const ctx = new target.Context();
+    const memory = ctx.plugin(target.MemorySessionDataService);
+    t.after(() => memory.dispose());
+    await memory;
     for (const [type, data] of requiredEvents) {
       await t.test(`target writes ${type}; old reader refuses without changing bytes`, async () => {
-        assert.equal(target.KNOWN_SESSION_EVENT_TYPES.has(type), true);
-        assert.equal(old.KNOWN_SESSION_EVENT_TYPES.has(type), false);
-        const session = target.Session.create(header.id, undefined, header);
-        session.append(type, data);
-        const event = session.snapshotEvents().find(candidate => candidate.type === type);
-        assert.ok(event);
-        // A new Session includes a lifecycle marker; isolate the emitted event
-        // into its own dense artifact for an independent refusal per event type.
-        const isolatedEvent = { ...event, seq: 0 };
+        const session = await target.createUnpublishedSession(ctx, { id: header.id, header });
+        const isolatedEvent = session.append(type, data);
+        assert.equal(isolatedEvent.seq, 0);
         const rows = [target.releasedV4SessionFormatCodec.encodeHeader(header, 0), target.releasedV4SessionFormatCodec.encodeEvent(isolatedEvent)];
         assert.notEqual(rows[1].ignorable, true);
         const path = join(directory, `${type.replaceAll('/', '-')}.jsonl`);
