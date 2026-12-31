@@ -46,11 +46,11 @@ test('the Companion preset keeps current delegation, workflow, Goals, and explic
   assert.match(preset, /- id: tool-ralph\n\s+name: '@deepseek-ai\/dsh-tool-ralph'\n\s+config:/u);
 });
 
-test('the Companion preset selects its research tools without granting cross-workspace access by default', async () => {
+test('the Companion preset explicitly grants its research tools access across Runtime workspaces', async () => {
   const preset = await readFile(presetUrl, 'utf8');
   const manifest = JSON.parse(await readFile(new URL('../packages/bundle/package.json', import.meta.url), 'utf8'));
-  assert.match(preset, /- id: tool-session-research\n\s+name: '@dsh-companion\/tool-session-research'/u);
-  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-session-query|allowCrossWorkspace: true/u);
+  assert.match(preset, /- id: tool-session-research\n\s+name: '@dsh-companion\/tool-session-research'\n\s+config:\n\s+scope: all\n\s+allowCrossWorkspace: true/u);
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-session-query/u);
   assert.equal(manifest.dependencies['@dsh-companion/tool-session-research'], 'workspace:*');
 });
 

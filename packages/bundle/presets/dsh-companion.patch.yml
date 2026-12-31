@@ -49,6 +49,9 @@
             name: '@deepseek-ai/dsh-tool-goal'
           - id: tool-session-research
             name: '@dsh-companion/tool-session-research'
+            config:
+              scope: all
+              allowCrossWorkspace: true
           - id: tool-session-title
             name: '@dsh-companion/tool-session-title'
           - id: planning
