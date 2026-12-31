@@ -26,6 +26,7 @@
     "@dsh-companion/session-search-provider": "workspace:*",
     "@dsh-companion/session-discovery": "workspace:*",
     "@dsh-companion/tool-session-research": "workspace:*",
+    "@dsh-companion/session-control": "workspace:*",
     "@dsh-companion/image-generation": "workspace:*",
     "@dsh-companion/model-policy": "workspace:*",
     "@dsh-companion/model-preferences": "workspace:*",

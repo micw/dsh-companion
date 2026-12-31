@@ -52,6 +52,8 @@
             config:
               scope: all
               allowCrossWorkspace: true
+          - id: dsh-companion-session-control
+            name: '@dsh-companion/session-control'
           - id: tool-session-title
             name: '@dsh-companion/tool-session-title'
           - id: planning

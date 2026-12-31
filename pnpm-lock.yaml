@@ -81,6 +81,9 @@ importers:
       '@dsh-companion/runtime-handover':
         specifier: workspace:*
         version: link:../runtime-handover
+      '@dsh-companion/session-control':
+        specifier: workspace:*
+        version: link:../session-control
       '@dsh-companion/session-discovery':
         specifier: workspace:*
         version: link:../session-discovery
@@ -652,6 +655,51 @@ importers:
         version: link:../../../deepseek-harness/packages/typert/protocol
       '@types/node':
         specifier: ^22.0.0
+        version: 22.20.2
+      tsdown:
+        specifier: ^0.22.2
+        version: 0.22.14(tsx@4.23.15)(typescript@6.0.3)
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+
+  packages/session-control:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: link:../../../deepseek-harness/vendor/cordis
+        version: link:../../../deepseek-harness/vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: link:../../../deepseek-harness/packages/core/agent
+        version: link:../../../deepseek-harness/packages/core/agent
+      '@deepseek-ai/dsh-api-session-controller':
+        specifier: link:../../../deepseek-harness/packages/api/session-controller
+        version: link:../../../deepseek-harness/packages/api/session-controller
+      '@deepseek-ai/dsh-brand':
+        specifier: link:../../../deepseek-harness/packages/util/brand
+        version: link:../../../deepseek-harness/packages/util/brand
+      '@deepseek-ai/dsh-session':
+        specifier: link:../../../deepseek-harness/packages/core/session
+        version: link:../../../deepseek-harness/packages/core/session
+      '@deepseek-ai/dsh-session-query':
+        specifier: link:../../../deepseek-harness/packages/session-query/session-query
+        version: link:../../../deepseek-harness/packages/session-query/session-query
+      '@deepseek-ai/dsh-tool-session-control':
+        specifier: link:../../../deepseek-harness/packages/session/tool-session-control
+        version: link:../../../deepseek-harness/packages/session/tool-session-control
+      '@deepseek-ai/dsh-tools':
+        specifier: link:../../../deepseek-harness/packages/core/tools
+        version: link:../../../deepseek-harness/packages/core/tools
+      '@deepseek-ai/dsh-user-approval':
+        specifier: link:../../../deepseek-harness/packages/interaction/user-approval
+        version: link:../../../deepseek-harness/packages/interaction/user-approval
+      '@deepseek-ai/dsh-workspace':
+        specifier: link:../../../deepseek-harness/packages/workspace/workspace
+        version: link:../../../deepseek-harness/packages/workspace/workspace
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../deepseek-harness/vendor/schemastery
+        version: link:../../../deepseek-harness/vendor/schemastery
+      '@types/node':
+        specifier: ^22.20.2
         version: 22.20.2
       tsdown:
         specifier: ^0.22.2

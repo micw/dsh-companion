@@ -23,7 +23,7 @@ test('the Companion preset makes every divergence from the pinned DSH standard e
   ], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
   const companion = await readFile(presetUrl, 'utf8');
   const omittedStandardIds = new Set(['tool-subagent-fork', 'tool-ask-user', 'tool-schedule', 'tool-document', 'tool-cordis', 'tool-plugin-market']);
-  const companionOnlyIds = new Set(['tool-session-title', 'tool-session-research', 'tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph']);
+  const companionOnlyIds = new Set(['tool-session-title', 'tool-session-research', 'dsh-companion-session-control', 'tool-subagent-codex', 'tool-subagent-claude-code', 'tool-ralph']);
   const standardIds = rowIds(standard)
     .filter(id => !omittedStandardIds.has(id))
     .map(id => id === 'preset-standard' ? 'preset-dsh-companion' : id);
@@ -52,6 +52,9 @@ test('the Companion preset explicitly grants its research tools access across Ru
   assert.match(preset, /- id: tool-session-research\n\s+name: '@dsh-companion\/tool-session-research'\n\s+config:\n\s+scope: all\n\s+allowCrossWorkspace: true/u);
   assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-session-query/u);
   assert.equal(manifest.dependencies['@dsh-companion/tool-session-research'], 'workspace:*');
+  assert.equal(manifest.dependencies['@dsh-companion/session-control'], 'workspace:*');
+  assert.match(preset, /- id: dsh-companion-session-control\n\s+name: '@dsh-companion\/session-control'/u);
+  assert.doesNotMatch(preset, /crossWorkspaceGrants|@deepseek-ai\/dsh-tool-session-control/u);
 });
 
 test('the Companion bundle selects its declarative preset and dedicated providers', async () => {
