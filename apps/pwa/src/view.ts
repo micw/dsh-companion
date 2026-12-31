@@ -36,6 +36,7 @@ export class ChatView extends TranscriptPresenter {
       onRunning: running, onStatus: status, onHistoryState: history, onMutation,
       optionalTheme: () => 'default',
       loadMermaid: async () => (await import(new URL('./mermaid.js', document.baseURI).href)).default,
+      loadMath: async () => (await import(new URL('./math.js', document.baseURI).href)).default,
     });
     const extras = root.ownerDocument.getElementById('session-extras');
     const queueRoot = root.ownerDocument.getElementById('queue-preview');

@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import type { Token } from 'markdown-it';
+import { installMathSyntax } from './mathSyntax';
 
 export { markdownHeadings } from '@dsh-companion/markdown-headings';
 
@@ -76,6 +77,7 @@ export function createMarkdownRenderer(policy: 'browser' | MarkdownPolicy = 'bro
   const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
   const portableMarkdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
   for (const engine of [markdown, portableMarkdown]) {
+    installMathSyntax(engine, engine === portableMarkdown);
     const validate = engine.validateLink.bind(engine);
     engine.validateLink = href => /^https?:\/\//i.test(href)
       ? validate(href) : !href.startsWith('//') && !href.startsWith('\\') && parseFileLinkTarget(href) !== undefined;

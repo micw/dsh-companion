@@ -2,6 +2,7 @@ import { build } from 'esbuild';
 import { cp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { iconPNG } from './icons.mjs';
+import { buildMath } from '../../ui/chat/build-math.mjs';
 const root = new URL('./', import.meta.url);
 const dist = new URL('./dist/', root);
 await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive: true });
@@ -14,7 +15,8 @@ const themeCss = await readFile(new URL('../../ui/chat/src/theme-light.css', roo
 const shellCss = await readFile(new URL('app.css', dist), 'utf8');
 await writeFile(new URL('app.css', dist), `${shellCss}\n${contentCss}\n${themeCss}`);
 for (const size of [192,512]) await writeFile(new URL(`icon-${size}.png`, dist), iconPNG(size));
-const names = ['index.html', 'app.js', 'app.css', 'mermaid.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+await buildMath(new URL('math.js', dist), 'esm');
+const names = ['index.html', 'app.js', 'app.css', 'mermaid.js', 'math.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 const hash = createHash('sha256'); for (const name of names) hash.update(await readFile(new URL(name, dist)));
 const source = await readFile(new URL('./src/sw.js', root), 'utf8');
 hash.update(source);

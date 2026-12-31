@@ -17,7 +17,7 @@ const renderSource = source.slice(source.indexOf('function editorHtml('));
 const sandbox = { randomBytes };
 vm.runInNewContext(ts.transpileModule(renderSource+'\nglobalThis.render = editorHtml;', { compilerOptions:{ target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS } }).outputText,sandbox);
 const html = sandbox.render({ cspSource:"'self'",asWebviewUri: uri=>({toString:()=>`/vscode/${uri}`}) },'transcript-state.js','scroll-diagnostics.js','mermaid-bundle.js','main.js','style.css','chat-ui.js','chat-ui.css');
-const allowed = new Set(['main.js','style.css','transcript-state.js','scroll-diagnostics.js','mermaid-bundle.js','chat-ui.js','chat-ui.css']);
+const allowed = new Set(['main.js','style.css','transcript-state.js','scroll-diagnostics.js','mermaid-bundle.js','math.js','chat-ui.js','chat-ui.css']);
 const server=createServer((req,res)=>{void(async()=>{
  const url=new URL(req.url,'http://localhost');
  if(url.pathname==='/vscode/'){res.setHeader('Content-Type','text/html');res.end(html);return;}
@@ -36,6 +36,7 @@ try{
  await page.waitForFunction(()=>window.__hostPosts.some(m=>m.type==='ready'));
  assert.equal(mermaidFetches,0,'diagram engine must remain lazy');
  const send=async message=>page.evaluate(message=>window.dispatchEvent(new MessageEvent('message',{data:message})),message);
+ await send({type:'backendConnection',phase:'connected',ready:true});
  await send({type:'process',event:{type:'turn-start',turn:1,time:1}});
  await send({type:'message',role:'user',text:'<b>literal prompt</b>',time:2,turn:1,step:1});
  assert.equal(await page.locator('.message.user b').count(),0);
@@ -48,6 +49,31 @@ try{
  assert.equal(await page.evaluate(()=>getSelection().toString()),'stream');
  assert.equal(await page.locator('.message.assistant .body script,.message.assistant .body img').count(),0);
  await page.evaluate(()=>getSelection().removeAllRanges());
+ const tex = String.raw`\frac{f_\mathrm{neu}}{f_\mathrm{alt}} =
+\sqrt{\frac{100}{220}} \approx 0{,}674`;
+ const formula = `Selected **stream** text grows\n\n\\[\n${tex}\n`;
+ const requests = () => page.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.endsWith('/math.js')).length);
+ await send({type:'assistantRender',text:formula});
+ await page.waitForFunction(() => document.querySelector('.message.assistant .body').textContent.includes('674'));
+ assert.equal(await requests(),0,'unfinished math must not load KaTeX');
+ await send({type:'assistantRender',text:formula+'\\]'});
+ const math = page.locator('.math-block .katex');
+ await math.waitFor();
+ assert.equal(await requests(),1);
+ assert.ok(await page.evaluate(async () => (await document.fonts.load('16px KaTeX_Main')).length > 0));
+ const original = await math.elementHandle();
+ await send({type:'assistantRender',text:formula+'\\]\n\nNext $x^2$'});
+ await page.locator('.math-inline .katex').waitFor();
+ assert.ok(await original.evaluate(node => node === document.querySelector('.math-block .katex')));
+ const layout = await math.evaluate(node => ({
+   offset: node.querySelector('.katex-html').firstElementChild.getBoundingClientRect().left - node.closest('.body').getBoundingClientRect().left,
+   scale: parseFloat(getComputedStyle(node).fontSize) / parseFloat(getComputedStyle(document.querySelector('.math-inline .katex')).fontSize),
+ }));
+ assert.ok(Math.abs(layout.offset) < 1 && Math.abs(layout.scale - 1.2) < 0.01, 'display math aligns with prose and is 20% larger than inline math');
+ await math.hover();
+ await page.getByRole('button',{name:'Copy LaTeX'}).click();
+ await page.waitForFunction(tex => window.__hostPosts.some(m=>m.type==='copyText' && m.text===tex), tex);
+ assert.equal(await requests(),1);
  await send({type:'assistantRender',text:'Selected **stream** text grows\n\n```mermaid\ngraph TD\nA-->B\n```'});
  await page.locator('.mermaid-diagram').waitFor();
  await page.waitForFunction(()=>document.querySelector('.mermaid-block')?.classList.contains('mermaid-rendered'));

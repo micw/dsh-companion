@@ -24,6 +24,7 @@ const connector = startConnector(connectorConfig({ gatewayUrl: url, token, runti
   chat: async (_options, sessionId, sink) => {
     sink.sessionCreated(sessionId); sink.reset(); sink.history('user', 'Existing question'); sink.history('assistant', 'Existing **answer**');
     sink.history('assistant', '```mermaid\ngraph TD\nA-->B\n```', 3, 1, 1);
+    sink.history('assistant', 'Inline $x^2$\n\n```math\n\\sqrt{2}\n```', 3, 1, 2);
     sink.process({ type: 'turn-summary', turn: 1, summary: { completedAt: 4, runMs: 1200, reason: 'completed', usage: { uncachedInputTokens: 10, outputTokens: 2, totalTokens: 12 } } });
     sink.process({ type: 'turn-start', turn: 2, time: 5 });
     sink.process({ type: 'tool-call', turn: 2, callId: 'before-text', name: 'read', detail: 'before.ts' });
@@ -87,6 +88,10 @@ try {
   assert.equal(await page.locator('#send').evaluate(node => getComputedStyle(node).borderRadius), '5px', 'send remains rectangular instead of an oval');
   await page.waitForFunction(() => document.querySelector('.mermaid-block')?.classList.contains('mermaid-rendered'));
   assert.equal(diagramRequests, 1);
+  await page.locator('.math-inline .katex').waitFor();
+  await page.locator('.math-block .katex').waitFor();
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.endsWith('/math.js')).length), 1);
+  assert.ok(await page.evaluate(async () => (await document.fonts.load('16px KaTeX_Main')).length > 0));
   const diagram = await page.locator('.mermaid-diagram').evaluate(image => ({ width: image.naturalWidth, height: image.naturalHeight }));
   assert.ok(diagram.width > 0 && diagram.width < 300 && diagram.height > diagram.width, 'responsive SVG image must retain its intrinsic viewBox ratio');
   assert.equal(await page.locator('#history,#latest').count(), 0, 'history/follow actions are not composer toolbar buttons');

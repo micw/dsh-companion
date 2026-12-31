@@ -274,6 +274,7 @@ const sharedTranscript = new chatUi.TranscriptPresenter(output, {
   isInteracting: () => pointerScrolling,
   optionalTheme: () => document.body.classList.contains('vscode-dark') ? 'dark' : 'default',
   loadMermaid: () => globalThis.dshCompanionLoadMermaid(),
+  loadMath: () => globalThis.dshCompanionLoadMath(),
 });
 sharedTranscript.viewingState = state.disclosures;
 const transcriptThemeObserver = new MutationObserver(() => {

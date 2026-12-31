@@ -3,6 +3,7 @@ lib/
 *.tsbuildinfo
 vscode/out/
 vscode/media/mermaid-bundle.js
+vscode/media/math.js
 vscode/media/chat-ui.js
 vscode/media/chat-ui.css
 build/

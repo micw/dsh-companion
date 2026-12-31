@@ -1363,17 +1363,19 @@ function editorHtml(
   <script nonce="${nonce}" src="${scrollDiagnosticsUri}"></script>
   <script nonce="${nonce}" src="${sharedUri}"></script>
   <script nonce="${nonce}">
-    globalThis.dshCompanionLoadMermaid = (() => {
+    const lazyRenderer = (src, api) => {
       let pending;
       return () => pending ??= new Promise((resolve, reject) => {
         const script = document.createElement('script');
         script.nonce = ${JSON.stringify(nonce)};
-        script.src = ${JSON.stringify(mermaidUri.toString())};
-        script.onload = () => resolve(globalThis.dshCompanionMermaid);
-        script.onerror = () => reject(new Error('Diagram module unavailable'));
+        script.src = src;
+        script.onload = () => resolve(api());
+        script.onerror = () => reject(new Error('Renderer unavailable'));
         document.head.append(script);
       });
-    })();
+    };
+    globalThis.dshCompanionLoadMermaid = lazyRenderer(${JSON.stringify(mermaidUri.toString())}, () => globalThis.dshCompanionMermaid);
+    globalThis.dshCompanionLoadMath = lazyRenderer(new URL('./math.js', new URL(${JSON.stringify(scriptUri.toString())}, document.baseURI)).href, () => globalThis.dshCompanionMath?.default);
   </script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>

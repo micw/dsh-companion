@@ -4,6 +4,7 @@ export * from './contracts';
 export * from './host';
 export * from './streaming';
 export * from './mermaid';
+export type { MathApi } from './math';
 export * from './markdownImages';
 export * from './transcript';
 export * from './summary';

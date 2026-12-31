@@ -3,6 +3,7 @@ import { approvalOperation, type TranscriptHost } from './host';
 import { StreamingRenderer, ScrollController } from './streaming';
 import { MermaidController, type MermaidApi } from './mermaid';
 import { MarkdownImagesController } from './markdownImages';
+import { MathController, type MathApi } from './math';
 import { renderTurnSummary, updateTurnSummary } from './summary';
 export interface TranscriptOptions {
     markdown: {
@@ -16,6 +17,7 @@ export interface TranscriptOptions {
     onViewState?(state: Record<string, boolean>): void;
     optionalTheme?: () => 'dark' | 'default';
     loadMermaid?: () => Promise<MermaidApi>;
+    loadMath?: () => Promise<MathApi>;
     onFork?(turn: number, step: number): void;
     renderToolResult?(toolName: string, detail: string): HTMLElement | undefined;
     onMutation?(): void;
@@ -58,6 +60,7 @@ interface Turn {
 export class TranscriptPresenter {
     readonly scroll: ScrollController;
     private mermaid?: MermaidController;
+    private math?: MathController;
     private markdownImages?: MarkdownImagesController;
     private pendingContext = new Map<string, Row>();
     private committedContext = new Set<string>();
@@ -109,7 +112,9 @@ export class TranscriptPresenter {
                     link.setAttribute('role', this.options.host?.copy ? 'button' : 'note');
                     if (this.options.host?.copy) link.tabIndex = 0;
                     else link.removeAttribute('tabindex');
-                } this.layout(); this.options.onMutation?.(); void this.mermaid?.scan(body); this.markdownImages?.scan(); } });
+                } this.layout(); this.options.onMutation?.(); void this.mermaid?.scan(body); this.math?.scan(body); this.markdownImages?.scan(); } });
+        if (options.loadMath)
+            this.math = new MathController(container, options.loadMath, () => this.renderer.interacting, () => { this.layout(); options.onMutation?.(); });
         if (options.loadMermaid)
             this.mermaid = new MermaidController({ load: options.loadMermaid, theme: options.optionalTheme ?? (() => 'default'), onLayoutChanged: () => { this.layout(); options.onMutation?.(); } });
         if (options.host?.loadMarkdownImage) this.markdownImages = new MarkdownImagesController(container, path => options.host!.loadMarkdownImage!(path), () => this.layout());
@@ -137,7 +142,7 @@ export class TranscriptPresenter {
         if (codeButton && this.container.contains(codeButton)) {
             event.preventDefault();
             if (this.options.host?.copy)
-                this.action(() => this.options.host!.copy!(codeButton.parentElement?.querySelector('pre code')?.textContent ?? ''));
+                this.action(() => this.options.host!.copy!(codeButton.parentElement?.dataset.mathSource ?? codeButton.parentElement?.querySelector('pre code')?.textContent ?? ''));
             return;
         }
         const target = (event.target as Element).closest<HTMLElement>('a,[data-file-path]');
@@ -549,7 +554,7 @@ export class TranscriptPresenter {
         else
             this.rows.set(key, oldRow);
     } this.prefixRows = undefined; this.prefix = undefined; this.prefixTurns = undefined;
-        if (this.prefixScope) { const scope = this.prefixScope; this.activeTurnNumber = scope.activeTurn; this.live = scope.live; this.announced = scope.announced; this.activePrompt = scope.prompt; this.pendingContext = scope.pendingContext; this.committedContext = scope.committedContext; this.committedUsers = scope.committedUsers; this.prefixScope = undefined; } this.updateProcessLabels(); void this.mermaid?.scan(this.container); if(this.options.manageScroll!==false)this.scroll.endPrepend(); }
+        if (this.prefixScope) { const scope = this.prefixScope; this.activeTurnNumber = scope.activeTurn; this.live = scope.live; this.announced = scope.announced; this.activePrompt = scope.prompt; this.pendingContext = scope.pendingContext; this.committedContext = scope.committedContext; this.committedUsers = scope.committedUsers; this.prefixScope = undefined; } this.updateProcessLabels(); void this.mermaid?.scan(this.container); this.math?.scan(this.container); if(this.options.manageScroll!==false)this.scroll.endPrepend(); }
     private startVisibleAssistant() {
         const identity = this.announced ?? { turn: this.activeTurnNumber };
         const live = this.message('assistant', '', undefined, identity.turn, identity.step);
@@ -911,7 +916,7 @@ export class TranscriptPresenter {
         this.updateProcessLabels();
     }
     flush() { this.renderer.flush(); this.updateProcessLabels(); }
-    reset() { this.epoch++; this.mermaid?.reset(); this.markdownImages?.reset(); this.pendingContext.clear(); this.committedContext.clear(); this.committedUsers.clear(); this.activeTurnNumber = undefined; this.renderer.reset(); this.container.replaceChildren(); this.turns.clear(); this.rows.clear(); this.asked.clear(); this.pending.clear(); this.disclosures.clear(); this.prefix = undefined; this.prefixTurns = undefined; this.prefixRows = undefined; this.live = undefined; this.announced = undefined; this.prefixScope = undefined; this.activePrompt = ''; this.scroll.reset(); this.options.onRunning?.(false); }
+    reset() { this.epoch++; this.mermaid?.reset(); this.markdownImages?.reset(); this.pendingContext.clear(); this.committedContext.clear(); this.committedUsers.clear(); this.activeTurnNumber = undefined; this.renderer.reset(); this.math?.reset(); this.container.replaceChildren(); this.turns.clear(); this.rows.clear(); this.asked.clear(); this.pending.clear(); this.disclosures.clear(); this.prefix = undefined; this.prefixTurns = undefined; this.prefixRows = undefined; this.live = undefined; this.announced = undefined; this.prefixScope = undefined; this.activePrompt = ''; this.scroll.reset(); this.options.onRunning?.(false); }
     dispose() { if (this.disposed)
-        return; this.reset(); this.disposed = true; this.renderer.dispose(); this.mermaid?.dispose(); this.markdownImages?.dispose(); this.scroll.dispose(); this.container.removeEventListener('click', this.click); this.container.removeEventListener('keydown', this.key); }
+        return; this.reset(); this.disposed = true; this.renderer.dispose(); this.math?.dispose(); this.mermaid?.dispose(); this.markdownImages?.dispose(); this.scroll.dispose(); this.container.removeEventListener('click', this.click); this.container.removeEventListener('keydown', this.key); }
 }

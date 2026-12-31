@@ -7,6 +7,16 @@ export function reconcileTranscriptNodes(parent: Node, incoming: Node): void {
     if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) parent.replaceChild(next, current);
     else if (current.nodeType === 1) {
       const old = current as Element, fresh = next as Element;
+      // KaTeX owns the subtree once rendered. Changed sources get a fresh
+      // placeholder so late loads cannot act on a different expression.
+      if (old.hasAttribute('data-math-source') || fresh.hasAttribute('data-math-source')) {
+        const fallback = old.querySelector('.math-content');
+        if (old.getAttribute('data-math-source') !== fresh.getAttribute('data-math-source') || old.className !== fresh.className ||
+            (fallback && !fallback.firstElementChild && fallback.textContent !== fresh.querySelector('.math-content')?.textContent))
+          parent.replaceChild(next, current);
+        current = following;
+        continue;
+      }
       const preserveImage = old.tagName === 'IMG' && old.getAttribute('src')?.startsWith('blob:') && old.parentElement?.matches('.markdown-image[data-image-path]') && old.getAttribute('data-local-image-path') !== null && old.getAttribute('data-local-image-path') === fresh.getAttribute('data-local-image-path');
       for (const name of old.getAttributeNames()) if (!fresh.hasAttribute(name) && !(name === 'src' && preserveImage)) old.removeAttribute(name);
       for (const name of fresh.getAttributeNames()) if (old.getAttribute(name) !== fresh.getAttribute(name)) old.setAttribute(name, fresh.getAttribute(name)!);
@@ -59,6 +69,7 @@ export class StreamingRenderer {
   private pending = new Map<HTMLElement,string>();
   private cancelFrame?: () => void;
   private pointer = false;
+  get interacting(): boolean { return this.pointer || !!this.options.isInteracting?.(); }
   private disposed = false;
   private doc: Document;
   private down = () => { this.pointer = true; };
@@ -70,7 +81,7 @@ export class StreamingRenderer {
   }
   update(body: HTMLElement, rawMarkdown: string): void { if (this.disposed) return; this.pending.set(body, rawMarkdown); this.schedule(); }
   private schedule(): void {
-    if (this.disposed || this.pointer || this.options.isInteracting?.() || !this.pending.size || this.cancelFrame) return;
+    if (this.disposed || this.interacting || !this.pending.size || this.cancelFrame) return;
     const view = this.doc.defaultView;
     const run = () => { this.cancelFrame = undefined; this.flush(); };
     if (view?.requestAnimationFrame) {
@@ -82,7 +93,7 @@ export class StreamingRenderer {
     }
   }
   flush(body?: HTMLElement): void {
-    if (this.disposed || this.pointer || this.options.isInteracting?.()) return;
+    if (this.disposed || this.interacting) return;
     this.cancelFrame?.(); this.cancelFrame = undefined;
     for (const [target, source] of [...this.pending]) {
       if (body && target !== body) continue;
