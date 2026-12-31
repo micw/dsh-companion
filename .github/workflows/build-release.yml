@@ -114,6 +114,11 @@ jobs:
         with:
           path: build/runtime-cache/${{ steps.runtime.outputs.runtimeId }}/linux-x64
           key: managed-runtime-${{ runner.os }}-${{ steps.runtime.outputs.runtimeId }}
+      - name: Install and verify Bubblewrap for the sandboxed Bash smoke
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- true
       - name: Package VSIX and smoke-test the Managed Runtime
         env:
           DSH_COMPANION_EXPECTED_RUNTIME_ID: ${{ steps.runtime.outputs.runtimeId }}

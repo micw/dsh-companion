@@ -22,6 +22,7 @@ test('master and tag packaging share one timestamp and restore only exact output
   assert.match(workflow, /workflow_dispatch:/);
   assert.equal((workflow.match(/DSH_COMPANION_BUILD_ID: \$\{\{ steps\.meta\.outputs\.buildId \}\}/g) ?? []).length, 2);
   assert.equal((workflow.match(/export DSH_COMPANION_RELEASE_TAG="\$RELEASE_TAG"/g) ?? []).length, 2);
+  assert.match(workflow, /apt-get install -y --no-install-recommends bubblewrap[\s\S]*bwrap --ro-bind \/ \/ --dev \/dev --unshare-pid --proc \/proc --die-with-parent -- true[\s\S]*Package VSIX and smoke-test/);
   assert.match(workflow, /Compute content-addressed Runtime identity[\s\S]*Restore verified Runtime payload candidate[\s\S]*Package VSIX and smoke-test/);
   assert.equal((workflow.match(/restore-keys:/g) ?? []).length, 1, 'Only dependency downloads may use partial-key fallback');
   assert.match(workflow, /retention-days: 7/);

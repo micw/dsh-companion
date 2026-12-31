@@ -203,8 +203,24 @@ try {
     try {
       await until(`${tool} activity after root became idle`, () => idleWithWork() && active());
     } catch (error) {
+      // The isolated loopback model emits only fixed fixture tools and commands.
+      const toolResults = binding.eventSource.getSnapshot().entries
+        .map(entry => entry.event)
+        .filter(event => event.type === 'tool/result' &&
+          (event.data.message.toolCallId ?? event.data.message.source?.callId) === `call_smoke_${tool}`)
+        .map(event => ({ isError: event.data.message.isError, errorCode: event.data.error?.code,
+          text: event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').slice(0, 1000) }));
+      let nativeJobs;
+      try {
+        const signal = AbortSignal.timeout(2500);
+        for await (const frame of graph.remote.job.list({ sessionId: id }, signal)) {
+          if (frame?.type !== 'rows') continue;
+          nativeJobs = frame.jobs.map(job => ({ kind: job.kind, status: job.status }));
+          break;
+        }
+      } catch (jobError) { nativeJobs = { unavailable: jobError.name }; }
       console.error('Background observation:', { tool, running, listed: !!row(), listRunning: row()?.running,
-        backgroundRunning: row()?.backgroundRunning, kinds: items.map(item => item.kind), childWaiting: !!releaseChild });
+        backgroundRunning: row()?.backgroundRunning, kinds: items.map(item => item.kind), childWaiting: !!releaseChild, toolResults, nativeJobs });
       throw error;
     }
     const item = active();
