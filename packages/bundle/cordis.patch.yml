@@ -25,6 +25,10 @@
 - id: session-query-sqlite
   disabled: true
 
+# Do not retain native Web turn-diff snapshots in Companion runtimes.
+- id: workspace-changes
+  disabled: true
+
 - insert:
     - id: dsh-companion-session-search-provider
       name: '@dsh-companion/session-search-provider'

@@ -64,6 +64,7 @@ test('the Companion bundle selects its declarative preset and dedicated provider
   assert.match(patch, /- id: llm-deepseek\n\s+disabled: true/u);
   assert.match(patch, /- id: llm-pi-ai\n\s+disabled: true/u);
   assert.match(patch, /- id: session-query-sqlite\n\s+disabled: true/u);
+  assert.match(patch, /- id: workspace-changes\n\s+disabled: true/u);
   assert.match(patch, /- id: dsh-companion-session-search-provider\n\s+name: '@dsh-companion\/session-search-provider'/u);
   assert.equal(packageJson.dependencies['@dsh-companion/session-search-provider'], 'workspace:*');
   assert.match(patch, /- id: web\n\s+config:\n\s+searchProvider: dsh-companion-search\n\s+fetchProvider: http/u);
