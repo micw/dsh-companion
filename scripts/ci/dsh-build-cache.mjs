@@ -10,7 +10,7 @@ export function allowedBuildOutput(path) {
   if (typeof path !== 'string' || path.startsWith('/') || path.includes('\\')
     || path.split('/').some(part => !part || part === '.' || part === '..'
       || ['node_modules', '.git', '.dev'].includes(part) || part === '.env' || part.startsWith('.env.'))) return false;
-  return /^(?:lib\/|vendor\/[^/]+\/lib\/|packages\/[^/]+\/[^/]+\/lib\/|apps\/[^/]+\/lib\/|apps\/web\/dist\/|native\/system\/packages\/[^/]+\/(?:lib|bin)\/)/.test(path)
+  return /^(?:lib\/|vendor\/(?:im\/)?[^/]+\/lib\/|packages\/[^/]+\/[^/]+\/lib\/|apps\/[^/]+\/lib\/|apps\/web\/dist\/|native\/system\/packages\/[^/]+\/(?:lib|bin)\/)/.test(path)
     || /(?:^|\/)(?:[^/]*\.tsbuildinfo|\.tsbuildinfo)$/.test(path)
     // The pinned CLI build stages published documentation, assets and an upgrade guide index.
     || /^apps\/cli\/docs\/.+\.(?:md|yaml|json|png|svg)$/u.test(path)
